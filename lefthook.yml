@@ -5,11 +5,15 @@ pre-commit:
       run: npx biome check --staged --no-errors-on-unmatched
       glob: "*.{js,ts,jsx,tsx,json}"
 
+# Full suites and coverage run in CI (required checks). Locally, pre-push only
+# checks what the push changed: changed files for qlty and changed test files
+# for the runner. Typecheck and knip stay project-wide because they're inherently
+# whole-project and fast.
 pre-push:
   parallel: true
   jobs:
     - name: quality
-      run: npm run quality
+      run: qlty check --no-fix --no-progress --fail-level fmt --no-upgrade-check {push_files}
     - name: typecheck
       run: npm run typecheck
     - name: typecheck-tests
@@ -17,4 +21,8 @@ pre-push:
     - name: knip
       run: npm run knip
     - name: test
-      run: npm run test
+      glob: "tests/*.test.ts"
+      # The e2e suite needs build/index.js; CI builds first and runs it.
+      exclude:
+        - tests/mcp-e2e.test.ts
+      run: npx tsx --test {push_files}
