@@ -21,10 +21,12 @@ import {
 	ListEgressAllowlistResponseSchema,
 } from "../schemas/contracts/egress-allowlist.contract.js";
 import {
+	CreateAuthDomainResponseSchema,
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
 	JwtAuthSettingsSchema,
+	ListAuthDomainsResponseSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationAuthSettingsSchema,
@@ -397,6 +399,11 @@ const TOOL_SUCCESS_DATA_SCHEMAS: Partial<Record<string, z.ZodType>> = {
 		OrganisationAuthSettingsUpdateResponseSchema,
 	get_jwt_auth_settings: JwtAuthSettingsSchema,
 	update_jwt_auth_settings: JwtAuthSettingsSchema,
+	list_auth_domains: ListAuthDomainsResponseSchema,
+	create_auth_domain: CreateAuthDomainResponseSchema,
+	update_auth_domain: z.object({}),
+	delete_auth_domain: z.object({}),
+	verify_auth_domain: z.object({}),
 	rotate_api_key: z.object({
 		message: z.string().describe("Rotation confirmation"),
 		warning: z

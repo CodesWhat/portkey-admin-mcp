@@ -12,10 +12,14 @@ import { z } from "zod";
 const BinaryFlagSchema = z.union([z.literal(0), z.literal(1)]);
 const NullableBinaryFlagSchema = BinaryFlagSchema.nullable();
 
-function requireOneField<T extends Record<string, unknown>>(value: T): boolean {
+export function requireOneField<T extends Record<string, unknown>>(
+	value: T,
+): boolean {
 	return Object.values(value).some((entry) => entry !== undefined);
 }
-const AT_LEAST_ONE_FIELD = { message: "Provide at least one field to update" };
+export const AT_LEAST_ONE_FIELD = {
+	message: "Provide at least one field to update",
+};
 
 export const OrganisationSettingsSchema = z.object({
 	object: z.literal("organisation_settings"),
@@ -464,3 +468,72 @@ export const UpdateJwtAuthSettingsRequestSchema = z
 	.refine(requireOneField, {
 		message: "Provide at least one of jwks_url or jwks",
 	});
+
+/*
+ * Login (email) domains: `/admin/organisation/auth-settings/domains`. Flags
+ * come back as integers or booleans depending on the field's history, so
+ * responses accept either.
+ */
+
+const IntegerOrBooleanSchema = z.union([z.number().int(), z.boolean()]);
+
+export const AuthDomainSchema = z.object({
+	id: z.string(),
+	email_domain: z.string(),
+	is_auto_signin: IntegerOrBooleanSchema,
+	is_verified: IntegerOrBooleanSchema,
+	is_default: IntegerOrBooleanSchema,
+	allow_subdomains: IntegerOrBooleanSchema,
+	created_by: z.string().nullable().optional(),
+	last_updated_at: z.string().optional(),
+});
+export const ListAuthDomainsResponseSchema = z.object({
+	object: z.literal("organisation_email_domain_list"),
+	domains: z.array(AuthDomainSchema),
+});
+export const CreateAuthDomainRequestSchema = z.object({
+	domain: z
+		.string()
+		.min(1)
+		.describe(
+			"Domain to add, for example @example.com. Public mail provider domains are rejected",
+		),
+	allow_subdomains: BinaryFlagSchema.optional().describe(
+		"1 also accepts subdomains, 0 does not. Integer, not a boolean",
+	),
+});
+export const CreateAuthDomainResponseSchema = z.object({
+	object: z.literal("organisation_email_domain"),
+	id: z.string(),
+});
+export const UPDATE_AUTH_DOMAIN_SHAPE = {
+	is_auto_signin: z
+		.boolean()
+		.optional()
+		.describe("Automatically sign in users with an email on this domain"),
+	allow_subdomains: BinaryFlagSchema.optional().describe(
+		"1 also accepts subdomains, 0 does not. Integer, not a boolean",
+	),
+};
+export const UpdateAuthDomainRequestSchema = z
+	.object(UPDATE_AUTH_DOMAIN_SHAPE)
+	.refine(requireOneField, AT_LEAST_ONE_FIELD);
+export const VERIFY_AUTH_DOMAIN_SHAPE = {
+	email: z
+		.email()
+		.optional()
+		.describe(
+			"Address on the domain that should receive a verification code (step 1)",
+		),
+	verification_code: z
+		.string()
+		.min(1)
+		.optional()
+		.describe("Code received by email, to complete verification (step 2)"),
+};
+export const VERIFY_AUTH_DOMAIN_MESSAGE = {
+	message: "Provide email to request a code or verification_code to confirm it",
+};
+export const VerifyAuthDomainRequestSchema = z
+	.object(VERIFY_AUTH_DOMAIN_SHAPE)
+	.refine(requireOneField, VERIFY_AUTH_DOMAIN_MESSAGE);

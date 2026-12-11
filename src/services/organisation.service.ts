@@ -1,15 +1,19 @@
 import type { z } from "zod";
 import {
+	type CreateAuthDomainRequestSchema,
+	CreateAuthDomainResponseSchema,
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
 	JwtAuthSettingsSchema,
+	ListAuthDomainsResponseSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationAuthSettingsSchema,
 	OrganisationAuthSettingsUpdateResponseSchema,
 	OrganisationSettingsSchema,
 	SecurityPermissionsSchema,
+	type UpdateAuthDomainRequestSchema,
 	type UpdateDataPlaneEnforcementsRequestSchema,
 	type UpdateDataPlaneSecuritySettingsRequestSchema,
 	type UpdateEncryptionSettingsRequestSchema,
@@ -21,8 +25,9 @@ import {
 	type UpdateSecurityPermissionsRequestSchema,
 	type UpdateUserApiKeyEnforcementsRequestSchema,
 	UserApiKeyEnforcementsSchema,
+	type VerifyAuthDomainRequestSchema,
 } from "../schemas/contracts/organisation.contract.js";
-import { BaseService } from "./base.service.js";
+import { BaseService, isNoContent } from "./base.service.js";
 
 const SETTINGS_PATH = "/admin/organisation/settings";
 const ENFORCEMENTS_PATH = "/admin/organisation/enforcements";
@@ -169,6 +174,45 @@ export class OrganisationService extends BaseService {
 	): Promise<z.infer<typeof JwtAuthSettingsSchema>> {
 		return JwtAuthSettingsSchema.parse(
 			await this.putV2(`${AUTH_PATH}/jwt`, data),
+		);
+	}
+
+	async listAuthDomains(): Promise<
+		z.infer<typeof ListAuthDomainsResponseSchema>
+	> {
+		return ListAuthDomainsResponseSchema.parse(
+			await this.getV2(`${AUTH_PATH}/domains`),
+		);
+	}
+	async createAuthDomain(
+		data: z.infer<typeof CreateAuthDomainRequestSchema>,
+	): Promise<z.infer<typeof CreateAuthDomainResponseSchema>> {
+		return CreateAuthDomainResponseSchema.parse(
+			await this.postV2(`${AUTH_PATH}/domains`, data),
+		);
+	}
+	async updateAuthDomain(
+		id: string,
+		data: z.infer<typeof UpdateAuthDomainRequestSchema>,
+	): Promise<Record<string, unknown>> {
+		return this.putV2(
+			`${AUTH_PATH}/domains/${this.encodePathSegment(id)}`,
+			data,
+		);
+	}
+	async deleteAuthDomain(id: string): Promise<Record<string, unknown>> {
+		const result = await this.deleteV2<Record<string, unknown>>(
+			`${AUTH_PATH}/domains/${this.encodePathSegment(id)}`,
+		);
+		return isNoContent(result) ? {} : result;
+	}
+	async verifyAuthDomain(
+		id: string,
+		data: z.infer<typeof VerifyAuthDomainRequestSchema>,
+	): Promise<Record<string, unknown>> {
+		return this.postV2(
+			`${AUTH_PATH}/domains/${this.encodePathSegment(id)}/verify`,
+			data,
 		);
 	}
 }

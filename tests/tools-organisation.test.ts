@@ -7,6 +7,7 @@ import {
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
 	JwtAuthSettingsSchema,
+	ListAuthDomainsResponseSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationAuthSettingsSchema,
@@ -32,6 +33,7 @@ const FIXTURES = [
 	["organisation-security-permissions-get", SecurityPermissionsSchema],
 	["organisation-auth-settings-get", OrganisationAuthSettingsSchema],
 	["organisation-jwt-settings-get", JwtAuthSettingsSchema],
+	["organisation-auth-domains-list", ListAuthDomainsResponseSchema],
 ] as const;
 
 function loadFixture(name: string): Record<string, unknown> {
@@ -94,7 +96,10 @@ const READ_TOOLS = [
 	"get_organisation_auth_settings",
 	"get_jwt_auth_settings",
 ];
-const WRITE_TOOLS = READ_TOOLS.map((name) => name.replace("get_", "update_"));
+const WRITE_TOOLS = [
+	...READ_TOOLS.map((name) => name.replace("get_", "update_")),
+	"update_auth_domain",
+];
 
 describe("organisation response contracts", () => {
 	for (const [name, schema] of FIXTURES) {
@@ -140,6 +145,16 @@ describe("organisation tool discovery", () => {
 			assert.equal(tools(name).annotations?.readOnlyHint, true);
 			assert.equal(tools(name).annotations?.destructiveHint, false);
 		}
+		assert.equal(tools("list_auth_domains").annotations?.readOnlyHint, true);
+		for (const name of ["create_auth_domain", "verify_auth_domain"]) {
+			const { annotations } = tools(name);
+			assert.equal(annotations?.readOnlyHint, false);
+			assert.equal(annotations?.idempotentHint, false);
+		}
+		assert.equal(
+			tools("delete_auth_domain").annotations?.destructiveHint,
+			true,
+		);
 		for (const name of WRITE_TOOLS) {
 			const { annotations } = tools(name);
 			assert.equal(annotations?.readOnlyHint, false);
@@ -163,6 +178,8 @@ describe("organisation request validation", () => {
 			"update_security_permissions",
 			"update_organisation_auth_settings",
 			"update_jwt_auth_settings",
+			"update_auth_domain",
+			"verify_auth_domain",
 		]) {
 			assert.equal(parses(tool, {}), false, tool);
 		}
@@ -304,6 +321,44 @@ describe("organisation request validation", () => {
 			parses(tool, { jwks_url: "http://idp.example.com/jwks.json" }),
 			false,
 		);
+	});
+	it("validates login domain requests", () => {
+		const id = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+		assert.ok(parses("create_auth_domain", { domain: "@example.com" }));
+		assert.ok(
+			parses("create_auth_domain", {
+				domain: "@example.com",
+				allow_subdomains: 1,
+			}),
+		);
+		assert.equal(parses("create_auth_domain", {}), false);
+		assert.equal(
+			parses("create_auth_domain", {
+				domain: "@example.com",
+				allow_subdomains: true,
+			}),
+			false,
+		);
+		assert.ok(parses("update_auth_domain", { id, is_auto_signin: true }));
+		assert.equal(parses("update_auth_domain", { is_auto_signin: true }), false);
+		assert.equal(
+			parses("update_auth_domain", { id, is_auto_signin: 1 }),
+			false,
+		);
+		assert.equal(
+			parses("update_auth_domain", { id: "not-a-uuid", is_auto_signin: true }),
+			false,
+		);
+		assert.ok(parses("verify_auth_domain", { id, email: "admin@example.com" }));
+		assert.ok(
+			parses("verify_auth_domain", { id, verification_code: "123456" }),
+		);
+		assert.equal(parses("verify_auth_domain", { id }), false);
+		assert.equal(
+			parses("verify_auth_domain", { id, email: "not-an-email" }),
+			false,
+		);
+		assert.equal(parses("delete_auth_domain", {}), false);
 	});
 });
 
@@ -508,6 +563,60 @@ describe("organisation tool requests", () => {
 			args: { jwks_url: "https://idp.example.com/.well-known/jwks.json" },
 			body: { jwks_url: "https://idp.example.com/.well-known/jwks.json" },
 			fixture: "organisation-jwt-settings-get",
+		},
+		{
+			name: "list_auth_domains",
+			method: "GET",
+			path: "/admin/organisation/auth-settings/domains",
+			args: {},
+			fixture: "organisation-auth-domains-list",
+		},
+		{
+			name: "create_auth_domain",
+			method: "POST",
+			path: "/admin/organisation/auth-settings/domains",
+			args: { domain: "@example.com", allow_subdomains: 0 },
+			body: { domain: "@example.com", allow_subdomains: 0 },
+			response: {
+				object: "organisation_email_domain",
+				id: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+			},
+			fixture: "organisation-auth-domains-list",
+		},
+		{
+			name: "update_auth_domain",
+			method: "PUT",
+			path: "/admin/organisation/auth-settings/domains/7c9e6679-7425-40de-944b-e07fc1f90ae7",
+			args: {
+				id: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+				is_auto_signin: true,
+			},
+			body: { is_auto_signin: true },
+			response: {
+				object: "organisation_email_domain",
+				id: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+			},
+			fixture: "organisation-auth-domains-list",
+		},
+		{
+			name: "delete_auth_domain",
+			method: "DELETE",
+			path: "/admin/organisation/auth-settings/domains/7c9e6679-7425-40de-944b-e07fc1f90ae7",
+			args: { id: "7c9e6679-7425-40de-944b-e07fc1f90ae7" },
+			response: { success: true },
+			fixture: "organisation-auth-domains-list",
+		},
+		{
+			name: "verify_auth_domain",
+			method: "POST",
+			path: "/admin/organisation/auth-settings/domains/7c9e6679-7425-40de-944b-e07fc1f90ae7/verify",
+			args: {
+				id: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+				email: "admin@example.com",
+			},
+			body: { email: "admin@example.com" },
+			response: { success: true },
+			fixture: "organisation-auth-domains-list",
 		},
 	] as const;
 

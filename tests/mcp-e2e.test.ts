@@ -87,7 +87,7 @@ describe("modern stdio protocol", () => {
 			await client.connect(transport);
 			assert.equal(client.getProtocolEra(), "modern");
 			assert.equal(client.getServerVersion()?.name, "portkey-admin-mcp");
-			assert.equal((await client.listTools()).tools.length, 215);
+			assert.equal((await client.listTools()).tools.length, 220);
 			assert.ok((await client.listResources()).resources.length > 0);
 			assert.ok((await client.listPrompts()).prompts.length > 0);
 		} finally {
@@ -234,11 +234,11 @@ describe("raw stdio era selection", () => {
 			params: { _meta: modernMeta },
 		});
 		const result = reply.result as { tools: unknown[] };
-		assert.equal(result.tools.length, 215);
+		assert.equal(result.tools.length, 220);
 	});
 });
 
-// All 215 expected tool names across 23 domains
+// All 220 expected tool names across 23 domains
 const EXPECTED_TOOLS = [
 	"create_access_policy",
 	"list_access_policies",
@@ -250,7 +250,7 @@ const EXPECTED_TOOLS = [
 	"get_egress_allowlist_entry",
 	"update_egress_allowlist_entry",
 	"delete_egress_allowlist_entry",
-	// organisation (20)
+	// organisation (25)
 	"get_organisation_settings",
 	"update_organisation_settings",
 	"get_data_plane_enforcement",
@@ -271,6 +271,11 @@ const EXPECTED_TOOLS = [
 	"update_organisation_auth_settings",
 	"get_jwt_auth_settings",
 	"update_jwt_auth_settings",
+	"list_auth_domains",
+	"create_auth_domain",
+	"update_auth_domain",
+	"delete_auth_domain",
+	"verify_auth_domain",
 	// users (10)
 	"list_all_users",
 	"invite_user",

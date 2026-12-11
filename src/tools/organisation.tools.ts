@@ -1,5 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import {
+	AT_LEAST_ONE_FIELD,
+	CreateAuthDomainRequestSchema,
+	requireOneField,
+	UPDATE_AUTH_DOMAIN_SHAPE,
 	UpdateDataPlaneEnforcementsRequestSchema,
 	UpdateDataPlaneSecuritySettingsRequestSchema,
 	UpdateEncryptionSettingsRequestSchema,
@@ -10,11 +15,31 @@ import {
 	UpdateOrganisationSettingsRequestSchema,
 	UpdateSecurityPermissionsRequestSchema,
 	UpdateUserApiKeyEnforcementsRequestSchema,
+	VERIFY_AUTH_DOMAIN_MESSAGE,
+	VERIFY_AUTH_DOMAIN_SHAPE,
 } from "../schemas/contracts/organisation.contract.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
 const EMPTY_INPUT = {};
+const AUTH_DOMAIN_ID = z
+	.string()
+	.uuid()
+	.describe("Login domain UUID from list_auth_domains or create_auth_domain");
+// The id is required but must not count towards "at least one field".
+const AUTH_DOMAIN_LOOKUP = { id: AUTH_DOMAIN_ID };
+const UPDATE_AUTH_DOMAIN_INPUT = z
+	.object({ id: AUTH_DOMAIN_ID, ...UPDATE_AUTH_DOMAIN_SHAPE })
+	.refine(
+		({ id: _id, ...fields }) => requireOneField(fields),
+		AT_LEAST_ONE_FIELD,
+	);
+const VERIFY_AUTH_DOMAIN_INPUT = z
+	.object({ id: AUTH_DOMAIN_ID, ...VERIFY_AUTH_DOMAIN_SHAPE })
+	.refine(
+		({ id: _id, ...fields }) => requireOneField(fields),
+		VERIFY_AUTH_DOMAIN_MESSAGE,
+	);
 const POLICY_WRITE_ANNOTATIONS = {
 	readOnlyHint: false,
 	destructiveHint: true,
@@ -248,5 +273,56 @@ export function registerOrganisationTools(
 		},
 		async (params) =>
 			jsonResult(await service.organisation.updateJwtAuthSettings(params)),
+	);
+
+	server.registerTool(
+		"list_auth_domains",
+		{
+			description:
+				"List the organisation's login (email) domains with their verification state, auto sign-in, default and subdomain flags. These control which email domains can sign in to the organisation; they are not SCIM or egress domains. Use it to get a domain id before update_auth_domain, verify_auth_domain or delete_auth_domain. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.listAuthDomains()),
+	);
+	server.registerTool(
+		"create_auth_domain",
+		{
+			description:
+				"Add an email domain to the organisation's login domains, for example @example.com. This changes org-wide sign-in: users on the domain become eligible to sign in, and the first domain added becomes the default. Public mail provider domains are rejected. A new domain is unverified; run verify_auth_domain next. Not idempotent, adding a duplicate may fail. Returns the new domain id. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: CreateAuthDomainRequestSchema,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.createAuthDomain(params)),
+	);
+	server.registerTool(
+		"update_auth_domain",
+		{
+			description:
+				"Change auto sign-in or subdomain handling for a login domain. With is_auto_signin true, anyone with an email on the domain is signed in automatically, which changes org-wide sign-in and security posture. Only supplied fields change and at least one is required. Ownership is proven separately with verify_auth_domain. Repeating the same values is safe. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UPDATE_AUTH_DOMAIN_INPUT,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async ({ id, ...params }) =>
+			jsonResult(await service.organisation.updateAuthDomain(id, params)),
+	);
+	server.registerTool(
+		"delete_auth_domain",
+		{
+			description:
+				"Delete a login domain, so users on it can no longer sign in through the domain. This changes org-wide sign-in and cannot be undone by this tool. The organisation's default domain cannot be deleted. Inspect list_auth_domains first. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: AUTH_DOMAIN_LOOKUP,
+		},
+		async ({ id }) =>
+			jsonResult(await service.organisation.deleteAuthDomain(id)),
+	);
+	server.registerTool(
+		"verify_auth_domain",
+		{
+			description:
+				"Prove ownership of a login domain with a one-time code, which completes domain verification for org-wide sign-in. It takes two calls: first send email (an address on the domain) to have a code mailed, with resend requests rate limited, then send verification_code to confirm it before the code expires. Not idempotent, each call sends mail or consumes a code. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: VERIFY_AUTH_DOMAIN_INPUT,
+		},
+		async ({ id, ...params }) =>
+			jsonResult(await service.organisation.verifyAuthDomain(id, params)),
 	);
 }

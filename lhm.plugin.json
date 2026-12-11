@@ -2,7 +2,7 @@
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
 	"version": "0.16.10",
-	"description": "Portkey Admin API MCP server with current control-plane coverage, 215 tools, and Prisma AIRS interoperability guidance.",
+	"description": "Portkey Admin API MCP server with current control-plane coverage, 220 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
 	"category": "development",
@@ -1510,6 +1510,153 @@
 				"readOnlyHint": false,
 				"destructiveHint": true,
 				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "list_auth_domains",
+			"description": "List the organisation's login (email) domains with their verification state, auto sign-in, default and subdomain flags. These control which email domains can sign in to the organisation; they are not SCIM or egress domains. Use it to get a domain id before update_auth_domain, verify_auth_domain or delete_auth_domain. Requires an organisation API key with the organisation_auth.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "create_auth_domain",
+			"description": "Add an email domain to the organisation's login domains, for example @example.com. This changes org-wide sign-in: users on the domain become eligible to sign in, and the first domain added becomes the default. Public mail provider domains are rejected. A new domain is unverified; run verify_auth_domain next. Not idempotent, adding a duplicate may fail. Returns the new domain id. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"domain": {
+						"type": "string",
+						"minLength": 1,
+						"description": "Domain to add, for example @example.com. Public mail provider domains are rejected"
+					},
+					"allow_subdomains": {
+						"description": "1 also accepts subdomains, 0 does not. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"required": ["domain"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_auth_domain",
+			"description": "Change auto sign-in or subdomain handling for a login domain. With is_auto_signin true, anyone with an email on the domain is signed in automatically, which changes org-wide sign-in and security posture. Only supplied fields change and at least one is required. Ownership is proven separately with verify_auth_domain. Repeating the same values is safe. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "Login domain UUID from list_auth_domains or create_auth_domain"
+					},
+					"is_auto_signin": {
+						"description": "Automatically sign in users with an email on this domain",
+						"type": "boolean"
+					},
+					"allow_subdomains": {
+						"description": "1 also accepts subdomains, 0 does not. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "delete_auth_domain",
+			"description": "Delete a login domain, so users on it can no longer sign in through the domain. This changes org-wide sign-in and cannot be undone by this tool. The organisation's default domain cannot be deleted. Inspect list_auth_domains first. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "Login domain UUID from list_auth_domains or create_auth_domain"
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "verify_auth_domain",
+			"description": "Prove ownership of a login domain with a one-time code, which completes domain verification for org-wide sign-in. It takes two calls: first send email (an address on the domain) to have a code mailed, with resend requests rate limited, then send verification_code to confirm it before the code expires. Not idempotent, each call sends mail or consumes a code. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "Login domain UUID from list_auth_domains or create_auth_domain"
+					},
+					"email": {
+						"description": "Address on the domain that should receive a verification code (step 1)",
+						"type": "string",
+						"format": "email",
+						"pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+					},
+					"verification_code": {
+						"description": "Code received by email, to complete verification (step 2)",
+						"type": "string",
+						"minLength": 1
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": false,
 				"openWorldHint": true
 			}
 		},
