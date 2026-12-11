@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- API keys: `allowed_ips` (IP/CIDR allowlist, `null` clears it) on create, update and get, and `reveal` on `get_api_key` to return the raw key (Portkey spec 46af672f).
+
 ## [0.16.10] - 2026-11-27
 
 Deprecates Clerk auth mode. It still works but logs a warning at startup, and it'll be removed in 0.17.0, no earlier than 2027-01-31. Switch to `MCP_AUTH_MODE=bearer`.

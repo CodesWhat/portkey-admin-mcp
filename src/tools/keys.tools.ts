@@ -304,6 +304,13 @@ const KEYS_TOOL_SCHEMAS = {
 			.datetime({ offset: true })
 			.optional()
 			.describe("Expiration date in ISO 8601 format"),
+		allowed_ips: z
+			.array(z.string())
+			.nullable()
+			.optional()
+			.describe(
+				"IP addresses or CIDR ranges allowed to use this key; null removes the allowlist",
+			),
 		rotation_policy: rotationPolicySchema
 			.nullable()
 			.optional()
@@ -316,6 +323,13 @@ const KEYS_TOOL_SCHEMAS = {
 	},
 	getApiKey: {
 		id: z.string().uuid().describe("The UUID of the API key to retrieve"),
+		reveal: z
+			.boolean()
+			.optional()
+			.default(false)
+			.describe(
+				"Return the raw key instead of the masked value. Default false; set true only when the caller needs the key",
+			),
 	},
 	updateApiKey: {
 		id: z.string().uuid().describe("The UUID of the API key to update"),
@@ -375,6 +389,13 @@ const KEYS_TOOL_SCHEMAS = {
 			.optional()
 			.describe(
 				"New expiration date in ISO 8601 format, or null to remove expiration",
+			),
+		allowed_ips: z
+			.array(z.string())
+			.nullable()
+			.optional()
+			.describe(
+				"IP addresses or CIDR ranges allowed to use this key; null removes the allowlist",
 			),
 		rotation_policy: rotationPolicySchema
 			.nullable()
@@ -539,6 +560,7 @@ function formatApiKeySummary(apiKey: ApiKey): {
 	defaults: ApiKey["defaults"];
 	alert_emails: string[];
 	expires_at: string | null;
+	allowed_ips?: string[] | null;
 	created_at: string;
 	last_updated_at: string;
 	last_rotated_at?: string | null;
@@ -559,6 +581,7 @@ function formatApiKeySummary(apiKey: ApiKey): {
 		defaults: apiKey.defaults,
 		alert_emails: apiKey.alert_emails,
 		expires_at: apiKey.expires_at,
+		allowed_ips: apiKey.allowed_ips,
 		created_at: apiKey.created_at,
 		last_updated_at: apiKey.last_updated_at,
 		last_rotated_at: apiKey.last_rotated_at,
@@ -566,7 +589,10 @@ function formatApiKeySummary(apiKey: ApiKey): {
 	};
 }
 
-function formatApiKey(apiKey: ApiKey): {
+function formatApiKey(
+	apiKey: ApiKey,
+	reveal = false,
+): {
 	id: string;
 	name: string;
 	description?: string;
@@ -582,10 +608,12 @@ function formatApiKey(apiKey: ApiKey): {
 	alert_emails: string[];
 	expires_at: string | null;
 	reset_usage: number | null;
+	allowed_ips?: string[] | null;
 	created_at: string;
 	last_updated_at: string;
 	last_rotated_at?: string | null;
 	creation_mode: ApiKey["creation_mode"];
+	key?: string;
 } {
 	return {
 		id: apiKey.id,
@@ -603,10 +631,12 @@ function formatApiKey(apiKey: ApiKey): {
 		alert_emails: apiKey.alert_emails,
 		expires_at: apiKey.expires_at,
 		reset_usage: apiKey.reset_usage,
+		allowed_ips: apiKey.allowed_ips,
 		created_at: apiKey.created_at,
 		last_updated_at: apiKey.last_updated_at,
 		last_rotated_at: apiKey.last_rotated_at,
 		creation_mode: apiKey.creation_mode,
+		...(reveal ? { key: apiKey.key } : {}),
 	};
 }
 
@@ -810,6 +840,9 @@ export function registerKeysTools(
 					})(),
 					alert_emails: validated.alert_emails,
 					expires_at: validated.expires_at,
+					...(validated.allowed_ips !== undefined
+						? { allowed_ips: validated.allowed_ips }
+						: {}),
 					rotation_policy: validated.rotation_policy,
 				},
 			);
@@ -849,12 +882,15 @@ export function registerKeysTools(
 		"get_api_key",
 		{
 			description:
-				"Fetch one API key by UUID without revealing the secret. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
+				"Fetch one API key by UUID. By default the key value comes back masked and is not included in the output; reveal=true returns the raw secret, so use it only when the caller needs the key. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
 			inputSchema: KEYS_TOOL_SCHEMAS.getApiKey,
 		},
 		async (params) => {
-			const apiKey = await service.keys.getApiKey(params.id);
-			return jsonResult(formatApiKey(apiKey));
+			const apiKey = await service.keys.getApiKey(
+				params.id,
+				params.reveal ? { reveal: true } : undefined,
+			);
+			return jsonResult(formatApiKey(apiKey, params.reveal));
 		},
 	);
 
@@ -907,6 +943,9 @@ export function registerKeysTools(
 						: undefined,
 				alert_emails: params.alert_emails,
 				expires_at: params.expires_at,
+				...(params.allowed_ips !== undefined
+					? { allowed_ips: params.allowed_ips }
+					: {}),
 				...(params.rotation_policy !== undefined
 					? { rotation_policy: params.rotation_policy }
 					: {}),
