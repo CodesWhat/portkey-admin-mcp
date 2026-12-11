@@ -94,6 +94,7 @@ describe("governance tool discovery", () => {
 	it("exposes access policies and egress allowlists as selectable domains", () => {
 		assert.ok(TOOL_DOMAIN_NAMES.includes("access-policies" as never));
 		assert.ok(TOOL_DOMAIN_NAMES.includes("egress-allowlist" as never));
+		assert.ok(TOOL_DOMAIN_NAMES.includes("organisation" as never));
 	});
 });
 

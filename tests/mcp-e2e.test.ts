@@ -87,7 +87,7 @@ describe("modern stdio protocol", () => {
 			await client.connect(transport);
 			assert.equal(client.getProtocolEra(), "modern");
 			assert.equal(client.getServerVersion()?.name, "portkey-admin-mcp");
-			assert.equal((await client.listTools()).tools.length, 195);
+			assert.equal((await client.listTools()).tools.length, 205);
 			assert.ok((await client.listResources()).resources.length > 0);
 			assert.ok((await client.listPrompts()).prompts.length > 0);
 		} finally {
@@ -234,11 +234,11 @@ describe("raw stdio era selection", () => {
 			params: { _meta: modernMeta },
 		});
 		const result = reply.result as { tools: unknown[] };
-		assert.equal(result.tools.length, 195);
+		assert.equal(result.tools.length, 205);
 	});
 });
 
-// All 195 expected tool names across 22 domains
+// All 205 expected tool names across 23 domains
 const EXPECTED_TOOLS = [
 	"create_access_policy",
 	"list_access_policies",
@@ -250,6 +250,17 @@ const EXPECTED_TOOLS = [
 	"get_egress_allowlist_entry",
 	"update_egress_allowlist_entry",
 	"delete_egress_allowlist_entry",
+	// organisation (10)
+	"get_organisation_settings",
+	"update_organisation_settings",
+	"get_data_plane_enforcement",
+	"update_data_plane_enforcement",
+	"get_log_export_enforcement",
+	"update_log_export_enforcement",
+	"get_metadata_schema_enforcement",
+	"update_metadata_schema_enforcement",
+	"get_user_api_key_enforcement",
+	"update_user_api_key_enforcement",
 	// users (10)
 	"list_all_users",
 	"invite_user",

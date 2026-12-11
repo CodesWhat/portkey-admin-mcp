@@ -89,6 +89,14 @@ const DOMAINS = [
 		],
 	},
 	{
+		name: "organisation",
+		routes: [
+			"GET/PUT `/admin/organisation/settings`",
+			"GET/PUT `/admin/organisation/enforcements/data-plane`; GET/PUT `/admin/organisation/enforcements/log-exports`; GET/PUT `/admin/organisation/enforcements/metadata-schema`; GET/PUT `/admin/organisation/enforcements/user-api-key`",
+			"Uses the `/v2` base, like `/admin/organisation/defaults`; the public OpenAPI lists `/v1`.",
+		],
+	},
+	{
 		name: "users",
 		routes: [
 			"GET/PUT/DELETE `/admin/users/{userId}`; GET `/admin/users`",

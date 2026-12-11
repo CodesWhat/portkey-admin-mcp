@@ -14,6 +14,7 @@ release until that reference and the release notes say so.
 ### Added
 
 - API keys: `allowed_ips` (IP/CIDR allowlist, `null` clears it) on create, update and get, and `reveal` on `get_api_key`, which asks Portkey for the raw key. Portkey only reveals to signed-in users, so API-key callers still get the masked value (Portkey spec 46af672f).
+- Organisation settings and enforcement tools (10): org settings plus data-plane, log-export, metadata-schema and user-API-key enforcement policies, in a new `organisation` tool domain (Portkey spec 46af672f).
 
 ## [0.16.10] - 2026-11-27
 

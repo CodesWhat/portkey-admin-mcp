@@ -20,6 +20,13 @@ import {
 	EgressAllowlistEntrySchema,
 	ListEgressAllowlistResponseSchema,
 } from "../schemas/contracts/egress-allowlist.contract.js";
+import {
+	DataPlaneEnforcementsSchema,
+	LogExportEnforcementsSchema,
+	MetadataSchemaEnforcementsSchema,
+	OrganisationSettingsSchema,
+	UserApiKeyEnforcementsSchema,
+} from "../schemas/contracts/organisation.contract.js";
 import { SecretManagerTypeSchema } from "../schemas/contracts/secret-references.contract.js";
 import type { PortkeyService } from "../services/index.js";
 import { registerAccessPoliciesTools } from "./access-policies.tools.js";
@@ -37,6 +44,7 @@ import { registerLimitsTools } from "./limits.tools.js";
 import { registerLoggingTools } from "./logging.tools.js";
 import { registerMcpIntegrationsTools } from "./mcp-integrations.tools.js";
 import { registerMcpServersTools } from "./mcp-servers.tools.js";
+import { registerOrganisationTools } from "./organisation.tools.js";
 import { registerPartialsTools } from "./partials.tools.js";
 import { registerPromptsTools } from "./prompts.tools.js";
 import { registerProvidersTools } from "./providers.tools.js";
@@ -50,6 +58,7 @@ type ToolRegistrar = (server: McpServer, service: PortkeyService) => void;
 const TOOL_DOMAIN_REGISTRARS = [
 	["access-policies", registerAccessPoliciesTools],
 	["egress-allowlist", registerEgressAllowlistTools],
+	["organisation", registerOrganisationTools],
 	["users", registerUsersTools],
 	["workspaces", registerWorkspacesTools],
 	["configs", registerConfigsTools],
@@ -361,6 +370,16 @@ const TOOL_SUCCESS_DATA_SCHEMAS: Partial<Record<string, z.ZodType>> = {
 	get_egress_allowlist_entry: EgressAllowlistEntrySchema,
 	update_egress_allowlist_entry: z.object({}),
 	delete_egress_allowlist_entry: z.object({}),
+	get_organisation_settings: OrganisationSettingsSchema,
+	update_organisation_settings: OrganisationSettingsSchema,
+	get_data_plane_enforcement: DataPlaneEnforcementsSchema,
+	update_data_plane_enforcement: DataPlaneEnforcementsSchema,
+	get_log_export_enforcement: LogExportEnforcementsSchema,
+	update_log_export_enforcement: LogExportEnforcementsSchema,
+	get_metadata_schema_enforcement: MetadataSchemaEnforcementsSchema,
+	update_metadata_schema_enforcement: MetadataSchemaEnforcementsSchema,
+	get_user_api_key_enforcement: UserApiKeyEnforcementsSchema,
+	update_user_api_key_enforcement: UserApiKeyEnforcementsSchema,
 	rotate_api_key: z.object({
 		message: z.string().describe("Rotation confirmation"),
 		warning: z
