@@ -11,8 +11,7 @@ const manifest = JSON.parse(
 );
 const tools = toolDomains.flatMap(({ tools }) => tools);
 test("website inventory covers each published tool once", () => {
-  assert.equal(toolDomains.length, 22);
-  assert.equal(tools.length, 195);
+  assert.equal(tools.length, manifest.tools.length);
   assert.deepEqual(
     [...new Set(tools.map((tool) => tool.name))].sort(),
     manifest.tools.map((tool) => tool.name).sort(),
@@ -51,7 +50,7 @@ for (const [label, eol] of [
       const output = execFileSync(process.execPath, ["--input-type=module", "-e",
         `const { toolDomains } = await import(${JSON.stringify(moduleUrl)}); console.log(toolDomains.flatMap(d => d.tools).length);`
       ], { cwd: join(fixture, "website"), encoding: "utf8", timeout: 10_000 });
-      assert.equal(output.trim(), "195");
+      assert.equal(output.trim(), String(manifest.tools.length));
     } finally {
       rmSync(fixture, { recursive: true, force: true });
     }

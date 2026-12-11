@@ -9,6 +9,8 @@ import { once } from "node:events";
 import { chromium, webkit } from "playwright-core";
 import manual from "../content/manual.config.json" with { type: "json" };
 import { toolDomains } from "../src/lib/tool-catalog.mjs";
+const toolCount = toolDomains.reduce((n, d) => n + d.tools.length, 0);
+const domainCount = toolDomains.length;
 const releaseVersion = manual.tag.replace(/^v/, "");
 const releaseUrl = `https://github.com/${manual.repo}/releases/tag/${manual.tag}`;
 
@@ -236,12 +238,12 @@ async function suite(browser, engine, base) {
   );
   await check("tools: domains, paging, search and annotation filters", {}, async (_, page) => {
     await open(page, "/");
-    expect((await page.locator(".dcard").count()) === 22, "expected 22 domains");
+    expect((await page.locator(".dcard").count()) === domainCount, `expected ${domainCount} domains`);
     expect(
       (await page.locator(".tool-row").count()) === 14,
       "default view should show the prompts domain",
     );
-    await page.getByRole("button", { name: "Show all 195", exact: true }).click();
+    await page.getByRole("button", { name: `Show all ${toolCount}`, exact: true }).click();
     expect((await page.locator(".tool-row").count()) === 40, "first page should show 40 tools");
     await page.getByRole("button", { name: "Show 40 more", exact: true }).click();
     expect((await page.locator(".tool-row").count()) === 80, "second page should show 80 tools");
@@ -278,7 +280,7 @@ async function suite(browser, engine, base) {
     expect((await page.locator(".tool-row").count()) === 0, "nonsense search should be empty");
     await page.locator("#tool-q").press("Escape");
     expect(
-      (await page.locator(".dcard:visible").count()) === 22,
+      (await page.locator(".dcard:visible").count()) === domainCount,
       "Escape should restore domain grid",
     );
     expect(
@@ -325,7 +327,7 @@ async function suite(browser, engine, base) {
   });
   await check("tools: second page lists unique tool names after the first page", {}, async (_, page) => {
     await open(page, "/");
-    await page.getByRole("button", { name: "Show all 195", exact: true }).click();
+    await page.getByRole("button", { name: `Show all ${toolCount}`, exact: true }).click();
     const names = () => page.locator(".tool-row .tn").allInnerTexts();
     const first = await names();
     await page.getByRole("button", { name: "Show 40 more", exact: true }).click();
