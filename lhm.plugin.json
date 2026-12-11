@@ -1243,42 +1243,55 @@
 						"type": "object",
 						"properties": {
 							"api_keys": {
+								"description": "true lets workspaces manage their own api keys permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"virtual_keys": {
+								"description": "true lets workspaces manage their own virtual keys permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"logs": {
+								"description": "true lets workspaces manage their own logs permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"analytics": {
+								"description": "true lets workspaces manage their own analytics permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"users": {
+								"description": "true lets workspaces manage their own users permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"workspaces": {
+								"description": "true lets workspaces manage their own workspaces permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"configs": {
+								"description": "true lets workspaces manage their own configs permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"guardrails": {
+								"description": "true lets workspaces manage their own guardrails permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"data_visibility": {
+								"description": "true lets workspaces manage their own data visibility permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"prompts": {
+								"description": "true lets workspaces manage their own prompts permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"workspace_integrations": {
+								"description": "true lets workspaces manage their own workspace integrations permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"workspace_mcp_integrations": {
+								"description": "true lets workspaces manage their own workspace mcp integrations permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							},
 							"mcp_servers": {
+								"description": "true lets workspaces manage their own mcp servers permissions; false keeps the organisation setting authoritative",
 								"type": "boolean"
 							}
 						},
@@ -1692,9 +1705,11 @@
 								"type": "object",
 								"properties": {
 									"workspace_prefix": {
+										"description": "Prefix that marks a SCIM group name as a workspace group",
 										"type": "string"
 									},
 									"role_separator": {
+										"description": "Separator between the workspace name and the role in a SCIM group name",
 										"type": "string"
 									}
 								},

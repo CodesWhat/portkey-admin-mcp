@@ -334,7 +334,12 @@ export const UpdateSecurityPermissionsRequestSchema = z
 				Object.fromEntries(
 					WORKSPACE_OVERRIDE_GROUPS.map((group) => [
 						group,
-						z.boolean().optional(),
+						z
+							.boolean()
+							.optional()
+							.describe(
+								`true lets workspaces manage their own ${group.replaceAll("_", " ")} permissions; false keeps the organisation setting authoritative`,
+							),
 					]),
 				) as Record<
 					(typeof WORKSPACE_OVERRIDE_GROUPS)[number],
@@ -568,8 +573,16 @@ export const UpdateScimSettingsRequestSchema = z
 			),
 		scim_settings: z
 			.looseObject({
-				workspace_prefix: z.string().optional(),
-				role_separator: z.string().optional(),
+				workspace_prefix: z
+					.string()
+					.optional()
+					.describe("Prefix that marks a SCIM group name as a workspace group"),
+				role_separator: z
+					.string()
+					.optional()
+					.describe(
+						"Separator between the workspace name and the role in a SCIM group name",
+					),
 			})
 			.nullable()
 			.optional()
