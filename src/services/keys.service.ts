@@ -128,6 +128,7 @@ export interface ApiKey {
 	defaults: ApiKeyDefaults | null;
 	alert_emails: string[];
 	expires_at: string | null;
+	allowed_ips?: string[] | null;
 	object: "api-key";
 }
 
@@ -155,6 +156,7 @@ export interface CreateApiKeyRequest {
 	defaults?: ApiKeyDefaults;
 	alert_emails?: string[];
 	expires_at?: string;
+	allowed_ips?: string[] | null;
 	rotation_policy?: ApiKeyRotationPolicy | null;
 }
 
@@ -174,6 +176,7 @@ export interface UpdateApiKeyRequest {
 	defaults?: ApiKeyDefaults;
 	alert_emails?: string[];
 	expires_at?: string | null;
+	allowed_ips?: string[] | null;
 	rotation_policy?: ApiKeyRotationPolicy | null;
 }
 
@@ -252,8 +255,11 @@ export class KeysService extends BaseService {
 		});
 	}
 
-	async getApiKey(id: string): Promise<ApiKey> {
-		return this.get<ApiKey>(`/api-keys/${this.encodePathSegment(id)}`);
+	async getApiKey(id: string, options?: { reveal?: boolean }): Promise<ApiKey> {
+		return this.get<ApiKey>(
+			`/api-keys/${this.encodePathSegment(id)}`,
+			options?.reveal ? { reveal: true } : undefined,
+		);
 	}
 
 	async updateApiKey(
