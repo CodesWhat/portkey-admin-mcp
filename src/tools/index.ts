@@ -209,6 +209,7 @@ const ENTERPRISE_GATED_TOOL_NAMES = new Set([
 	"create_scim_workspace_mapping",
 	"delete_scim_workspace_mapping",
 	"list_scim_groups",
+	"update_encryption_settings",
 ]);
 
 const ENTERPRISE_GATED_DESCRIPTION_NOTE =

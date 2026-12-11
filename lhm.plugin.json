@@ -1,7 +1,7 @@
 {
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
-	"version": "0.16.10",
+	"version": "0.16.11",
 	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
@@ -1039,7 +1039,7 @@
 		},
 		{
 			"name": "update_encryption_settings",
-			"description": "Set or clear the organisation's KMS envelope-encryption configuration (Enterprise plans). This changes the organisation-wide security posture: pointing at the wrong or an inaccessible key can make stored data unreadable. The configuration is replaced as a whole, so region and key_arn are both required, and encryption_settings null clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			"description": "Set or clear the organisation's KMS envelope-encryption configuration (Enterprise plans). This changes the organisation-wide security posture: pointing at the wrong or an inaccessible key can make stored data unreadable. The configuration is replaced as a whole, so region and key_arn are both required, and encryption_settings null clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {

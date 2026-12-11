@@ -183,32 +183,32 @@ Then use this config:
 
 <h2 align="center" id="what-you-can-do">What You Can Do</h2>
 
-| Category               | Tools | Examples                                                                                                                              |
-| ---------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| **Prompts**            | 14    | Create, version, render, execute, migrate, promote prompts                                                                            |
-| **Prompt Partials**    | 7     | Reusable prompt fragments with versioning                                                                                             |
-| **Prompt Labels**      | 5     | Organize prompt versions (production, staging, dev)                                                                                   |
-| **Configs**            | 6     | Gateway routing, caching, retry, loadbalancing                                                                                        |
-| **Deployments**        | 6     | Register, inspect, update, archive, and ping self-hosted Gateways                                                                     |
-| **API Keys**           | 6     | Create, rotate, and manage scoped API keys                                                                                            |
-| **Secret References**  | 5     | Manage AWS, Azure, and HashiCorp external-secret references                                                                           |
-| **Virtual Keys**       | 5     | Manage provider access keys                                                                                                           |
-| **Collections**        | 5     | Group prompts by app or project                                                                                                       |
-| **Providers**          | 5     | Manage AI provider configurations                                                                                                     |
-| **Integrations**       | 11    | Provider integrations, model pricing, models, workspace access                                                                        |
-| **MCP Integrations**   | 10    | External MCP tool integrations                                                                                                        |
-| **MCP Servers**        | 12    | MCP server registry, capabilities, and live connections                                                                               |
-| **Guardrails**         | 14    | LLM and MCP-tool policies, server mappings, organisation defaults, workspace exclusions                                               |
-| **Access Policies**    | 5     | Allow/deny users, groups, and agents access to MCP tools and provider models                                                          |
-| **Egress Allowlist**   | 5     | Organisation trust for custom outbound hosts                                                                                          |
+| Category               | Tools | Examples                                                                                                                                             |
+| ---------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Prompts**            | 14    | Create, version, render, execute, migrate, promote prompts                                                                                           |
+| **Prompt Partials**    | 7     | Reusable prompt fragments with versioning                                                                                                            |
+| **Prompt Labels**      | 5     | Organize prompt versions (production, staging, dev)                                                                                                  |
+| **Configs**            | 6     | Gateway routing, caching, retry, loadbalancing                                                                                                       |
+| **Deployments**        | 6     | Register, inspect, update, archive, and ping self-hosted Gateways                                                                                    |
+| **API Keys**           | 6     | Create, rotate, and manage scoped API keys                                                                                                           |
+| **Secret References**  | 5     | Manage AWS, Azure, and HashiCorp external-secret references                                                                                          |
+| **Virtual Keys**       | 5     | Manage provider access keys                                                                                                                          |
+| **Collections**        | 5     | Group prompts by app or project                                                                                                                      |
+| **Providers**          | 5     | Manage AI provider configurations                                                                                                                    |
+| **Integrations**       | 11    | Provider integrations, model pricing, models, workspace access                                                                                       |
+| **MCP Integrations**   | 10    | External MCP tool integrations                                                                                                                       |
+| **MCP Servers**        | 12    | MCP server registry, capabilities, and live connections                                                                                              |
+| **Guardrails**         | 14    | LLM and MCP-tool policies, server mappings, organisation defaults, workspace exclusions                                                              |
+| **Access Policies**    | 5     | Allow/deny users, groups, and agents access to MCP tools and provider models                                                                         |
+| **Egress Allowlist**   | 5     | Organisation trust for custom outbound hosts                                                                                                         |
 | **Organisation**       | 31    | Organisation settings, enforcement policies, security and encryption settings, sign-in and SSO, JWT, login domains, SCIM settings and group mappings |
-| **Usage Limits**       | 7     | Cost and token consumption limits                                                                                                     |
-| **Rate Limits**        | 5     | Request frequency controls                                                                                                            |
-| **Analytics**          | 25    | Cost, latency, errors, tokens, cache, feedback, provider, MCP, A2A, and workspace groups; organisation scope and workspace exclusions |
-| **Logging**            | 10    | Log retrieval, ingestion, export, and field restrictions                                                                              |
-| **Tracing**            | 2     | Feedback creation and updates on traces                                                                                               |
-| **Users & Workspaces** | 24    | User management, invites, workspace members, SCIM group mappings                                                                      |
-| **Audit**              | 1     | Audit log access                                                                                                                      |
+| **Usage Limits**       | 7     | Cost and token consumption limits                                                                                                                    |
+| **Rate Limits**        | 5     | Request frequency controls                                                                                                                           |
+| **Analytics**          | 25    | Cost, latency, errors, tokens, cache, feedback, provider, MCP, A2A, and workspace groups; organisation scope and workspace exclusions                |
+| **Logging**            | 10    | Log retrieval, ingestion, export, and field restrictions                                                                                             |
+| **Tracing**            | 2     | Feedback creation and updates on traces                                                                                                              |
+| **Users & Workspaces** | 24    | User management, invites, workspace members, SCIM group mappings                                                                                     |
+| **Audit**              | 1     | Audit log access                                                                                                                                     |
 
 **226 tools total across 23 tool domains.** See [ENDPOINTS.md](./ENDPOINTS.md) for the full list with descriptions.
 
@@ -228,7 +228,7 @@ If a tool returns a `403` with Portkey error `AB03`, it means missing scopes —
 <details>
 <summary><strong>Enterprise-gated tools and other scope requirements</strong></summary>
 
-### Enterprise-gated tools (57)
+### Enterprise-gated tools (58)
 
 The following tools require an **organisation-level scope that is only available on Portkey Enterprise plans**. They return `403 You do not have enough permissions to execute this request` on workspace plans. Their descriptions include an `Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.` suffix so MCP clients know upfront.
 
@@ -242,6 +242,7 @@ The following tools require an **organisation-level scope that is only available
 | Organisation guardrails (6) | `get_organisation_defaults`, `update_organisation_defaults`, `list_input_guardrail_workspace_exclusions`, `update_input_guardrail_workspace_exclusions`, `list_output_guardrail_workspace_exclusions`, `update_output_guardrail_workspace_exclusions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `organisation_settings.read/update` and `organisation_exclusions.list/update` |
 | Log exports (8)             | `create_log_export`, `list_log_exports`, `get_log_export`, `start_log_export`, `cancel_log_export`, `download_log_export`, `update_log_export`, `get_log_export_field_restrictions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Enterprise Logs Export + `logs.export`                                        |
 | SCIM groups (4)             | `list_scim_groups`, `list_scim_workspace_mappings`, `create_scim_workspace_mapping`, `delete_scim_workspace_mapping`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | SCIM enabled + organisation admin access                                      |
+| Organisation security (1)   | `update_encryption_settings`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ### Other scope requirements
 
