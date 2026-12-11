@@ -55,6 +55,34 @@ function normalizeHostWithoutPort(value: string): string {
 	return normalized.split(":", 1)[0];
 }
 
+const BRACKETED_HOST_PATTERN = /^(\[[0-9a-f:.]+\])(?::(\d{1,5}))?$/;
+const REG_NAME_HOST_PATTERN = /^([^\s@/?#\\:[\]]+)(?::(\d{1,5}))?$/;
+const CONTROL_CHARACTER_PATTERN = /\p{Cc}/u;
+
+/**
+ * Parse a Host header as a plain host[:port]: a bracketed IPv6 literal or a
+ * reg-name/IPv4, optionally followed by a port in 1..65535. Returns the
+ * lowercased host without its port, or null for anything else (userinfo,
+ * paths, empty or non-numeric ports, whitespace, control characters). The
+ * port value is only checked for syntax, not matched against the allow-list.
+ */
+function parseHostHeader(value: string): string | null {
+	const normalized = value.trim().toLowerCase();
+	const match =
+		normalized.match(BRACKETED_HOST_PATTERN) ??
+		normalized.match(REG_NAME_HOST_PATTERN);
+	if (!match || CONTROL_CHARACTER_PATTERN.test(normalized)) {
+		return null;
+	}
+	if (match[2] !== undefined) {
+		const port = Number(match[2]);
+		if (port < 1 || port > 65535) {
+			return null;
+		}
+	}
+	return match[1];
+}
+
 function isOriginMatch(origin: string, allowedOrigin: string): boolean {
 	const originParts = parseOriginParts(origin);
 	const allowedParts = parseOriginParts(allowedOrigin);
@@ -125,7 +153,10 @@ export function isAllowedHost(host: string): boolean {
 	if (allowedOrigins.includes("*")) {
 		return true;
 	}
-	const hostWithoutPort = normalizeHostWithoutPort(host);
+	const hostWithoutPort = parseHostHeader(host);
+	if (hostWithoutPort === null) {
+		return false;
+	}
 
 	return allowedOrigins.some((allowed) => {
 		const allowedParts = parseOriginParts(allowed);
