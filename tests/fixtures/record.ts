@@ -99,22 +99,30 @@ interface Endpoint {
 const ENDPOINTS: Endpoint[] = [
 	{ name: "access-policies-list", path: "/policies/access" },
 	{ name: "egress-allowlist-list", path: "/egress-allowlist", version: "v2" },
-	{ name: "organisation-settings-get", path: "/admin/organisation/settings" },
+	{
+		name: "organisation-settings-get",
+		path: "/admin/organisation/settings",
+		version: "v2",
+	},
 	{
 		name: "organisation-data-plane-enforcement-get",
 		path: "/admin/organisation/enforcements/data-plane",
+		version: "v2",
 	},
 	{
 		name: "organisation-log-export-enforcement-get",
 		path: "/admin/organisation/enforcements/log-exports",
+		version: "v2",
 	},
 	{
 		name: "organisation-metadata-schema-enforcement-get",
 		path: "/admin/organisation/enforcements/metadata-schema",
+		version: "v2",
 	},
 	{
 		name: "organisation-user-api-key-enforcement-get",
 		path: "/admin/organisation/enforcements/user-api-key",
+		version: "v2",
 	},
 	{
 		name: "organisation-data-plane-security-get",
