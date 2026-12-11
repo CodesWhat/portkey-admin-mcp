@@ -3,8 +3,11 @@ import { z } from "zod";
 import {
 	AT_LEAST_ONE_FIELD,
 	CreateAuthDomainRequestSchema,
+	CreateScimGroupMappingRequestSchema,
+	ListScimGroupMappingsRequestSchema,
 	requireOneField,
 	UPDATE_AUTH_DOMAIN_SHAPE,
+	UPDATE_SCIM_GROUP_MAPPING_SHAPE,
 	UpdateDataPlaneEnforcementsRequestSchema,
 	UpdateDataPlaneSecuritySettingsRequestSchema,
 	UpdateEncryptionSettingsRequestSchema,
@@ -13,6 +16,7 @@ import {
 	UpdateMetadataSchemaEnforcementsRequestSchema,
 	UpdateOrganisationAuthSettingsRequestSchema,
 	UpdateOrganisationSettingsRequestSchema,
+	UpdateScimSettingsRequestSchema,
 	UpdateSecurityPermissionsRequestSchema,
 	UpdateUserApiKeyEnforcementsRequestSchema,
 	VERIFY_AUTH_DOMAIN_MESSAGE,
@@ -40,6 +44,17 @@ const VERIFY_AUTH_DOMAIN_INPUT = z
 		({ id: _id, ...fields }) => requireOneField(fields),
 		VERIFY_AUTH_DOMAIN_MESSAGE,
 	);
+const SCIM_MAPPING_ID = z
+	.string()
+	.uuid()
+	.describe(
+		"SCIM group mapping UUID from list_scim_group_mappings or create_scim_group_mapping",
+	);
+const SCIM_MAPPING_LOOKUP = { id: SCIM_MAPPING_ID };
+const UPDATE_SCIM_GROUP_MAPPING_INPUT = z.object({
+	...SCIM_MAPPING_LOOKUP,
+	...UPDATE_SCIM_GROUP_MAPPING_SHAPE,
+});
 const POLICY_WRITE_ANNOTATIONS = {
 	readOnlyHint: false,
 	destructiveHint: true,
@@ -324,5 +339,70 @@ export function registerOrganisationTools(
 		},
 		async ({ id, ...params }) =>
 			jsonResult(await service.organisation.verifyAuthDomain(id, params)),
+	);
+
+	server.registerTool(
+		"get_scim_settings",
+		{
+			description:
+				"Read the organisation's SCIM provisioning configuration: whether SCIM is enabled, the workspace prefix and role separator used to map SCIM groups onto workspaces, and the SCIM-only sign-in restrictions. The SCIM token is never returned. Inspect this before update_scim_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getScimSettings()),
+	);
+	server.registerTool(
+		"update_scim_settings",
+		{
+			description:
+				"Enable or disable SCIM provisioning, configure how SCIM groups map onto workspaces, and restrict sign-in to SCIM-provisioned users. This changes org-wide sign-in and security posture: use_only_scim can lock out users who were not provisioned by the identity provider, and disabling SCIM revokes its token and clears the SCIM-only restrictions. Enabling SCIM returns the new SCIM token once in this response, so store it securely. Only supplied fields change and at least one is required. Available on plans that include SCIM. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UpdateScimSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateScimSettings(params)),
+	);
+
+	server.registerTool(
+		"list_scim_group_mappings",
+		{
+			description:
+				"List SCIM group to workspace role mappings through the organisation auth settings API, with page, page_size and workspace, group and role filters. Use this with an organisation API key that has the organisation_auth.read scope. list_scim_workspace_mappings lists SCIM group to workspace mappings through the older /scim/workspaces route instead. Use this one when you also need to change a mapping's role with update_scim_group_mapping, which the /scim/workspaces tools cannot do; mapping ids are not interchangeable between the two sets of tools. Returns total_count and the current page.",
+			inputSchema: ListScimGroupMappingsRequestSchema.shape,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.listScimGroupMappings(params)),
+	);
+	server.registerTool(
+		"create_scim_group_mapping",
+		{
+			description:
+				"Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
+			inputSchema: CreateScimGroupMappingRequestSchema,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.createScimGroupMapping(params)),
+	);
+	server.registerTool(
+		"update_scim_group_mapping",
+		{
+			description:
+				"Change the role an existing SCIM group mapping grants, which changes workspace access for every member of that group. Only the role changes; the workspace and group stay as they are. Inspect list_scim_group_mappings first. There is no equivalent in the /scim/workspaces tools, which can only create and delete. Repeating the same role is safe. Returns the mapping. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UPDATE_SCIM_GROUP_MAPPING_INPUT,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async ({ id, role }) =>
+			jsonResult(
+				await service.organisation.updateScimGroupMapping(id, { role }),
+			),
+	);
+	server.registerTool(
+		"delete_scim_group_mapping",
+		{
+			description:
+				"Delete a SCIM group mapping by id through the organisation auth settings API, so the group stops granting that workspace role. Other mappings for the same SCIM group are not affected, and the SCIM group and workspace are not deleted. Inspect list_scim_group_mappings first. delete_scim_workspace_mapping does the same through the older /scim/workspaces route using a mapping_id from list_scim_workspace_mappings; use the tool that matches where the id came from. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: SCIM_MAPPING_LOOKUP,
+		},
+		async ({ id }) =>
+			jsonResult(await service.organisation.deleteScimGroupMapping(id)),
 	);
 }

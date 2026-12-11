@@ -8,10 +8,12 @@ import {
 	EncryptionSettingsSchema,
 	JwtAuthSettingsSchema,
 	ListAuthDomainsResponseSchema,
+	ListScimGroupMappingsResponseSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationAuthSettingsSchema,
 	OrganisationSettingsSchema,
+	ScimSettingsSchema,
 	SecurityPermissionsSchema,
 	UserApiKeyEnforcementsSchema,
 } from "../src/schemas/contracts/organisation.contract.js";
@@ -34,6 +36,8 @@ const FIXTURES = [
 	["organisation-auth-settings-get", OrganisationAuthSettingsSchema],
 	["organisation-jwt-settings-get", JwtAuthSettingsSchema],
 	["organisation-auth-domains-list", ListAuthDomainsResponseSchema],
+	["organisation-scim-settings-get", ScimSettingsSchema],
+	["organisation-scim-mappings-list", ListScimGroupMappingsResponseSchema],
 ] as const;
 
 function loadFixture(name: string): Record<string, unknown> {
@@ -95,10 +99,12 @@ const READ_TOOLS = [
 	"get_security_permissions",
 	"get_organisation_auth_settings",
 	"get_jwt_auth_settings",
+	"get_scim_settings",
 ];
 const WRITE_TOOLS = [
 	...READ_TOOLS.map((name) => name.replace("get_", "update_")),
 	"update_auth_domain",
+	"update_scim_group_mapping",
 ];
 
 describe("organisation response contracts", () => {
@@ -146,7 +152,15 @@ describe("organisation tool discovery", () => {
 			assert.equal(tools(name).annotations?.destructiveHint, false);
 		}
 		assert.equal(tools("list_auth_domains").annotations?.readOnlyHint, true);
-		for (const name of ["create_auth_domain", "verify_auth_domain"]) {
+		assert.equal(
+			tools("list_scim_group_mappings").annotations?.readOnlyHint,
+			true,
+		);
+		for (const name of [
+			"create_auth_domain",
+			"verify_auth_domain",
+			"create_scim_group_mapping",
+		]) {
 			const { annotations } = tools(name);
 			assert.equal(annotations?.readOnlyHint, false);
 			assert.equal(annotations?.idempotentHint, false);
@@ -180,6 +194,9 @@ describe("organisation request validation", () => {
 			"update_jwt_auth_settings",
 			"update_auth_domain",
 			"verify_auth_domain",
+			"update_scim_settings",
+			"create_scim_group_mapping",
+			"update_scim_group_mapping",
 		]) {
 			assert.equal(parses(tool, {}), false, tool);
 		}
@@ -359,6 +376,53 @@ describe("organisation request validation", () => {
 			false,
 		);
 		assert.equal(parses("delete_auth_domain", {}), false);
+	});
+	it("validates SCIM settings and group mapping requests", () => {
+		const id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+		assert.ok(parses("update_scim_settings", { scim_enabled: true }));
+		assert.ok(
+			parses("update_scim_settings", {
+				scim_settings: { workspace_prefix: "pk-", role_separator: "-" },
+			}),
+		);
+		assert.ok(parses("update_scim_settings", { scim_settings: null }));
+		assert.equal(parses("update_scim_settings", { use_only_scim: 1 }), false);
+		assert.equal(parses("update_scim_settings", { unknown: true }), false);
+		assert.ok(
+			parses("create_scim_group_mapping", {
+				workspace_id: "ws-example",
+				role: "member",
+				scim_group_name: "engineering",
+			}),
+		);
+		assert.equal(
+			parses("create_scim_group_mapping", {
+				workspace_id: "ws-example",
+				role: "member",
+			}),
+			false,
+		);
+		assert.equal(
+			parses("create_scim_group_mapping", {
+				workspace_id: "ws-example",
+				role: "owner",
+				scim_group_name: "engineering",
+			}),
+			false,
+		);
+		assert.ok(parses("update_scim_group_mapping", { id, role: "manager" }));
+		assert.equal(parses("update_scim_group_mapping", { id }), false);
+		assert.equal(
+			parses("update_scim_group_mapping", { id: "nope", role: "admin" }),
+			false,
+		);
+		assert.ok(parses("list_scim_group_mappings", { page: 0, page_size: 1000 }));
+		assert.equal(
+			parses("list_scim_group_mappings", { page_size: 1001 }),
+			false,
+		);
+		assert.equal(parses("list_scim_group_mappings", { role: "owner" }), false);
+		assert.equal(parses("delete_scim_group_mapping", {}), false);
 	});
 });
 
@@ -618,6 +682,85 @@ describe("organisation tool requests", () => {
 			response: { success: true },
 			fixture: "organisation-auth-domains-list",
 		},
+		{
+			name: "get_scim_settings",
+			method: "GET",
+			path: "/admin/organisation/auth-settings/scim",
+			args: {},
+			fixture: "organisation-scim-settings-get",
+		},
+		{
+			name: "update_scim_settings",
+			method: "PUT",
+			path: "/admin/organisation/auth-settings/scim",
+			args: { scim_enabled: true, use_only_scim: false },
+			body: { scim_enabled: true, use_only_scim: false },
+			response: {
+				object: "organisation_scim_settings",
+				scim_enabled: true,
+				scim_settings: null,
+				use_only_scim: 0,
+				use_only_scim_org: 0,
+				scim_token: "returned-once",
+			},
+			fixture: "organisation-scim-settings-get",
+		},
+		{
+			name: "list_scim_group_mappings",
+			method: "GET",
+			path: "/admin/organisation/auth-settings/scim/mappings",
+			args: { page: 0, page_size: 50, role: "member" },
+			query: "page=0&page_size=50&role=member",
+			fixture: "organisation-scim-mappings-list",
+		},
+		{
+			name: "create_scim_group_mapping",
+			method: "POST",
+			path: "/admin/organisation/auth-settings/scim/mappings",
+			args: {
+				workspace_id: "ws-example",
+				role: "manager",
+				scim_group_name: "engineering",
+			},
+			body: {
+				workspace_id: "ws-example",
+				role: "manager",
+				scim_group_name: "engineering",
+			},
+			response: {
+				object: "organisation_scim_mapping",
+				id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+				workspace_id: "ws-example",
+				scim_group: "engineering",
+				role: "manager",
+				scim_group_id: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+			},
+			fixture: "organisation-scim-mappings-list",
+		},
+		{
+			name: "update_scim_group_mapping",
+			method: "PUT",
+			path: "/admin/organisation/auth-settings/scim/mappings/3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+			args: { id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301", role: "manager" },
+			body: { role: "manager" },
+			response: {
+				object: "organisation_scim_mapping",
+				id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+				workspace_id: "ws-example",
+				scim_group: "engineering",
+				role: "manager",
+				scim_group_id: "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+			},
+			fixture: "organisation-scim-mappings-list",
+		},
+		{
+			name: "delete_scim_group_mapping",
+			method: "DELETE",
+			path: "/admin/organisation/auth-settings/scim/mappings/3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+			args: { id: "3f2504e0-4f89-41d3-9a0c-0305e82c3301" },
+			response: { success: true },
+			fixture: "organisation-scim-mappings-list",
+		},
 	] as const;
 
 	for (const scenario of cases) {
@@ -646,6 +789,7 @@ describe("organisation tool requests", () => {
 				const { url, init } = requests[0];
 				assert.equal(url.pathname, `/v2${scenario.path}`);
 				assert.equal(init?.method, scenario.method);
+				if ("query" in scenario) assert.equal(url.search, `?${scenario.query}`);
 				assert.equal(
 					new Headers(init?.headers).get("x-portkey-api-key"),
 					"organisation-test-key",

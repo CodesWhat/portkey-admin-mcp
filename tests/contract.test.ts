@@ -651,6 +651,8 @@ describe("Contract: fixtures manifest", () => {
 			"organisation-metadata-schema-enforcement-get",
 			"organisation-settings-get",
 			"organisation-user-api-key-enforcement-get",
+			"organisation-scim-settings-get",
+			"organisation-scim-mappings-list",
 			"organisation-auth-domains-list",
 			"organisation-auth-settings-get",
 			"organisation-jwt-settings-get",

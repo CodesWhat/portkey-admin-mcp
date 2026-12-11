@@ -146,6 +146,16 @@ const ENDPOINTS: Endpoint[] = [
 		path: "/admin/organisation/auth-settings/domains",
 		version: "v2",
 	},
+	{
+		name: "organisation-scim-settings-get",
+		path: "/admin/organisation/auth-settings/scim",
+		version: "v2",
+	},
+	{
+		name: "organisation-scim-mappings-list",
+		path: "/admin/organisation/auth-settings/scim/mappings",
+		version: "v2",
+	},
 	{ name: "configs-list", path: "/configs" },
 	{ name: "prompts-list", path: "/prompts" },
 	{ name: "virtual-keys-list", path: "/virtual-keys" },

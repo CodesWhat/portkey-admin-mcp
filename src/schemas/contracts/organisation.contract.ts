@@ -537,3 +537,112 @@ export const VERIFY_AUTH_DOMAIN_MESSAGE = {
 export const VerifyAuthDomainRequestSchema = z
 	.object(VERIFY_AUTH_DOMAIN_SHAPE)
 	.refine(requireOneField, VERIFY_AUTH_DOMAIN_MESSAGE);
+
+/*
+ * SCIM settings and group mappings: `/admin/organisation/auth-settings/scim`
+ * and `/scim/mappings`. Distinct from the workspace-scoped `/scim/workspaces`
+ * routes owned by the workspaces domain.
+ */
+
+const ScimGroupSettingsResponseSchema = z.looseObject({
+	workspace_prefix: z.string().optional(),
+	role_separator: z.string().optional(),
+	group_based_user_provisioning: z.boolean().optional(),
+	skip_scim_get_audit_logs: z.boolean().optional(),
+});
+export const ScimSettingsSchema = z.object({
+	object: z.literal("organisation_scim_settings"),
+	scim_enabled: z.boolean(),
+	scim_settings: ScimGroupSettingsResponseSchema.nullable(),
+	use_only_scim: IntegerOrBooleanSchema,
+	use_only_scim_org: IntegerOrBooleanSchema,
+	scim_token: z.string().optional(),
+});
+export const UpdateScimSettingsRequestSchema = z
+	.object({
+		scim_enabled: z
+			.boolean()
+			.optional()
+			.describe(
+				"Enable or disable SCIM. Enabling returns a SCIM token once; disabling revokes it and clears the SCIM-only restrictions",
+			),
+		scim_settings: z
+			.looseObject({
+				workspace_prefix: z.string().optional(),
+				role_separator: z.string().optional(),
+			})
+			.nullable()
+			.optional()
+			.describe(
+				"Workspace prefix and role separator used to map SCIM groups onto workspaces; null clears it",
+			),
+		use_only_scim: z
+			.boolean()
+			.optional()
+			.describe(
+				"Restrict sign-in to SCIM-provisioned users. SCIM must be enabled already or in the same request",
+			),
+		use_only_scim_org: z
+			.boolean()
+			.optional()
+			.describe("Organisation-level SCIM-only sign-in restriction"),
+	})
+	.strict()
+	.refine(requireOneField, AT_LEAST_ONE_FIELD);
+
+const ScimRoleSchema = z.enum(["admin", "manager", "member"]);
+export const ScimGroupMappingSchema = z.object({
+	object: z.literal("organisation_scim_mapping"),
+	id: z.string(),
+	workspace_id: z.string(),
+	scim_group: z.string().nullable(),
+	role: ScimRoleSchema,
+	scim_group_id: z.string(),
+});
+export const ListScimGroupMappingsResponseSchema = z.object({
+	object: z.literal("organisation_scim_mapping_list"),
+	mappings: z.array(ScimGroupMappingSchema.omit({ object: true })),
+	total_count: z.number().int(),
+	page: z.number().int(),
+	page_size: z.number().int(),
+});
+export const ListScimGroupMappingsRequestSchema = z.object({
+	page: z.coerce
+		.number()
+		.int()
+		.min(0)
+		.optional()
+		.describe("Zero-indexed page number"),
+	page_size: z.coerce
+		.number()
+		.int()
+		.min(1)
+		.max(1000)
+		.optional()
+		.describe("Items per page, 1-1000"),
+	workspace_id: z.string().optional().describe("Filter by workspace"),
+	scim_group_id: z.uuid().optional().describe("Filter by SCIM group UUID"),
+	role: ScimRoleSchema.optional().describe("Filter by role"),
+});
+export const CreateScimGroupMappingRequestSchema = z
+	.object({
+		workspace_id: z.string().min(1).describe("Workspace ID or slug"),
+		role: ScimRoleSchema.describe("Role granted to the group's members"),
+		scim_group_id: z.uuid().optional().describe("Existing SCIM group UUID"),
+		scim_group_name: z
+			.string()
+			.min(1)
+			.optional()
+			.describe("SCIM group name; created if it does not exist yet"),
+	})
+	.refine(
+		(value) =>
+			value.scim_group_id !== undefined || value.scim_group_name !== undefined,
+		{
+			message: "Provide scim_group_id or scim_group_name",
+			path: ["scim_group_id"],
+		},
+	);
+export const UPDATE_SCIM_GROUP_MAPPING_SHAPE = {
+	role: ScimRoleSchema.describe("New role granted by the mapping"),
+};

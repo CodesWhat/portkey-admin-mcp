@@ -96,6 +96,7 @@ const DOMAINS = [
 			"GET/PUT `/admin/organisation/security-settings/data-plane`; GET/PUT `/admin/organisation/security-settings/encryption`; GET/PUT `/admin/organisation/security-settings/permissions`",
 			"GET/PUT `/admin/organisation/auth-settings`; GET/PUT `/admin/organisation/auth-settings/jwt`",
 			"GET/POST `/admin/organisation/auth-settings/domains`; PUT/DELETE `/admin/organisation/auth-settings/domains/{id}`; POST `/admin/organisation/auth-settings/domains/{id}/verify`",
+			"GET/PUT `/admin/organisation/auth-settings/scim`; GET/POST `/admin/organisation/auth-settings/scim/mappings`; PUT/DELETE `/admin/organisation/auth-settings/scim/mappings/{id}`",
 			"Uses the `/v2` base, like `/admin/organisation/defaults`; the public OpenAPI lists `/v1`.",
 		],
 	},

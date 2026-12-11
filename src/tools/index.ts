@@ -27,11 +27,14 @@ import {
 	EncryptionSettingsSchema,
 	JwtAuthSettingsSchema,
 	ListAuthDomainsResponseSchema,
+	ListScimGroupMappingsResponseSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationAuthSettingsSchema,
 	OrganisationAuthSettingsUpdateResponseSchema,
 	OrganisationSettingsSchema,
+	ScimGroupMappingSchema,
+	ScimSettingsSchema,
 	SecurityPermissionsSchema,
 	UserApiKeyEnforcementsSchema,
 } from "../schemas/contracts/organisation.contract.js";
@@ -404,6 +407,12 @@ const TOOL_SUCCESS_DATA_SCHEMAS: Partial<Record<string, z.ZodType>> = {
 	update_auth_domain: z.object({}),
 	delete_auth_domain: z.object({}),
 	verify_auth_domain: z.object({}),
+	get_scim_settings: ScimSettingsSchema,
+	update_scim_settings: ScimSettingsSchema,
+	list_scim_group_mappings: ListScimGroupMappingsResponseSchema,
+	create_scim_group_mapping: ScimGroupMappingSchema,
+	update_scim_group_mapping: ScimGroupMappingSchema,
+	delete_scim_group_mapping: z.object({}),
 	rotate_api_key: z.object({
 		message: z.string().describe("Rotation confirmation"),
 		warning: z

@@ -2,7 +2,7 @@
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
 	"version": "0.16.10",
-	"description": "Portkey Admin API MCP server with current control-plane coverage, 220 tools, and Prisma AIRS interoperability guidance.",
+	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
 	"category": "development",
@@ -1661,6 +1661,202 @@
 			}
 		},
 		{
+			"name": "get_scim_settings",
+			"description": "Read the organisation's SCIM provisioning configuration: whether SCIM is enabled, the workspace prefix and role separator used to map SCIM groups onto workspaces, and the SCIM-only sign-in restrictions. The SCIM token is never returned. Inspect this before update_scim_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_scim_settings",
+			"description": "Enable or disable SCIM provisioning, configure how SCIM groups map onto workspaces, and restrict sign-in to SCIM-provisioned users. This changes org-wide sign-in and security posture: use_only_scim can lock out users who were not provisioned by the identity provider, and disabling SCIM revokes its token and clears the SCIM-only restrictions. Enabling SCIM returns the new SCIM token once in this response, so store it securely. Only supplied fields change and at least one is required. Available on plans that include SCIM. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"scim_enabled": {
+						"description": "Enable or disable SCIM. Enabling returns a SCIM token once; disabling revokes it and clears the SCIM-only restrictions",
+						"type": "boolean"
+					},
+					"scim_settings": {
+						"description": "Workspace prefix and role separator used to map SCIM groups onto workspaces; null clears it",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"workspace_prefix": {
+										"type": "string"
+									},
+									"role_separator": {
+										"type": "string"
+									}
+								},
+								"additionalProperties": {}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"use_only_scim": {
+						"description": "Restrict sign-in to SCIM-provisioned users. SCIM must be enabled already or in the same request",
+						"type": "boolean"
+					},
+					"use_only_scim_org": {
+						"description": "Organisation-level SCIM-only sign-in restriction",
+						"type": "boolean"
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "list_scim_group_mappings",
+			"description": "List SCIM group to workspace role mappings through the organisation auth settings API, with page, page_size and workspace, group and role filters. Use this with an organisation API key that has the organisation_auth.read scope. list_scim_workspace_mappings lists SCIM group to workspace mappings through the older /scim/workspaces route instead. Use this one when you also need to change a mapping's role with update_scim_group_mapping, which the /scim/workspaces tools cannot do; mapping ids are not interchangeable between the two sets of tools. Returns total_count and the current page.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"page": {
+						"description": "Zero-indexed page number",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"page_size": {
+						"description": "Items per page, 1-1000",
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 1000
+					},
+					"workspace_id": {
+						"description": "Filter by workspace",
+						"type": "string"
+					},
+					"scim_group_id": {
+						"description": "Filter by SCIM group UUID",
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+					},
+					"role": {
+						"description": "Filter by role",
+						"type": "string",
+						"enum": ["admin", "manager", "member"]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "create_scim_group_mapping",
+			"description": "Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"workspace_id": {
+						"type": "string",
+						"minLength": 1,
+						"description": "Workspace ID or slug"
+					},
+					"role": {
+						"type": "string",
+						"enum": ["admin", "manager", "member"],
+						"description": "Role granted to the group's members"
+					},
+					"scim_group_id": {
+						"description": "Existing SCIM group UUID",
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+					},
+					"scim_group_name": {
+						"description": "SCIM group name; created if it does not exist yet",
+						"type": "string",
+						"minLength": 1
+					}
+				},
+				"required": ["workspace_id", "role"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_scim_group_mapping",
+			"description": "Change the role an existing SCIM group mapping grants, which changes workspace access for every member of that group. Only the role changes; the workspace and group stay as they are. Inspect list_scim_group_mappings first. There is no equivalent in the /scim/workspaces tools, which can only create and delete. Repeating the same role is safe. Returns the mapping. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "SCIM group mapping UUID from list_scim_group_mappings or create_scim_group_mapping"
+					},
+					"role": {
+						"type": "string",
+						"enum": ["admin", "manager", "member"],
+						"description": "New role granted by the mapping"
+					}
+				},
+				"required": ["id", "role"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "delete_scim_group_mapping",
+			"description": "Delete a SCIM group mapping by id through the organisation auth settings API, so the group stops granting that workspace role. Other mappings for the same SCIM group are not affected, and the SCIM group and workspace are not deleted. Inspect list_scim_group_mappings first. delete_scim_workspace_mapping does the same through the older /scim/workspaces route using a mapping_id from list_scim_workspace_mappings; use the tool that matches where the id came from. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "SCIM group mapping UUID from list_scim_group_mappings or create_scim_group_mapping"
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
 			"name": "list_all_users",
 			"description": "List accepted org users with id, name, email, role, workspace_ids, and timestamps. Use this to find a user_id before get_user, update_user, delete_user, or add_workspace_member; use list_user_invites for pending invitations. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
@@ -2030,7 +2226,7 @@
 		},
 		{
 			"name": "list_scim_workspace_mappings",
-			"description": "List identity-provider SCIM group mappings that automatically grant Portkey workspace roles. Use it to audit provisioned access or obtain mapping_id before delete_scim_workspace_mapping; filter by workspace, group, or role and page through large directories. This reads mappings only and does not query individual workspace members. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List identity-provider SCIM group mappings that automatically grant Portkey workspace roles. Use it to audit provisioned access or obtain mapping_id before delete_scim_workspace_mapping; filter by workspace, group, or role and page through large directories. This reads mappings only and does not query individual workspace members. This is the older /scim/workspaces route. With an organisation API key that has the organisation_auth.read scope, list_scim_group_mappings reads the organisation auth settings API instead, with page/page_size paging and ids that update_scim_group_mapping accepts. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2072,7 +2268,7 @@
 		},
 		{
 			"name": "create_scim_workspace_mapping",
-			"description": "Map one identity-provider SCIM group to a Portkey workspace role so current and future group members receive access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the Portkey SCIM group before the IdP provisions it. Use list_scim_groups to discover existing groups and list_workspaces for the workspace ID. This changes access provisioning and is distinct from add_workspace_member, which grants one user directly. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Map one identity-provider SCIM group to a Portkey workspace role so current and future group members receive access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the Portkey SCIM group before the IdP provisions it. Use list_scim_groups to discover existing groups and list_workspaces for the workspace ID. This changes access provisioning and is distinct from add_workspace_member, which grants one user directly. This is the older /scim/workspaces route and its mappings cannot be updated, only deleted; create_scim_group_mapping is the organisation auth settings equivalent, usable with an organisation API key that has the organisation_auth.update scope, and its mappings can be changed with update_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2109,7 +2305,7 @@
 		},
 		{
 			"name": "delete_scim_workspace_mapping",
-			"description": "Delete a SCIM group-to-workspace mapping by mapping_id and stop future group updates from affecting that workspace. Existing provisioned members remain in the workspace and must be managed separately. Inspect list_scim_workspace_mappings first; this does not delete the identity-provider group or the Portkey workspace. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Delete a SCIM group-to-workspace mapping by mapping_id and stop future group updates from affecting that workspace. Existing provisioned members remain in the workspace and must be managed separately. Inspect list_scim_workspace_mappings first; this does not delete the identity-provider group or the Portkey workspace. Use it with a mapping_id from list_scim_workspace_mappings; ids from list_scim_group_mappings belong to delete_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {

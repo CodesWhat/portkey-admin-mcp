@@ -2,16 +2,21 @@ import type { z } from "zod";
 import {
 	type CreateAuthDomainRequestSchema,
 	CreateAuthDomainResponseSchema,
+	type CreateScimGroupMappingRequestSchema,
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
 	JwtAuthSettingsSchema,
 	ListAuthDomainsResponseSchema,
+	type ListScimGroupMappingsRequestSchema,
+	ListScimGroupMappingsResponseSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationAuthSettingsSchema,
 	OrganisationAuthSettingsUpdateResponseSchema,
 	OrganisationSettingsSchema,
+	ScimGroupMappingSchema,
+	ScimSettingsSchema,
 	SecurityPermissionsSchema,
 	type UpdateAuthDomainRequestSchema,
 	type UpdateDataPlaneEnforcementsRequestSchema,
@@ -22,6 +27,7 @@ import {
 	type UpdateMetadataSchemaEnforcementsRequestSchema,
 	type UpdateOrganisationAuthSettingsRequestSchema,
 	type UpdateOrganisationSettingsRequestSchema,
+	type UpdateScimSettingsRequestSchema,
 	type UpdateSecurityPermissionsRequestSchema,
 	type UpdateUserApiKeyEnforcementsRequestSchema,
 	UserApiKeyEnforcementsSchema,
@@ -214,5 +220,48 @@ export class OrganisationService extends BaseService {
 			`${AUTH_PATH}/domains/${this.encodePathSegment(id)}/verify`,
 			data,
 		);
+	}
+
+	async getScimSettings(): Promise<z.infer<typeof ScimSettingsSchema>> {
+		return ScimSettingsSchema.parse(await this.getV2(`${AUTH_PATH}/scim`));
+	}
+	async updateScimSettings(
+		data: z.infer<typeof UpdateScimSettingsRequestSchema>,
+	): Promise<z.infer<typeof ScimSettingsSchema>> {
+		return ScimSettingsSchema.parse(
+			await this.putV2(`${AUTH_PATH}/scim`, data),
+		);
+	}
+
+	async listScimGroupMappings(
+		params?: z.infer<typeof ListScimGroupMappingsRequestSchema>,
+	): Promise<z.infer<typeof ListScimGroupMappingsResponseSchema>> {
+		return ListScimGroupMappingsResponseSchema.parse(
+			await this.getV2(`${AUTH_PATH}/scim/mappings`, params),
+		);
+	}
+	async createScimGroupMapping(
+		data: z.infer<typeof CreateScimGroupMappingRequestSchema>,
+	): Promise<z.infer<typeof ScimGroupMappingSchema>> {
+		return ScimGroupMappingSchema.parse(
+			await this.postV2(`${AUTH_PATH}/scim/mappings`, data),
+		);
+	}
+	async updateScimGroupMapping(
+		id: string,
+		data: { role: z.infer<typeof ScimGroupMappingSchema>["role"] },
+	): Promise<z.infer<typeof ScimGroupMappingSchema>> {
+		return ScimGroupMappingSchema.parse(
+			await this.putV2(
+				`${AUTH_PATH}/scim/mappings/${this.encodePathSegment(id)}`,
+				data,
+			),
+		);
+	}
+	async deleteScimGroupMapping(id: string): Promise<Record<string, unknown>> {
+		const result = await this.deleteV2<Record<string, unknown>>(
+			`${AUTH_PATH}/scim/mappings/${this.encodePathSegment(id)}`,
+		);
+		return isNoContent(result) ? {} : result;
 	}
 }

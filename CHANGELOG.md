@@ -17,6 +17,7 @@ release until that reference and the release notes say so.
 - Organisation security settings tools (6): data-plane security (`blockInlineConfig`), KMS encryption settings and role permissions with partial updates and workspace overrides (Portkey spec 46af672f).
 - Organisation auth settings tools (4): sign-in, SSO and JWT verification settings (Portkey spec 46af672f).
 - Organisation login domain tools (5): list, add, update, delete and verify email domains (Portkey spec 46af672f).
+- Organisation SCIM tools (6): SCIM settings and SCIM group mappings with update support. The `/scim/workspaces` tool descriptions now say how they differ (Portkey spec 46af672f).
 
 ## [0.16.10] - 2026-11-27
 
