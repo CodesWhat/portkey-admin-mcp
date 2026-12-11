@@ -2,7 +2,7 @@
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
 	"version": "0.16.10",
-	"description": "Portkey Admin API MCP server with current control-plane coverage, 195 tools, and Prisma AIRS interoperability guidance.",
+	"description": "Portkey Admin API MCP server with current control-plane coverage, 205 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
 	"category": "development",
@@ -623,6 +623,365 @@
 				"readOnlyHint": false,
 				"destructiveHint": true,
 				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_organisation_settings",
+			"description": "Read the organisation's display name, timezone ID and dashboard gateway and MCP gateway URLs. These are general account settings, not guardrail defaults; use get_organisation_defaults for the guardrails workspaces inherit. Requires an organisation API key with the organisation_settings.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_organisation_settings",
+			"description": "Change the organisation-wide display name, timezone ID or dashboard gateway and MCP gateway URLs. This changes organisation-wide settings for every workspace; it does not touch guardrail defaults, which update_organisation_defaults owns. Only supplied fields change, at least one is required, and a null URL clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_settings.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"name": {
+						"description": "Organisation display name (max 100 characters)",
+						"type": "string",
+						"maxLength": 100
+					},
+					"timezone_id": {
+						"description": "Timezone identifier for the organisation",
+						"type": "integer",
+						"minimum": -9007199254740991,
+						"maximum": 9007199254740991
+					},
+					"dashboard_gateway_url": {
+						"description": "Gateway URL used by the dashboard; null clears it",
+						"anyOf": [
+							{
+								"type": "string",
+								"format": "uri"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"dashboard_mcp_gateway_url": {
+						"description": "MCP gateway URL used by the dashboard; null clears it",
+						"anyOf": [
+							{
+								"type": "string",
+								"format": "uri"
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_data_plane_enforcement",
+			"description": "Read the organisation-wide data plane enforcement policy: response cache TTL, debug logging flag and the gateway lockout flag. Flags are integers 0 or 1. Inspect this before update_data_plane_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_data_plane_enforcement",
+			"description": "Change the organisation-wide data plane enforcement policy: response cache TTL (Enterprise, 60 seconds minimum, capped by plan), debug logging, and disable_portkey_gateway, which set to 1 blocks gateway access for the whole organisation. This changes org-wide policy for every workspace that has not overridden it. Only supplied fields change, at least one is required, and flags are integers 0 or 1, not booleans. Repeating the same values is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"cache_ttl": {
+						"description": "Response cache TTL in seconds, minimum 60. Enterprise plans only and capped by the plan's maximum TTL; null clears it",
+						"anyOf": [
+							{
+								"type": "integer",
+								"minimum": 60,
+								"maximum": 9007199254740991
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"debug_log": {
+						"description": "1 enables debug logging, 0 disables it. Integer, not a boolean. Applied to workspaces that have not overridden it",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					},
+					"disable_portkey_gateway": {
+						"description": "1 blocks gateway access for the whole organisation, 0 allows it. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_log_export_enforcement",
+			"description": "Read the log fields the organisation excludes from log exports. An empty denied_fields list means nothing is denied. Inspect this before update_log_export_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_log_export_enforcement",
+			"description": "Replace the complete list of log fields excluded from exports. This changes org-wide policy and the list is replaced as a whole, not merged, so read get_log_export_enforcement and send the full list; [] or null denies nothing. Applies to workspaces that have not overridden their export settings. Repeating the same list is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"denied_fields": {
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"id",
+										"trace_id",
+										"created_at",
+										"request",
+										"response",
+										"ai_org",
+										"ai_model",
+										"req_units",
+										"res_units",
+										"total_units",
+										"request_url",
+										"cost",
+										"cost_currency",
+										"response_time",
+										"response_status_code",
+										"config",
+										"prompt_slug",
+										"metadata"
+									]
+								}
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "Complete list of log fields that may not be exported. Replaces the existing list rather than merging; send [] or null to deny nothing. Duplicates are ignored"
+					}
+				},
+				"required": ["denied_fields"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_metadata_schema_enforcement",
+			"description": "Read whether the user API key metadata schema is enforced across the organisation and whether workspaces may override it. Flags are integers 0 or 1. Inspect this before update_metadata_schema_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_metadata_schema_enforcement",
+			"description": "Change whether the user API key metadata schema is enforced and whether workspaces may override it. This changes org-wide policy for workspaces that have not overridden it. Only supplied fields change and at least one is required. Disabling user_key_metadata also disables the override, and the override cannot be enabled while enforcement is off. Flags are integers 0 or 1. Repeating the same values is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"user_key_metadata": {
+						"description": "1 enforces the user API key metadata schema, 0 stops enforcing it. Disabling it also disables user_key_metadata_override. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					},
+					"user_key_metadata_override": {
+						"description": "1 lets workspaces override the metadata schema, 0 does not. Cannot be 1 while enforcement is off. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_user_api_key_enforcement",
+			"description": "Read the limits on workspace user API keys: keys per user, default and maximum TTL, rotation period, and auto-creation behaviour and scopes. Inspect this before update_user_api_key_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_user_api_key_enforcement",
+			"description": "Change the limits on workspace user API keys: keys per user (-1 unlimited), default and maximum TTL in seconds, rotation period (days, weekly or monthly), and auto-creation and its scopes. This changes org-wide policy for workspaces that have not overridden it, except default_workspace_user_api_key_auto_create. Only supplied fields change and at least one is required. Lowering user_api_key_count is rejected if any user already holds more keys. Repeating the same values is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"user_api_key_count": {
+						"description": "Maximum keys per user: -1 for unlimited, otherwise 1 or more",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": -1
+							},
+							{
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 9007199254740991
+							}
+						]
+					},
+					"user_api_key_ttl": {
+						"description": "Default key TTL in seconds",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"user_api_key_max_ttl": {
+						"description": "Maximum key TTL in seconds",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"user_api_key_rotation_period": {
+						"description": "Rotation period in days (1-365), or the strings weekly (7) or monthly (30). null or an empty string clears it",
+						"anyOf": [
+							{
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 365
+									},
+									{
+										"type": "string"
+									}
+								]
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"user_api_key_auto_create": {
+						"description": "Automatically create a user API key for new users",
+						"type": "boolean"
+					},
+					"user_api_key_auto_create_scopes": {
+						"description": "Scopes granted to auto-created keys; must be non-empty",
+						"minItems": 1,
+						"type": "array",
+						"items": {
+							"type": "string",
+							"enum": [
+								"completions.write",
+								"logs.write",
+								"prompts.render",
+								"mcp.invoke",
+								"agents.invoke"
+							]
+						}
+					},
+					"default_workspace_user_api_key_auto_create": {
+						"description": "Default auto-creation setting for new workspaces",
+						"type": "boolean"
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
 				"openWorldHint": true
 			}
 		},

@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- Organisation settings and enforcement tools (10): org settings plus data-plane, log-export, metadata-schema and user-API-key enforcement policies, in a new `organisation` tool domain (Portkey spec 46af672f).
+
 ## [0.16.10] - 2026-11-27
 
 Deprecates Clerk auth mode. It still works but logs a warning at startup, and it'll be removed in 0.17.0, no earlier than 2027-01-31. Switch to `MCP_AUTH_MODE=bearer`.

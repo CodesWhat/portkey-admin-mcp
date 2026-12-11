@@ -1,0 +1,10 @@
+{
+	"object": "organisation_user_api_key_enforcements",
+	"user_api_key_count": -1,
+	"user_api_key_ttl": 86400,
+	"user_api_key_max_ttl": null,
+	"user_api_key_rotation_period": 30,
+	"user_api_key_auto_create": true,
+	"user_api_key_auto_create_scopes": ["completions.write", "logs.write"],
+	"default_workspace_user_api_key_auto_create": false
+}

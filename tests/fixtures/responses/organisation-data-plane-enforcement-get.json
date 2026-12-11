@@ -1,0 +1,6 @@
+{
+	"object": "organisation_data_plane_enforcements",
+	"cache_ttl": 3600,
+	"debug_log": 1,
+	"disable_portkey_gateway": 0
+}

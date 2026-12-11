@@ -89,6 +89,13 @@ const DOMAINS = [
 		],
 	},
 	{
+		name: "organisation",
+		routes: [
+			"GET/PUT `/admin/organisation/settings`",
+			"GET/PUT `/admin/organisation/enforcements/data-plane`; GET/PUT `/admin/organisation/enforcements/log-exports`; GET/PUT `/admin/organisation/enforcements/metadata-schema`; GET/PUT `/admin/organisation/enforcements/user-api-key`",
+		],
+	},
+	{
 		name: "users",
 		routes: [
 			"GET/PUT/DELETE `/admin/users/{userId}`; GET `/admin/users`",
