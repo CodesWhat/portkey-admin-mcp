@@ -19,6 +19,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { z } from "zod";
+import { KeysService } from "../src/services/keys.service.js";
 import { registerAllTools } from "../src/tools/index.js";
 import { registerKeysTools } from "../src/tools/keys.tools.js";
 import { registerToolCallbacks } from "./helpers/tool-registry.js";
@@ -1552,5 +1553,145 @@ describe("key usage limit type and reset cadence", () => {
 			periodic_reset_days: 30,
 			next_usage_reset_at: "2026-12-01T00:00:00Z",
 		});
+	});
+});
+
+// ---------------------------------------------------------------------------
+// allowed_ips and reveal
+// ---------------------------------------------------------------------------
+
+describe("api key allowed_ips and reveal", () => {
+	const KEY_ID = "550e8400-e29b-41d4-a716-446655440000";
+
+	function setupFetch(responseBody: unknown) {
+		const calls: Array<{ url: string; method: string; body?: string }> = [];
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			calls.push({
+				url: String(input),
+				method: init?.method ?? "GET",
+				body: init?.body === undefined ? undefined : String(init.body),
+			});
+			return Response.json(responseBody);
+		}) as typeof globalThis.fetch;
+		const callbacks = registerToolCallbacks((server) => {
+			registerKeysTools(
+				server as never,
+				{
+					keys: new KeysService("test-key", "https://api.example.com/v1"),
+				} as never,
+			);
+		});
+		return {
+			calls,
+			callbacks,
+			restore: () => {
+				globalThis.fetch = originalFetch;
+			},
+		};
+	}
+
+	it("create_api_key sends allowed_ips", async () => {
+		const ctx = setupFetch({ id: "key_1", key: "secret" });
+		try {
+			await ctx.callbacks.get("create_api_key")?.({
+				type: "organisation",
+				sub_type: "service",
+				name: "Pinned",
+				scopes: [],
+				allowed_ips: ["203.0.113.10", "198.51.100.0/24"],
+			});
+			const body = JSON.parse(ctx.calls[0]?.body ?? "{}");
+			assert.deepEqual(body.allowed_ips, ["203.0.113.10", "198.51.100.0/24"]);
+		} finally {
+			ctx.restore();
+		}
+	});
+
+	it("update_api_key sends an explicit null allowed_ips", async () => {
+		const ctx = setupFetch({});
+		try {
+			await ctx.callbacks.get("update_api_key")?.({
+				id: KEY_ID,
+				allowed_ips: null,
+			});
+			const body = JSON.parse(ctx.calls[0]?.body ?? "{}");
+			assert.equal("allowed_ips" in body, true);
+			assert.equal(body.allowed_ips, null);
+		} finally {
+			ctx.restore();
+		}
+	});
+
+	it("update_api_key omits allowed_ips when not provided", async () => {
+		const ctx = setupFetch({});
+		try {
+			await ctx.callbacks.get("update_api_key")?.({ id: KEY_ID, name: "n" });
+			const body = JSON.parse(ctx.calls[0]?.body ?? "{}");
+			assert.equal("allowed_ips" in body, false);
+		} finally {
+			ctx.restore();
+		}
+	});
+
+	it("get_api_key with reveal=true requests ?reveal=true and returns the key", async () => {
+		const ctx = setupFetch({
+			id: KEY_ID,
+			key: "raw-secret",
+			allowed_ips: ["203.0.113.10"],
+		});
+		try {
+			const result = (await ctx.callbacks.get("get_api_key")?.({
+				id: KEY_ID,
+				reveal: true,
+			})) as { content: Array<{ text: string }> };
+			assert.equal(
+				ctx.calls[0]?.url,
+				`https://api.example.com/v1/api-keys/${KEY_ID}?reveal=true`,
+			);
+			const payload = JSON.parse(result.content[0]?.text ?? "{}");
+			assert.equal(payload.key, "raw-secret");
+			assert.deepEqual(payload.allowed_ips, ["203.0.113.10"]);
+		} finally {
+			ctx.restore();
+		}
+	});
+
+	it("get_api_key without reveal sends no query string and omits the key", async () => {
+		const ctx = setupFetch({ id: KEY_ID, key: "masked", allowed_ips: null });
+		try {
+			const result = (await ctx.callbacks.get("get_api_key")?.({
+				id: KEY_ID,
+			})) as { content: Array<{ text: string }> };
+			assert.equal(
+				ctx.calls[0]?.url,
+				`https://api.example.com/v1/api-keys/${KEY_ID}`,
+			);
+			const payload = JSON.parse(result.content[0]?.text ?? "{}");
+			assert.equal("key" in payload, false);
+			assert.equal(payload.allowed_ips, null);
+		} finally {
+			ctx.restore();
+		}
+	});
+
+	it("list_api_keys keeps allowed_ips in the lean projection", async () => {
+		const ctx = setupFetch({
+			total: 1,
+			object: "list",
+			data: [{ id: "key_1", allowed_ips: ["203.0.113.10"] }],
+		});
+		try {
+			const result = (await ctx.callbacks.get("list_api_keys")?.({})) as {
+				content: Array<{ text: string }>;
+			};
+			const payload = JSON.parse(result.content[0]?.text ?? "{}");
+			assert.deepEqual(payload.api_keys[0].allowed_ips, ["203.0.113.10"]);
+		} finally {
+			ctx.restore();
+		}
 	});
 });
