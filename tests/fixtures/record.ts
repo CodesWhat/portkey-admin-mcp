@@ -116,6 +116,21 @@ const ENDPOINTS: Endpoint[] = [
 		name: "organisation-user-api-key-enforcement-get",
 		path: "/admin/organisation/enforcements/user-api-key",
 	},
+	{
+		name: "organisation-data-plane-security-get",
+		path: "/admin/organisation/security-settings/data-plane",
+		version: "v2",
+	},
+	{
+		name: "organisation-encryption-settings-get",
+		path: "/admin/organisation/security-settings/encryption",
+		version: "v2",
+	},
+	{
+		name: "organisation-security-permissions-get",
+		path: "/admin/organisation/security-settings/permissions",
+		version: "v2",
+	},
 	{ name: "configs-list", path: "/configs" },
 	{ name: "prompts-list", path: "/prompts" },
 	{ name: "virtual-keys-list", path: "/virtual-keys" },

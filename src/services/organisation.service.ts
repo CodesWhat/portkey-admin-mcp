@@ -1,13 +1,19 @@
 import type { z } from "zod";
 import {
 	DataPlaneEnforcementsSchema,
+	DataPlaneSecuritySettingsSchema,
+	EncryptionSettingsSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationSettingsSchema,
+	SecurityPermissionsSchema,
 	type UpdateDataPlaneEnforcementsRequestSchema,
+	type UpdateDataPlaneSecuritySettingsRequestSchema,
+	type UpdateEncryptionSettingsRequestSchema,
 	type UpdateLogExportEnforcementsRequestSchema,
 	type UpdateMetadataSchemaEnforcementsRequestSchema,
 	type UpdateOrganisationSettingsRequestSchema,
+	type UpdateSecurityPermissionsRequestSchema,
 	type UpdateUserApiKeyEnforcementsRequestSchema,
 	UserApiKeyEnforcementsSchema,
 } from "../schemas/contracts/organisation.contract.js";
@@ -15,6 +21,7 @@ import { BaseService } from "./base.service.js";
 
 const SETTINGS_PATH = "/admin/organisation/settings";
 const ENFORCEMENTS_PATH = "/admin/organisation/enforcements";
+const SECURITY_PATH = "/admin/organisation/security-settings";
 
 export class OrganisationService extends BaseService {
 	async getOrganisationSettings(): Promise<
@@ -87,6 +94,51 @@ export class OrganisationService extends BaseService {
 	): Promise<z.infer<typeof UserApiKeyEnforcementsSchema>> {
 		return UserApiKeyEnforcementsSchema.parse(
 			await this.putV2(`${ENFORCEMENTS_PATH}/user-api-key`, data),
+		);
+	}
+
+	async getDataPlaneSecuritySettings(): Promise<
+		z.infer<typeof DataPlaneSecuritySettingsSchema>
+	> {
+		return DataPlaneSecuritySettingsSchema.parse(
+			await this.getV2(`${SECURITY_PATH}/data-plane`),
+		);
+	}
+	async updateDataPlaneSecuritySettings(
+		data: z.infer<typeof UpdateDataPlaneSecuritySettingsRequestSchema>,
+	): Promise<z.infer<typeof DataPlaneSecuritySettingsSchema>> {
+		return DataPlaneSecuritySettingsSchema.parse(
+			await this.putV2(`${SECURITY_PATH}/data-plane`, data),
+		);
+	}
+
+	async getEncryptionSettings(): Promise<
+		z.infer<typeof EncryptionSettingsSchema>
+	> {
+		return EncryptionSettingsSchema.parse(
+			await this.getV2(`${SECURITY_PATH}/encryption`),
+		);
+	}
+	async updateEncryptionSettings(
+		data: z.infer<typeof UpdateEncryptionSettingsRequestSchema>,
+	): Promise<z.infer<typeof EncryptionSettingsSchema>> {
+		return EncryptionSettingsSchema.parse(
+			await this.putV2(`${SECURITY_PATH}/encryption`, data),
+		);
+	}
+
+	async getSecurityPermissions(): Promise<
+		z.infer<typeof SecurityPermissionsSchema>
+	> {
+		return SecurityPermissionsSchema.parse(
+			await this.getV2(`${SECURITY_PATH}/permissions`),
+		);
+	}
+	async updateSecurityPermissions(
+		data: z.infer<typeof UpdateSecurityPermissionsRequestSchema>,
+	): Promise<z.infer<typeof SecurityPermissionsSchema>> {
+		return SecurityPermissionsSchema.parse(
+			await this.putV2(`${SECURITY_PATH}/permissions`, data),
 		);
 	}
 }

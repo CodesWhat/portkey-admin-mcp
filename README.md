@@ -209,7 +209,7 @@ Then use this config:
 | **Users & Workspaces** | 24    | User management, invites, workspace members, SCIM group mappings                                                                      |
 | **Audit**              | 1     | Audit log access                                                                                                                      |
 
-**205 tools total across 23 tool domains.** See [ENDPOINTS.md](./ENDPOINTS.md) for the full list with descriptions.
+**211 tools total across 23 tool domains.** See [ENDPOINTS.md](./ENDPOINTS.md) for the full list with descriptions.
 
 Portkey's newer product language increasingly presents provider credentials as
 Providers, while the current Admin API still exposes both `/virtual-keys` and

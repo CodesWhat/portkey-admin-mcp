@@ -188,3 +188,161 @@ export const UpdateUserApiKeyEnforcementsRequestSchema = z
 			.describe("Default auto-creation setting for new workspaces"),
 	})
 	.refine(requireOneField, AT_LEAST_ONE_FIELD);
+
+/*
+ * Security settings: `/admin/organisation/security-settings/*`. Unlike the
+ * enforcement routes these use real JSON booleans, and any value that has
+ * never been written comes back as null.
+ */
+
+export const DataPlaneSecuritySettingsSchema = z.object({
+	object: z.literal("organisation_data_plane_security_settings"),
+	blockInlineConfig: z.boolean().nullable(),
+});
+export const UpdateDataPlaneSecuritySettingsRequestSchema = z
+	.object({
+		blockInlineConfig: z
+			.boolean()
+			.optional()
+			.describe(
+				"true rejects gateway requests that pass a config inline instead of referencing a saved config",
+			),
+	})
+	.strict()
+	.refine(requireOneField, AT_LEAST_ONE_FIELD);
+
+export const EncryptionSettingsSchema = z.object({
+	object: z.literal("organisation_encryption_settings"),
+	type: z.literal("kms_envelope").nullable(),
+	provider: z.literal("aws").nullable(),
+	region: z.string().nullable(),
+	key_arn: z.string().nullable(),
+	multi_region: z.boolean().nullable(),
+});
+export const UpdateEncryptionSettingsRequestSchema = z.object({
+	encryption_settings: z
+		.object({
+			region: z.string().min(1).describe("AWS region of the KMS key"),
+			key_arn: z.string().min(1).describe("ARN of the KMS key"),
+		})
+		.nullable()
+		.describe(
+			"KMS envelope-encryption configuration, replaced as a whole (region and key_arn are both required). null clears it",
+		),
+});
+
+export const SECURITY_PERMISSION_FLAGS = [
+	"membersViewApiKeys",
+	"membersWriteApiKeys",
+	"managersViewApiKeys",
+	"managersWriteApiKeys",
+	"membersViewVirtualKeys",
+	"membersWriteVirtualKeys",
+	"managersViewVirtualKeys",
+	"managersWriteVirtualKeys",
+	"membersViewLogs",
+	"managersViewLogs",
+	"organisationAdminsViewLogs",
+	"membersViewLogMetadata",
+	"managersViewLogMetadata",
+	"organisationAdminsViewLogMetadata",
+	"membersViewAnalytics",
+	"managersViewAnalytics",
+	"managersWriteWsUsers",
+	"managersUpdateWs",
+	"membersViewConfigs",
+	"membersWriteConfigs",
+	"managersViewConfigs",
+	"managersWriteConfigs",
+	"membersViewGuardrails",
+	"membersWriteGuardrails",
+	"managersViewGuardrails",
+	"managersWriteGuardrails",
+	"membersViewAllData",
+	"managersViewAllData",
+	"membersViewPrompts",
+	"membersWritePrompts",
+	"managersViewPrompts",
+	"managersWritePrompts",
+	"managersWriteWsIntegrations",
+	"managersWriteWsMcpIntegrations",
+	"managersWriteMcpServers",
+] as const;
+export const WORKSPACE_OVERRIDE_GROUPS = [
+	"api_keys",
+	"virtual_keys",
+	"logs",
+	"analytics",
+	"users",
+	"workspaces",
+	"configs",
+	"guardrails",
+	"data_visibility",
+	"prompts",
+	"workspace_integrations",
+	"workspace_mcp_integrations",
+	"mcp_servers",
+] as const;
+
+const SecurityPermissionsResponseShape = {
+	object: z.literal("organisation_security_permissions"),
+	...Object.fromEntries(
+		SECURITY_PERMISSION_FLAGS.map((flag) => [flag, z.boolean().nullable()]),
+	),
+	workspace_overrides: z.object(
+		Object.fromEntries(
+			WORKSPACE_OVERRIDE_GROUPS.map((group) => [group, z.boolean().nullable()]),
+		) as Record<
+			(typeof WORKSPACE_OVERRIDE_GROUPS)[number],
+			z.ZodNullable<z.ZodBoolean>
+		>,
+	),
+} as {
+	object: z.ZodLiteral<"organisation_security_permissions">;
+	workspace_overrides: z.ZodObject<
+		Record<
+			(typeof WORKSPACE_OVERRIDE_GROUPS)[number],
+			z.ZodNullable<z.ZodBoolean>
+		>
+	>;
+} & Record<
+	(typeof SECURITY_PERMISSION_FLAGS)[number],
+	z.ZodNullable<z.ZodBoolean>
+>;
+export const SecurityPermissionsSchema = z.object(
+	SecurityPermissionsResponseShape,
+);
+
+const SecurityPermissionsRequestShape = Object.fromEntries(
+	SECURITY_PERMISSION_FLAGS.map((flag) => [
+		flag,
+		z.boolean().optional().describe(`Set ${flag}`),
+	]),
+) as Record<
+	(typeof SECURITY_PERMISSION_FLAGS)[number],
+	z.ZodOptional<z.ZodBoolean>
+>;
+export const UpdateSecurityPermissionsRequestSchema = z
+	.object({
+		...SecurityPermissionsRequestShape,
+		workspace_overrides: z
+			.object(
+				Object.fromEntries(
+					WORKSPACE_OVERRIDE_GROUPS.map((group) => [
+						group,
+						z.boolean().optional(),
+					]),
+				) as Record<
+					(typeof WORKSPACE_OVERRIDE_GROUPS)[number],
+					z.ZodOptional<z.ZodBoolean>
+				>,
+			)
+			.strict()
+			.refine(requireOneField, AT_LEAST_ONE_FIELD)
+			.optional()
+			.describe(
+				"Delegate permission groups to workspaces: true lets workspaces manage that group, false keeps the organisation authoritative. Send only the groups to change",
+			),
+	})
+	.strict()
+	.refine(requireOneField, AT_LEAST_ONE_FIELD);

@@ -22,9 +22,12 @@ import {
 } from "../schemas/contracts/egress-allowlist.contract.js";
 import {
 	DataPlaneEnforcementsSchema,
+	DataPlaneSecuritySettingsSchema,
+	EncryptionSettingsSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationSettingsSchema,
+	SecurityPermissionsSchema,
 	UserApiKeyEnforcementsSchema,
 } from "../schemas/contracts/organisation.contract.js";
 import { SecretManagerTypeSchema } from "../schemas/contracts/secret-references.contract.js";
@@ -380,6 +383,12 @@ const TOOL_SUCCESS_DATA_SCHEMAS: Partial<Record<string, z.ZodType>> = {
 	update_metadata_schema_enforcement: MetadataSchemaEnforcementsSchema,
 	get_user_api_key_enforcement: UserApiKeyEnforcementsSchema,
 	update_user_api_key_enforcement: UserApiKeyEnforcementsSchema,
+	get_data_plane_security_settings: DataPlaneSecuritySettingsSchema,
+	update_data_plane_security_settings: DataPlaneSecuritySettingsSchema,
+	get_encryption_settings: EncryptionSettingsSchema,
+	update_encryption_settings: EncryptionSettingsSchema,
+	get_security_permissions: SecurityPermissionsSchema,
+	update_security_permissions: SecurityPermissionsSchema,
 	rotate_api_key: z.object({
 		message: z.string().describe("Rotation confirmation"),
 		warning: z

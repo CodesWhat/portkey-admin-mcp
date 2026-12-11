@@ -4,9 +4,12 @@ import { describe, it } from "node:test";
 import { z } from "zod";
 import {
 	DataPlaneEnforcementsSchema,
+	DataPlaneSecuritySettingsSchema,
+	EncryptionSettingsSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
 	OrganisationSettingsSchema,
+	SecurityPermissionsSchema,
 	UserApiKeyEnforcementsSchema,
 } from "../src/schemas/contracts/organisation.contract.js";
 import { PortkeyService } from "../src/services/index.js";
@@ -22,6 +25,9 @@ const FIXTURES = [
 		MetadataSchemaEnforcementsSchema,
 	],
 	["organisation-user-api-key-enforcement-get", UserApiKeyEnforcementsSchema],
+	["organisation-data-plane-security-get", DataPlaneSecuritySettingsSchema],
+	["organisation-encryption-settings-get", EncryptionSettingsSchema],
+	["organisation-security-permissions-get", SecurityPermissionsSchema],
 ] as const;
 
 function loadFixture(name: string): Record<string, unknown> {
@@ -78,6 +84,9 @@ const READ_TOOLS = [
 	"get_log_export_enforcement",
 	"get_metadata_schema_enforcement",
 	"get_user_api_key_enforcement",
+	"get_data_plane_security_settings",
+	"get_encryption_settings",
+	"get_security_permissions",
 ];
 const WRITE_TOOLS = READ_TOOLS.map((name) => name.replace("get_", "update_"));
 
@@ -144,6 +153,8 @@ describe("organisation request validation", () => {
 			"update_data_plane_enforcement",
 			"update_metadata_schema_enforcement",
 			"update_user_api_key_enforcement",
+			"update_data_plane_security_settings",
+			"update_security_permissions",
 		]) {
 			assert.equal(parses(tool, {}), false, tool);
 		}
@@ -221,6 +232,45 @@ describe("organisation request validation", () => {
 		assert.ok(
 			parses(tool, { user_api_key_auto_create_scopes: ["mcp.invoke"] }),
 		);
+	});
+	it("validates security settings requests", () => {
+		assert.ok(
+			parses("update_data_plane_security_settings", {
+				blockInlineConfig: true,
+			}),
+		);
+		assert.equal(
+			parses("update_data_plane_security_settings", { blockInlineConfig: 1 }),
+			false,
+		);
+		assert.equal(
+			parses("update_data_plane_security_settings", { other: true }),
+			false,
+		);
+		const encryption = "update_encryption_settings";
+		assert.ok(
+			parses(encryption, {
+				encryption_settings: { region: "us-east-1", key_arn: "arn:aws:kms:x" },
+			}),
+		);
+		assert.ok(parses(encryption, { encryption_settings: null }));
+		assert.equal(parses(encryption, {}), false);
+		assert.equal(
+			parses(encryption, { encryption_settings: { region: "us-east-1" } }),
+			false,
+		);
+	});
+	it("accepts partial permission updates and rejects unknown groups", () => {
+		const tool = "update_security_permissions";
+		assert.ok(parses(tool, { membersViewApiKeys: true }));
+		assert.ok(parses(tool, { workspace_overrides: { logs: false } }));
+		assert.equal(parses(tool, { workspace_overrides: {} }), false);
+		assert.equal(
+			parses(tool, { workspace_overrides: { unknown_group: true } }),
+			false,
+		);
+		assert.equal(parses(tool, { membersViewApiKeys: null }), false);
+		assert.equal(parses(tool, { notAFlag: true }), false);
 	});
 });
 
@@ -306,6 +356,77 @@ describe("organisation tool requests", () => {
 				user_api_key_rotation_period: "monthly",
 			},
 			fixture: "organisation-user-api-key-enforcement-get",
+		},
+		{
+			name: "get_data_plane_security_settings",
+			method: "GET",
+			path: "/admin/organisation/security-settings/data-plane",
+			args: {},
+			fixture: "organisation-data-plane-security-get",
+		},
+		{
+			name: "update_data_plane_security_settings",
+			method: "PUT",
+			path: "/admin/organisation/security-settings/data-plane",
+			args: { blockInlineConfig: true },
+			body: { blockInlineConfig: true },
+			fixture: "organisation-data-plane-security-get",
+		},
+		{
+			name: "get_encryption_settings",
+			method: "GET",
+			path: "/admin/organisation/security-settings/encryption",
+			args: {},
+			fixture: "organisation-encryption-settings-get",
+		},
+		{
+			name: "update_encryption_settings",
+			method: "PUT",
+			path: "/admin/organisation/security-settings/encryption",
+			args: {
+				encryption_settings: {
+					region: "us-east-1",
+					key_arn: "arn:aws:kms:us-east-1:111122223333:key/example-key-id",
+				},
+			},
+			body: {
+				encryption_settings: {
+					region: "us-east-1",
+					key_arn: "arn:aws:kms:us-east-1:111122223333:key/example-key-id",
+				},
+			},
+			fixture: "organisation-encryption-settings-get",
+		},
+		{
+			name: "update_encryption_settings",
+			method: "PUT",
+			path: "/admin/organisation/security-settings/encryption",
+			args: { encryption_settings: null },
+			body: { encryption_settings: null },
+			fixture: "organisation-encryption-settings-get",
+		},
+		{
+			name: "get_security_permissions",
+			method: "GET",
+			path: "/admin/organisation/security-settings/permissions",
+			args: {},
+			fixture: "organisation-security-permissions-get",
+		},
+		{
+			name: "update_security_permissions",
+			method: "PUT",
+			path: "/admin/organisation/security-settings/permissions",
+			args: {
+				membersViewApiKeys: true,
+				membersWriteApiKeys: false,
+				workspace_overrides: { logs: true },
+			},
+			body: {
+				membersViewApiKeys: true,
+				membersWriteApiKeys: false,
+				workspace_overrides: { logs: true },
+			},
+			fixture: "organisation-security-permissions-get",
 		},
 	] as const;
 

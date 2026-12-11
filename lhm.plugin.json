@@ -2,7 +2,7 @@
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
 	"version": "0.16.10",
-	"description": "Portkey Admin API MCP server with current control-plane coverage, 205 tools, and Prisma AIRS interoperability guidance.",
+	"description": "Portkey Admin API MCP server with current control-plane coverage, 211 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
 	"category": "development",
@@ -977,6 +977,316 @@
 					}
 				},
 				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_data_plane_security_settings",
+			"description": "Read the security settings enforced on gateway requests. Currently blockInlineConfig, which is null until it has been written. This is separate from get_data_plane_enforcement (cache TTL, debug logging, gateway lockout). Inspect this before update_data_plane_security_settings. Requires an organisation API key with the organisation_security.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_data_plane_security_settings",
+			"description": "Change the security settings enforced on gateway requests. blockInlineConfig true rejects every gateway request that passes a config inline instead of a saved config ID, which changes the organisation-wide security posture and can break callers that send inline configs. Only supplied fields change and at least one is required. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"blockInlineConfig": {
+						"description": "true rejects gateway requests that pass a config inline instead of referencing a saved config",
+						"type": "boolean"
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_encryption_settings",
+			"description": "Read the organisation's KMS envelope-encryption configuration: type, provider, region, key ARN and whether the key is multi-region. Every field is null when encryption has not been configured. Inspect this before update_encryption_settings. Requires an organisation API key with the organisation_security.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_encryption_settings",
+			"description": "Set or clear the organisation's KMS envelope-encryption configuration (Enterprise plans). This changes the organisation-wide security posture: pointing at the wrong or an inaccessible key can make stored data unreadable. The configuration is replaced as a whole, so region and key_arn are both required, and encryption_settings null clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"encryption_settings": {
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"region": {
+										"type": "string",
+										"minLength": 1,
+										"description": "AWS region of the KMS key"
+									},
+									"key_arn": {
+										"type": "string",
+										"minLength": 1,
+										"description": "ARN of the KMS key"
+									}
+								},
+								"required": ["region", "key_arn"]
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "KMS envelope-encryption configuration, replaced as a whole (region and key_arn are both required). null clears it"
+					}
+				},
+				"required": ["encryption_settings"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_security_permissions",
+			"description": "Read the role-based permission flags for workspace members, managers and organisation admins, plus workspace_overrides, which say which permission groups workspaces may manage themselves. A setting that has never been written is null. Inspect this before update_security_permissions. Requires an organisation API key with the organisation_security.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_security_permissions",
+			"description": "Change role-based permission flags (who can view or write API keys, virtual keys, logs, configs, guardrails, prompts and more) and delegate permission groups to workspaces. This changes the organisation-wide security posture and also applies to existing workspaces, except groups delegated through workspace_overrides. Partial update: only the flags you send change, at least one is required, and workspace_overrides needs at least one group (true lets workspaces manage it, false keeps the organisation authoritative). Repeating the same values is safe. Returns the full resulting permissions. Requires an organisation API key with the organisation_security.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"membersViewApiKeys": {
+						"description": "Set membersViewApiKeys",
+						"type": "boolean"
+					},
+					"membersWriteApiKeys": {
+						"description": "Set membersWriteApiKeys",
+						"type": "boolean"
+					},
+					"managersViewApiKeys": {
+						"description": "Set managersViewApiKeys",
+						"type": "boolean"
+					},
+					"managersWriteApiKeys": {
+						"description": "Set managersWriteApiKeys",
+						"type": "boolean"
+					},
+					"membersViewVirtualKeys": {
+						"description": "Set membersViewVirtualKeys",
+						"type": "boolean"
+					},
+					"membersWriteVirtualKeys": {
+						"description": "Set membersWriteVirtualKeys",
+						"type": "boolean"
+					},
+					"managersViewVirtualKeys": {
+						"description": "Set managersViewVirtualKeys",
+						"type": "boolean"
+					},
+					"managersWriteVirtualKeys": {
+						"description": "Set managersWriteVirtualKeys",
+						"type": "boolean"
+					},
+					"membersViewLogs": {
+						"description": "Set membersViewLogs",
+						"type": "boolean"
+					},
+					"managersViewLogs": {
+						"description": "Set managersViewLogs",
+						"type": "boolean"
+					},
+					"organisationAdminsViewLogs": {
+						"description": "Set organisationAdminsViewLogs",
+						"type": "boolean"
+					},
+					"membersViewLogMetadata": {
+						"description": "Set membersViewLogMetadata",
+						"type": "boolean"
+					},
+					"managersViewLogMetadata": {
+						"description": "Set managersViewLogMetadata",
+						"type": "boolean"
+					},
+					"organisationAdminsViewLogMetadata": {
+						"description": "Set organisationAdminsViewLogMetadata",
+						"type": "boolean"
+					},
+					"membersViewAnalytics": {
+						"description": "Set membersViewAnalytics",
+						"type": "boolean"
+					},
+					"managersViewAnalytics": {
+						"description": "Set managersViewAnalytics",
+						"type": "boolean"
+					},
+					"managersWriteWsUsers": {
+						"description": "Set managersWriteWsUsers",
+						"type": "boolean"
+					},
+					"managersUpdateWs": {
+						"description": "Set managersUpdateWs",
+						"type": "boolean"
+					},
+					"membersViewConfigs": {
+						"description": "Set membersViewConfigs",
+						"type": "boolean"
+					},
+					"membersWriteConfigs": {
+						"description": "Set membersWriteConfigs",
+						"type": "boolean"
+					},
+					"managersViewConfigs": {
+						"description": "Set managersViewConfigs",
+						"type": "boolean"
+					},
+					"managersWriteConfigs": {
+						"description": "Set managersWriteConfigs",
+						"type": "boolean"
+					},
+					"membersViewGuardrails": {
+						"description": "Set membersViewGuardrails",
+						"type": "boolean"
+					},
+					"membersWriteGuardrails": {
+						"description": "Set membersWriteGuardrails",
+						"type": "boolean"
+					},
+					"managersViewGuardrails": {
+						"description": "Set managersViewGuardrails",
+						"type": "boolean"
+					},
+					"managersWriteGuardrails": {
+						"description": "Set managersWriteGuardrails",
+						"type": "boolean"
+					},
+					"membersViewAllData": {
+						"description": "Set membersViewAllData",
+						"type": "boolean"
+					},
+					"managersViewAllData": {
+						"description": "Set managersViewAllData",
+						"type": "boolean"
+					},
+					"membersViewPrompts": {
+						"description": "Set membersViewPrompts",
+						"type": "boolean"
+					},
+					"membersWritePrompts": {
+						"description": "Set membersWritePrompts",
+						"type": "boolean"
+					},
+					"managersViewPrompts": {
+						"description": "Set managersViewPrompts",
+						"type": "boolean"
+					},
+					"managersWritePrompts": {
+						"description": "Set managersWritePrompts",
+						"type": "boolean"
+					},
+					"managersWriteWsIntegrations": {
+						"description": "Set managersWriteWsIntegrations",
+						"type": "boolean"
+					},
+					"managersWriteWsMcpIntegrations": {
+						"description": "Set managersWriteWsMcpIntegrations",
+						"type": "boolean"
+					},
+					"managersWriteMcpServers": {
+						"description": "Set managersWriteMcpServers",
+						"type": "boolean"
+					},
+					"workspace_overrides": {
+						"description": "Delegate permission groups to workspaces: true lets workspaces manage that group, false keeps the organisation authoritative. Send only the groups to change",
+						"type": "object",
+						"properties": {
+							"api_keys": {
+								"type": "boolean"
+							},
+							"virtual_keys": {
+								"type": "boolean"
+							},
+							"logs": {
+								"type": "boolean"
+							},
+							"analytics": {
+								"type": "boolean"
+							},
+							"users": {
+								"type": "boolean"
+							},
+							"workspaces": {
+								"type": "boolean"
+							},
+							"configs": {
+								"type": "boolean"
+							},
+							"guardrails": {
+								"type": "boolean"
+							},
+							"data_visibility": {
+								"type": "boolean"
+							},
+							"prompts": {
+								"type": "boolean"
+							},
+							"workspace_integrations": {
+								"type": "boolean"
+							},
+							"workspace_mcp_integrations": {
+								"type": "boolean"
+							},
+							"mcp_servers": {
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
 			},
 			"annotations": {
 				"readOnlyHint": false,

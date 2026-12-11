@@ -1,9 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
 	UpdateDataPlaneEnforcementsRequestSchema,
+	UpdateDataPlaneSecuritySettingsRequestSchema,
+	UpdateEncryptionSettingsRequestSchema,
 	UpdateLogExportEnforcementsRequestSchema,
 	UpdateMetadataSchemaEnforcementsRequestSchema,
 	UpdateOrganisationSettingsRequestSchema,
+	UpdateSecurityPermissionsRequestSchema,
 	UpdateUserApiKeyEnforcementsRequestSchema,
 } from "../schemas/contracts/organisation.contract.js";
 import type { PortkeyService } from "../services/index.js";
@@ -132,5 +135,71 @@ export function registerOrganisationTools(
 			jsonResult(
 				await service.organisation.updateUserApiKeyEnforcement(params),
 			),
+	);
+
+	server.registerTool(
+		"get_data_plane_security_settings",
+		{
+			description:
+				"Read the security settings enforced on gateway requests. Currently blockInlineConfig, which is null until it has been written. This is separate from get_data_plane_enforcement (cache TTL, debug logging, gateway lockout). Inspect this before update_data_plane_security_settings. Requires an organisation API key with the organisation_security.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () =>
+			jsonResult(await service.organisation.getDataPlaneSecuritySettings()),
+	);
+	server.registerTool(
+		"update_data_plane_security_settings",
+		{
+			description:
+				"Change the security settings enforced on gateway requests. blockInlineConfig true rejects every gateway request that passes a config inline instead of a saved config ID, which changes the organisation-wide security posture and can break callers that send inline configs. Only supplied fields change and at least one is required. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			inputSchema: UpdateDataPlaneSecuritySettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(
+				await service.organisation.updateDataPlaneSecuritySettings(params),
+			),
+	);
+
+	server.registerTool(
+		"get_encryption_settings",
+		{
+			description:
+				"Read the organisation's KMS envelope-encryption configuration: type, provider, region, key ARN and whether the key is multi-region. Every field is null when encryption has not been configured. Inspect this before update_encryption_settings. Requires an organisation API key with the organisation_security.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getEncryptionSettings()),
+	);
+	server.registerTool(
+		"update_encryption_settings",
+		{
+			description:
+				"Set or clear the organisation's KMS envelope-encryption configuration (Enterprise plans). This changes the organisation-wide security posture: pointing at the wrong or an inaccessible key can make stored data unreadable. The configuration is replaced as a whole, so region and key_arn are both required, and encryption_settings null clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			inputSchema: UpdateEncryptionSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateEncryptionSettings(params)),
+	);
+
+	server.registerTool(
+		"get_security_permissions",
+		{
+			description:
+				"Read the role-based permission flags for workspace members, managers and organisation admins, plus workspace_overrides, which say which permission groups workspaces may manage themselves. A setting that has never been written is null. Inspect this before update_security_permissions. Requires an organisation API key with the organisation_security.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getSecurityPermissions()),
+	);
+	server.registerTool(
+		"update_security_permissions",
+		{
+			description:
+				"Change role-based permission flags (who can view or write API keys, virtual keys, logs, configs, guardrails, prompts and more) and delegate permission groups to workspaces. This changes the organisation-wide security posture and also applies to existing workspaces, except groups delegated through workspace_overrides. Partial update: only the flags you send change, at least one is required, and workspace_overrides needs at least one group (true lets workspaces manage it, false keeps the organisation authoritative). Repeating the same values is safe. Returns the full resulting permissions. Requires an organisation API key with the organisation_security.update scope.",
+			inputSchema: UpdateSecurityPermissionsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateSecurityPermissions(params)),
 	);
 }
