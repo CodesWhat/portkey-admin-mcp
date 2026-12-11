@@ -943,7 +943,8 @@
 										"maximum": 365
 									},
 									{
-										"type": "string"
+										"type": "string",
+										"enum": ["weekly", "monthly", ""]
 									}
 								]
 							},

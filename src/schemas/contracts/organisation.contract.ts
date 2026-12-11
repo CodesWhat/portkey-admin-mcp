@@ -167,7 +167,10 @@ export const UpdateUserApiKeyEnforcementsRequestSchema = z
 			.optional()
 			.describe("Maximum key TTL in seconds"),
 		user_api_key_rotation_period: z
-			.union([z.number().int().min(1).max(365), z.string()])
+			.union([
+				z.number().int().min(1).max(365),
+				z.enum(["weekly", "monthly", ""]),
+			])
 			.nullable()
 			.optional()
 			.describe(
