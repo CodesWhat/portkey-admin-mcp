@@ -2808,6 +2808,22 @@
 						"format": "date-time",
 						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
 					},
+					"allowed_ips": {
+						"description": "IP addresses or CIDR ranges allowed to use this key (1 to 100 entries; organisation service keys only); null removes the allowlist",
+						"anyOf": [
+							{
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
 					"rotation_policy": {
 						"description": "Automatic API-key rotation policy, or null to disable it",
 						"anyOf": [
@@ -2898,7 +2914,7 @@
 		},
 		{
 			"name": "get_api_key",
-			"description": "Fetch one API key by UUID without revealing the secret. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
+			"description": "Fetch one API key by UUID. By default the key value is not included in the output; reveal=true asks Portkey to reveal it and includes whatever comes back. Portkey only reveals to signed-in users with update permission, so with this server's API-key auth the value usually stays masked. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2907,6 +2923,11 @@
 						"format": "uuid",
 						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 						"description": "The UUID of the API key to retrieve"
+					},
+					"reveal": {
+						"default": false,
+						"description": "Ask Portkey to reveal the raw key and include the returned value in the output. Default false. Portkey only reveals to signed-in users with update permission; requests made with an API key, as this server sends, still get the masked value",
+						"type": "boolean"
 					}
 				},
 				"required": ["id"],
@@ -3047,6 +3068,22 @@
 								"type": "string",
 								"format": "date-time",
 								"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"allowed_ips": {
+						"description": "IP addresses or CIDR ranges allowed to use this key (1 to 100 entries; organisation service keys only); null removes the allowlist",
+						"anyOf": [
+							{
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							},
 							{
 								"type": "null"

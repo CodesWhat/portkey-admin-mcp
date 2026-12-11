@@ -330,7 +330,7 @@ const KEYS_TOOL_SCHEMAS = {
 			.optional()
 			.default(false)
 			.describe(
-				"Return the raw key instead of the masked value. Default false; set true only when the caller needs the key. Portkey only reveals keys to signed-in users with update permission; requests made with an API key still get the masked value",
+				"Ask Portkey to reveal the raw key and include the returned value in the output. Default false. Portkey only reveals to signed-in users with update permission; requests made with an API key, as this server sends, still get the masked value",
 			),
 	},
 	updateApiKey: {
@@ -886,7 +886,7 @@ export function registerKeysTools(
 		"get_api_key",
 		{
 			description:
-				"Fetch one API key by UUID. By default the key value comes back masked and is not included in the output; reveal=true returns the raw secret, so use it only when the caller needs the key. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
+				"Fetch one API key by UUID. By default the key value is not included in the output; reveal=true asks Portkey to reveal it and includes whatever comes back. Portkey only reveals to signed-in users with update permission, so with this server's API-key auth the value usually stays masked. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
 			inputSchema: KEYS_TOOL_SCHEMAS.getApiKey,
 		},
 		async (params) => {
