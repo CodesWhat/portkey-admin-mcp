@@ -3,15 +3,20 @@ import {
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
+	JwtAuthSettingsSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
+	OrganisationAuthSettingsSchema,
+	OrganisationAuthSettingsUpdateResponseSchema,
 	OrganisationSettingsSchema,
 	SecurityPermissionsSchema,
 	type UpdateDataPlaneEnforcementsRequestSchema,
 	type UpdateDataPlaneSecuritySettingsRequestSchema,
 	type UpdateEncryptionSettingsRequestSchema,
+	type UpdateJwtAuthSettingsRequestSchema,
 	type UpdateLogExportEnforcementsRequestSchema,
 	type UpdateMetadataSchemaEnforcementsRequestSchema,
+	type UpdateOrganisationAuthSettingsRequestSchema,
 	type UpdateOrganisationSettingsRequestSchema,
 	type UpdateSecurityPermissionsRequestSchema,
 	type UpdateUserApiKeyEnforcementsRequestSchema,
@@ -22,6 +27,7 @@ import { BaseService } from "./base.service.js";
 const SETTINGS_PATH = "/admin/organisation/settings";
 const ENFORCEMENTS_PATH = "/admin/organisation/enforcements";
 const SECURITY_PATH = "/admin/organisation/security-settings";
+const AUTH_PATH = "/admin/organisation/auth-settings";
 
 export class OrganisationService extends BaseService {
 	async getOrganisationSettings(): Promise<
@@ -139,6 +145,30 @@ export class OrganisationService extends BaseService {
 	): Promise<z.infer<typeof SecurityPermissionsSchema>> {
 		return SecurityPermissionsSchema.parse(
 			await this.putV2(`${SECURITY_PATH}/permissions`, data),
+		);
+	}
+
+	async getOrganisationAuthSettings(): Promise<
+		z.infer<typeof OrganisationAuthSettingsSchema>
+	> {
+		return OrganisationAuthSettingsSchema.parse(await this.getV2(AUTH_PATH));
+	}
+	async updateOrganisationAuthSettings(
+		data: z.infer<typeof UpdateOrganisationAuthSettingsRequestSchema>,
+	): Promise<z.infer<typeof OrganisationAuthSettingsUpdateResponseSchema>> {
+		return OrganisationAuthSettingsUpdateResponseSchema.parse(
+			await this.putV2(AUTH_PATH, data),
+		);
+	}
+
+	async getJwtAuthSettings(): Promise<z.infer<typeof JwtAuthSettingsSchema>> {
+		return JwtAuthSettingsSchema.parse(await this.getV2(`${AUTH_PATH}/jwt`));
+	}
+	async updateJwtAuthSettings(
+		data: z.infer<typeof UpdateJwtAuthSettingsRequestSchema>,
+	): Promise<z.infer<typeof JwtAuthSettingsSchema>> {
+		return JwtAuthSettingsSchema.parse(
+			await this.putV2(`${AUTH_PATH}/jwt`, data),
 		);
 	}
 }

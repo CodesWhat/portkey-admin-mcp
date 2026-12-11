@@ -24,8 +24,11 @@ import {
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
+	JwtAuthSettingsSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
+	OrganisationAuthSettingsSchema,
+	OrganisationAuthSettingsUpdateResponseSchema,
 	OrganisationSettingsSchema,
 	SecurityPermissionsSchema,
 	UserApiKeyEnforcementsSchema,
@@ -389,6 +392,11 @@ const TOOL_SUCCESS_DATA_SCHEMAS: Partial<Record<string, z.ZodType>> = {
 	update_encryption_settings: EncryptionSettingsSchema,
 	get_security_permissions: SecurityPermissionsSchema,
 	update_security_permissions: SecurityPermissionsSchema,
+	get_organisation_auth_settings: OrganisationAuthSettingsSchema,
+	update_organisation_auth_settings:
+		OrganisationAuthSettingsUpdateResponseSchema,
+	get_jwt_auth_settings: JwtAuthSettingsSchema,
+	update_jwt_auth_settings: JwtAuthSettingsSchema,
 	rotate_api_key: z.object({
 		message: z.string().describe("Rotation confirmation"),
 		warning: z

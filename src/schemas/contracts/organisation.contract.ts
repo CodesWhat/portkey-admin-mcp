@@ -346,3 +346,121 @@ export const UpdateSecurityPermissionsRequestSchema = z
 	})
 	.strict()
 	.refine(requireOneField, AT_LEAST_ONE_FIELD);
+
+/*
+ * Auth settings: `/admin/organisation/auth-settings` and `/auth-settings/jwt`.
+ * Sign-in switches are accepted as booleans on write and always come back as
+ * integers 0 or 1 (null when never set). The SCIM token is never returned and
+ * the SSO client secret is masked.
+ */
+
+const SsoSettingsResponseSchema = z.object({
+	issuer_url: z.string().nullable(),
+	client_id: z.string().nullable(),
+	client_secret: z.string().nullable().optional(),
+	client_secret_configured: z.boolean(),
+	type: z.string().nullable().optional(),
+	token_endpoint_auth_method: z.string().nullable().optional(),
+	metadata_xml: z.string().nullable().optional(),
+	status: z.string().nullable(),
+	last_updated_at: z.string().optional(),
+});
+const AuthSettingsBaseShape = {
+	object: z.literal("organisation_auth_settings"),
+	is_email_enabled: NullableBinaryFlagSchema,
+	is_social_enabled: NullableBinaryFlagSchema,
+	is_sso_enabled: NullableBinaryFlagSchema,
+	disable_auto_provision_user: NullableBinaryFlagSchema,
+	oauth_pattern: z.string().nullable(),
+	session_settings: z.record(z.string(), z.unknown()).nullable(),
+};
+export const OrganisationAuthSettingsSchema = z.object({
+	...AuthSettingsBaseShape,
+	sso_settings: SsoSettingsResponseSchema.nullable(),
+});
+// The PUT response omits sso_settings.
+export const OrganisationAuthSettingsUpdateResponseSchema = z.object(
+	AuthSettingsBaseShape,
+);
+
+const SsoSettingsRequestSchema = z.object({
+	type: z.enum(["oidc", "saml"]).optional().describe("SSO protocol"),
+	issuer_url: z.string().optional().describe("OIDC issuer URL"),
+	client_id: z.string().optional().describe("OIDC client ID"),
+	client_secret: z
+		.string()
+		.optional()
+		.describe("OIDC client secret. Write-only; never returned"),
+	token_endpoint_auth_method: z
+		.string()
+		.optional()
+		.describe("OIDC token endpoint authentication method"),
+	metadata_xml: z.string().optional().describe("SAML metadata document"),
+	jwks: z
+		.record(z.string(), z.unknown())
+		.optional()
+		.describe("Client key set used for private_key_jwt authentication"),
+});
+export const UpdateOrganisationAuthSettingsRequestSchema = z
+	.object({
+		is_email_enabled: z.boolean().optional().describe("Enable email sign-in"),
+		is_social_enabled: z.boolean().optional().describe("Enable social sign-in"),
+		is_sso_enabled: z.boolean().optional().describe("Enable SSO sign-in"),
+		disable_auto_provision_user: z
+			.boolean()
+			.optional()
+			.describe("Disable automatic user provisioning on first sign-in"),
+		oauth_pattern: z
+			.string()
+			.nullable()
+			.optional()
+			.describe("OAuth group provisioning pattern; null clears it"),
+		session_settings: z
+			.record(z.string(), z.unknown())
+			.nullable()
+			.optional()
+			.describe("Session settings object; null clears it"),
+		sso_settings: SsoSettingsRequestSchema.nullable()
+			.optional()
+			.describe("SSO provider configuration; null clears it"),
+		oidc_settings: SsoSettingsRequestSchema.nullable()
+			.optional()
+			.describe("Deprecated alias for sso_settings; send only one of the two"),
+	})
+	.strict()
+	.refine(requireOneField, AT_LEAST_ONE_FIELD)
+	.refine(
+		(value) =>
+			value.sso_settings === undefined || value.oidc_settings === undefined,
+		{
+			message: "Send only one of sso_settings or oidc_settings",
+			path: ["oidc_settings"],
+		},
+	);
+
+export const JwtAuthSettingsSchema = z.object({
+	object: z.literal("organisation_jwt_settings"),
+	jwks_url: z.string().nullable(),
+	jwks: z
+		.object({ keys: z.array(z.record(z.string(), z.unknown())).optional() })
+		.nullable(),
+});
+export const UpdateJwtAuthSettingsRequestSchema = z
+	.object({
+		jwks_url: z
+			.url({ protocol: /^https$/ })
+			.nullable()
+			.optional()
+			.describe("HTTPS URL of a remote JWKS endpoint; null clears it"),
+		jwks: z
+			.record(z.string(), z.unknown())
+			.nullable()
+			.optional()
+			.describe(
+				"Inline JWKS document. Must contain only public keys, including at least one RS256 key; null clears it",
+			),
+	})
+	.strict()
+	.refine(requireOneField, {
+		message: "Provide at least one of jwks_url or jwks",
+	});

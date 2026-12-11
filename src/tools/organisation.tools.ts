@@ -3,8 +3,10 @@ import {
 	UpdateDataPlaneEnforcementsRequestSchema,
 	UpdateDataPlaneSecuritySettingsRequestSchema,
 	UpdateEncryptionSettingsRequestSchema,
+	UpdateJwtAuthSettingsRequestSchema,
 	UpdateLogExportEnforcementsRequestSchema,
 	UpdateMetadataSchemaEnforcementsRequestSchema,
+	UpdateOrganisationAuthSettingsRequestSchema,
 	UpdateOrganisationSettingsRequestSchema,
 	UpdateSecurityPermissionsRequestSchema,
 	UpdateUserApiKeyEnforcementsRequestSchema,
@@ -201,5 +203,50 @@ export function registerOrganisationTools(
 		},
 		async (params) =>
 			jsonResult(await service.organisation.updateSecurityPermissions(params)),
+	);
+
+	server.registerTool(
+		"get_organisation_auth_settings",
+		{
+			description:
+				"Read the organisation's sign-in settings: email, social and SSO switches (integers 0 or 1), auto-provisioning, OAuth group pattern, session settings and the SSO provider configuration. The SSO client secret is masked (check client_secret_configured) and the SCIM token is never returned. SCIM has its own tools, get_scim_settings. Inspect this before update_organisation_auth_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () =>
+			jsonResult(await service.organisation.getOrganisationAuthSettings()),
+	);
+	server.registerTool(
+		"update_organisation_auth_settings",
+		{
+			description:
+				"Change the organisation's sign-in settings: email, social and SSO sign-in, auto-provisioning, OAuth group pattern, session settings and the SSO provider (OIDC or SAML) configuration. This changes org-wide sign-in and security posture for every user, and a wrong SSO configuration or disabling the wrong method can lock users out. Switches are booleans on write and integers 0 or 1 on read. Only supplied fields change and at least one is required; sso_settings is the current name and oidc_settings a deprecated alias, send only one. The SSO client_secret is write-only. Repeating the same values is safe. Returns the resulting settings without sso_settings. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UpdateOrganisationAuthSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(
+				await service.organisation.updateOrganisationAuthSettings(params),
+			),
+	);
+
+	server.registerTool(
+		"get_jwt_auth_settings",
+		{
+			description:
+				"Read the JWKS URL and inline JWKS the organisation uses to verify JWT bearer tokens. Either can be null. Inspect this before update_jwt_auth_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getJwtAuthSettings()),
+	);
+	server.registerTool(
+		"update_jwt_auth_settings",
+		{
+			description:
+				"Change how JWT bearer tokens are verified, using a remote HTTPS JWKS URL or an inline public JWKS (public keys only, at least one RS256 key). This changes org-wide authentication and security posture: a wrong key set rejects valid tokens, and a hostile one would accept forged tokens. At least one of jwks_url or jwks is required, and null clears a field. Available on plans that include JWT authentication. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UpdateJwtAuthSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateJwtAuthSettings(params)),
 	);
 }

@@ -6,8 +6,10 @@ import {
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
+	JwtAuthSettingsSchema,
 	LogExportEnforcementsSchema,
 	MetadataSchemaEnforcementsSchema,
+	OrganisationAuthSettingsSchema,
 	OrganisationSettingsSchema,
 	SecurityPermissionsSchema,
 	UserApiKeyEnforcementsSchema,
@@ -28,6 +30,8 @@ const FIXTURES = [
 	["organisation-data-plane-security-get", DataPlaneSecuritySettingsSchema],
 	["organisation-encryption-settings-get", EncryptionSettingsSchema],
 	["organisation-security-permissions-get", SecurityPermissionsSchema],
+	["organisation-auth-settings-get", OrganisationAuthSettingsSchema],
+	["organisation-jwt-settings-get", JwtAuthSettingsSchema],
 ] as const;
 
 function loadFixture(name: string): Record<string, unknown> {
@@ -87,6 +91,8 @@ const READ_TOOLS = [
 	"get_data_plane_security_settings",
 	"get_encryption_settings",
 	"get_security_permissions",
+	"get_organisation_auth_settings",
+	"get_jwt_auth_settings",
 ];
 const WRITE_TOOLS = READ_TOOLS.map((name) => name.replace("get_", "update_"));
 
@@ -155,6 +161,8 @@ describe("organisation request validation", () => {
 			"update_user_api_key_enforcement",
 			"update_data_plane_security_settings",
 			"update_security_permissions",
+			"update_organisation_auth_settings",
+			"update_jwt_auth_settings",
 		]) {
 			assert.equal(parses(tool, {}), false, tool);
 		}
@@ -271,6 +279,31 @@ describe("organisation request validation", () => {
 		);
 		assert.equal(parses(tool, { membersViewApiKeys: null }), false);
 		assert.equal(parses(tool, { notAFlag: true }), false);
+	});
+	it("validates auth settings requests", () => {
+		const tool = "update_organisation_auth_settings";
+		assert.ok(parses(tool, { is_email_enabled: true, oauth_pattern: null }));
+		assert.ok(
+			parses(tool, {
+				sso_settings: { type: "oidc", issuer_url: "https://idp.example.com" },
+			}),
+		);
+		assert.ok(parses(tool, { sso_settings: null }));
+		assert.equal(parses(tool, { is_email_enabled: 1 }), false);
+		assert.equal(parses(tool, { sso_settings: { type: "ldap" } }), false);
+		assert.equal(parses(tool, { sso_settings: {}, oidc_settings: {} }), false);
+		assert.equal(parses(tool, { unknown: true }), false);
+	});
+	it("requires jwks_url or jwks for JWT settings", () => {
+		const tool = "update_jwt_auth_settings";
+		assert.ok(parses(tool, { jwks_url: "https://idp.example.com/jwks.json" }));
+		assert.ok(parses(tool, { jwks: { keys: [] } }));
+		assert.ok(parses(tool, { jwks: null }));
+		assert.equal(parses(tool, {}), false);
+		assert.equal(
+			parses(tool, { jwks_url: "http://idp.example.com/jwks.json" }),
+			false,
+		);
 	});
 });
 
@@ -428,12 +461,63 @@ describe("organisation tool requests", () => {
 			},
 			fixture: "organisation-security-permissions-get",
 		},
+		{
+			name: "get_organisation_auth_settings",
+			method: "GET",
+			path: "/admin/organisation/auth-settings",
+			args: {},
+			fixture: "organisation-auth-settings-get",
+		},
+		{
+			name: "update_organisation_auth_settings",
+			method: "PUT",
+			path: "/admin/organisation/auth-settings",
+			args: {
+				is_email_enabled: true,
+				is_sso_enabled: false,
+				sso_settings: { type: "oidc", client_secret: "s3cret" },
+			},
+			body: {
+				is_email_enabled: true,
+				is_sso_enabled: false,
+				sso_settings: { type: "oidc", client_secret: "s3cret" },
+			},
+			// The PUT response omits sso_settings.
+			response: {
+				object: "organisation_auth_settings",
+				is_email_enabled: 1,
+				is_social_enabled: 1,
+				is_sso_enabled: 0,
+				disable_auto_provision_user: 0,
+				oauth_pattern: null,
+				session_settings: null,
+			},
+			fixture: "organisation-auth-settings-get",
+		},
+		{
+			name: "get_jwt_auth_settings",
+			method: "GET",
+			path: "/admin/organisation/auth-settings/jwt",
+			args: {},
+			fixture: "organisation-jwt-settings-get",
+		},
+		{
+			name: "update_jwt_auth_settings",
+			method: "PUT",
+			path: "/admin/organisation/auth-settings/jwt",
+			args: { jwks_url: "https://idp.example.com/.well-known/jwks.json" },
+			body: { jwks_url: "https://idp.example.com/.well-known/jwks.json" },
+			fixture: "organisation-jwt-settings-get",
+		},
 	] as const;
 
 	for (const scenario of cases) {
 		it(`${scenario.name} sends ${scenario.method} ${scenario.path} on the v2 base`, async () => {
 			const { schema, call } = organisationTools()(scenario.name);
-			const response = loadFixture(scenario.fixture);
+			const response: Record<string, unknown> =
+				"response" in scenario
+					? { ...scenario.response }
+					: loadFixture(scenario.fixture);
 			const originalFetch = globalThis.fetch;
 			const requests: Array<{ url: URL; init?: RequestInit }> = [];
 			globalThis.fetch = async (url, init) => {

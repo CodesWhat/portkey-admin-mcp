@@ -131,6 +131,16 @@ const ENDPOINTS: Endpoint[] = [
 		path: "/admin/organisation/security-settings/permissions",
 		version: "v2",
 	},
+	{
+		name: "organisation-auth-settings-get",
+		path: "/admin/organisation/auth-settings",
+		version: "v2",
+	},
+	{
+		name: "organisation-jwt-settings-get",
+		path: "/admin/organisation/auth-settings/jwt",
+		version: "v2",
+	},
 	{ name: "configs-list", path: "/configs" },
 	{ name: "prompts-list", path: "/prompts" },
 	{ name: "virtual-keys-list", path: "/virtual-keys" },
