@@ -306,10 +306,12 @@ const KEYS_TOOL_SCHEMAS = {
 			.describe("Expiration date in ISO 8601 format"),
 		allowed_ips: z
 			.array(z.string())
+			.min(1)
+			.max(100)
 			.nullable()
 			.optional()
 			.describe(
-				"IP addresses or CIDR ranges allowed to use this key; null removes the allowlist",
+				"IP addresses or CIDR ranges allowed to use this key (1 to 100 entries; organisation service keys only); null removes the allowlist",
 			),
 		rotation_policy: rotationPolicySchema
 			.nullable()
@@ -328,7 +330,7 @@ const KEYS_TOOL_SCHEMAS = {
 			.optional()
 			.default(false)
 			.describe(
-				"Return the raw key instead of the masked value. Default false; set true only when the caller needs the key",
+				"Return the raw key instead of the masked value. Default false; set true only when the caller needs the key. Portkey only reveals keys to signed-in users with update permission; requests made with an API key still get the masked value",
 			),
 	},
 	updateApiKey: {
@@ -392,10 +394,12 @@ const KEYS_TOOL_SCHEMAS = {
 			),
 		allowed_ips: z
 			.array(z.string())
+			.min(1)
+			.max(100)
 			.nullable()
 			.optional()
 			.describe(
-				"IP addresses or CIDR ranges allowed to use this key; null removes the allowlist",
+				"IP addresses or CIDR ranges allowed to use this key (1 to 100 entries; organisation service keys only); null removes the allowlist",
 			),
 		rotation_policy: rotationPolicySchema
 			.nullable()
