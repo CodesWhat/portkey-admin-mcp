@@ -20,13 +20,13 @@ export class OrganisationService extends BaseService {
 	async getOrganisationSettings(): Promise<
 		z.infer<typeof OrganisationSettingsSchema>
 	> {
-		return OrganisationSettingsSchema.parse(await this.get(SETTINGS_PATH));
+		return OrganisationSettingsSchema.parse(await this.getV2(SETTINGS_PATH));
 	}
 	async updateOrganisationSettings(
 		data: z.infer<typeof UpdateOrganisationSettingsRequestSchema>,
 	): Promise<z.infer<typeof OrganisationSettingsSchema>> {
 		return OrganisationSettingsSchema.parse(
-			await this.put(SETTINGS_PATH, data),
+			await this.putV2(SETTINGS_PATH, data),
 		);
 	}
 
@@ -34,14 +34,14 @@ export class OrganisationService extends BaseService {
 		z.infer<typeof DataPlaneEnforcementsSchema>
 	> {
 		return DataPlaneEnforcementsSchema.parse(
-			await this.get(`${ENFORCEMENTS_PATH}/data-plane`),
+			await this.getV2(`${ENFORCEMENTS_PATH}/data-plane`),
 		);
 	}
 	async updateDataPlaneEnforcement(
 		data: z.infer<typeof UpdateDataPlaneEnforcementsRequestSchema>,
 	): Promise<z.infer<typeof DataPlaneEnforcementsSchema>> {
 		return DataPlaneEnforcementsSchema.parse(
-			await this.put(`${ENFORCEMENTS_PATH}/data-plane`, data),
+			await this.putV2(`${ENFORCEMENTS_PATH}/data-plane`, data),
 		);
 	}
 
@@ -49,14 +49,14 @@ export class OrganisationService extends BaseService {
 		z.infer<typeof LogExportEnforcementsSchema>
 	> {
 		return LogExportEnforcementsSchema.parse(
-			await this.get(`${ENFORCEMENTS_PATH}/log-exports`),
+			await this.getV2(`${ENFORCEMENTS_PATH}/log-exports`),
 		);
 	}
 	async updateLogExportEnforcement(
 		data: z.infer<typeof UpdateLogExportEnforcementsRequestSchema>,
 	): Promise<z.infer<typeof LogExportEnforcementsSchema>> {
 		return LogExportEnforcementsSchema.parse(
-			await this.put(`${ENFORCEMENTS_PATH}/log-exports`, data),
+			await this.putV2(`${ENFORCEMENTS_PATH}/log-exports`, data),
 		);
 	}
 
@@ -64,14 +64,14 @@ export class OrganisationService extends BaseService {
 		z.infer<typeof MetadataSchemaEnforcementsSchema>
 	> {
 		return MetadataSchemaEnforcementsSchema.parse(
-			await this.get(`${ENFORCEMENTS_PATH}/metadata-schema`),
+			await this.getV2(`${ENFORCEMENTS_PATH}/metadata-schema`),
 		);
 	}
 	async updateMetadataSchemaEnforcement(
 		data: z.infer<typeof UpdateMetadataSchemaEnforcementsRequestSchema>,
 	): Promise<z.infer<typeof MetadataSchemaEnforcementsSchema>> {
 		return MetadataSchemaEnforcementsSchema.parse(
-			await this.put(`${ENFORCEMENTS_PATH}/metadata-schema`, data),
+			await this.putV2(`${ENFORCEMENTS_PATH}/metadata-schema`, data),
 		);
 	}
 
@@ -79,14 +79,14 @@ export class OrganisationService extends BaseService {
 		z.infer<typeof UserApiKeyEnforcementsSchema>
 	> {
 		return UserApiKeyEnforcementsSchema.parse(
-			await this.get(`${ENFORCEMENTS_PATH}/user-api-key`),
+			await this.getV2(`${ENFORCEMENTS_PATH}/user-api-key`),
 		);
 	}
 	async updateUserApiKeyEnforcement(
 		data: z.infer<typeof UpdateUserApiKeyEnforcementsRequestSchema>,
 	): Promise<z.infer<typeof UserApiKeyEnforcementsSchema>> {
 		return UserApiKeyEnforcementsSchema.parse(
-			await this.put(`${ENFORCEMENTS_PATH}/user-api-key`, data),
+			await this.putV2(`${ENFORCEMENTS_PATH}/user-api-key`, data),
 		);
 	}
 }

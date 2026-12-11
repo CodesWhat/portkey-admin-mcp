@@ -310,7 +310,7 @@ describe("organisation tool requests", () => {
 	] as const;
 
 	for (const scenario of cases) {
-		it(`${scenario.name} sends ${scenario.method} ${scenario.path} on the v1 base`, async () => {
+		it(`${scenario.name} sends ${scenario.method} ${scenario.path} on the v2 base`, async () => {
 			const { schema, call } = organisationTools()(scenario.name);
 			const response = loadFixture(scenario.fixture);
 			const originalFetch = globalThis.fetch;
@@ -330,7 +330,7 @@ describe("organisation tool requests", () => {
 				assert.deepEqual(result.data, response);
 				assert.equal(requests.length, 1);
 				const { url, init } = requests[0];
-				assert.equal(url.pathname, `/v1${scenario.path}`);
+				assert.equal(url.pathname, `/v2${scenario.path}`);
 				assert.equal(init?.method, scenario.method);
 				assert.equal(
 					new Headers(init?.headers).get("x-portkey-api-key"),
