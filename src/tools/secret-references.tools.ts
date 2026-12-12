@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactCredentials } from "../lib/credential-redaction.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type { SecretManagerType } from "../services/secret-references.service.js";
@@ -438,21 +439,10 @@ function validateAuthUpdate(authConfig: Record<string, unknown>): void {
 	}
 }
 
-const SENSITIVE_AUTH_FIELD =
-	/(?:secret|token|password|credential|access_key_id)/i;
-
 function redactAuthConfig(
 	authConfig: Record<string, unknown>,
 ): Record<string, unknown> {
-	return Object.fromEntries(
-		Object.entries(authConfig).map(([key, value]) => {
-			if (SENSITIVE_AUTH_FIELD.test(key)) return [key, "[REDACTED]"];
-			if (value && typeof value === "object" && !Array.isArray(value)) {
-				return [key, redactAuthConfig(value as Record<string, unknown>)];
-			}
-			return [key, value];
-		}),
-	);
+	return redactCredentials(authConfig) as Record<string, unknown>;
 }
 
 export function registerSecretReferencesTools(
