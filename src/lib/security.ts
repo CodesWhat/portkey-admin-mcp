@@ -55,8 +55,8 @@ function normalizeHostWithoutPort(value: string): string {
 	return normalized.split(":", 1)[0];
 }
 
-const BRACKETED_HOST_PATTERN = /^(\[[0-9a-f:.]+\])(?::(\d{1,5}))?$/;
-const REG_NAME_HOST_PATTERN = /^([^\s@/?#\\:[\]]+)(?::(\d{1,5}))?$/;
+const BRACKETED_HOST_PATTERN = /^(\[[0-9a-f:.]+\])(?::(\d+))?$/;
+const REG_NAME_HOST_PATTERN = /^([^\s@/?#\\:[\]]+)(?::(\d+))?$/;
 const CONTROL_CHARACTER_PATTERN = /\p{Cc}/u;
 
 /**

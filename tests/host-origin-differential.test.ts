@@ -360,6 +360,14 @@ describe("Host and Origin differential corpus", () => {
 			}
 		}
 		assert.equal(security.validateOrigin(undefined), true);
+		for (const host of ["localhost:000080", "[::1]:0003000"]) {
+			assert.equal(
+				security.isAllowedHost(host),
+				true,
+				`isAllowedHost rejected zero-padded ${host}`,
+			);
+		}
+		assert.equal(security.isAllowedHost("localhost:0065536"), false);
 	});
 
 	it("rejects lookalike hosts and origins", () => {
