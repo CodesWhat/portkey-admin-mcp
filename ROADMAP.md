@@ -43,12 +43,33 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next unreleased version
 
-- 0.16.12 is the published release. Work for the next version lands on
+- 0.16.13 is the published release. Work for the next version lands on
   `dev/0.16` and is recorded under the CHANGELOG's Unreleased section.
 - 0.17.0, on or after 2027-01-31: remove Clerk auth mode (deprecated in 0.16.10).
 - Carried over from 0.16.6 and already shipped: dependency updates (#207), the
   fail-closed security test module-loading fix (#226), and the prompt promotion
   fix that preserves `ai_model_id` and `finetune_id` (#227).
+
+## Completed 2026-12-12 (0.16.13)
+
+- Fixed upstream error bodies with wrong-typed fields so they no longer pass
+  through as-is (#276), and fixed the HTTP server advertising `localhost`
+  instead of the configured address when `MCP_HOST` is an IPv6 literal (#277).
+- Added the FZ2 seeded corpus tests for upstream error bodies and URL path
+  segments, and the MT1 hand guard-mutation tests for the HTTP app.
+- Published 0.16.13: annotated tag `v0.16.13` at
+  `5feec623b7d06e5b16327e6642a3e0859a49d759` (`main`, promotion #281, prep #280,
+  and CodeQL on the PR ref showed 0 high or error alerts and two non-author
+  approvals), GitHub Release marked Latest, npm with SLSA provenance and
+  dist-tag `latest`, and the MCP Registry entry at 0.16.13 (`isLatest`). Release
+  workflow 48946116433 succeeded.
+- LobeHub was updated to 0.16.13 (226 tools). The Vercel production deploy
+  serves `5feec623`, and https://portkey.codeswhat.com/ shows "226 tools · 23
+  domains".
+- Docker catalog #5026 now pins `5feec623` (fork commit `ce934e84`). Upstream
+  review and catalog publication remain pending.
+- Glama was intentionally not synced for 0.16.13 and stays at 0.16.9. Next sync
+  is at 0.17.0. See `docs/DISTRIBUTION.md`.
 
 ## Completed 2026-12-12 (0.16.12)
 
@@ -448,7 +469,7 @@ for the side-by-side model).
 
 - Docker MCP Catalog: submitted as
   [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
-  refreshed to the 0.16.12 release commit `7210277d` (fork commit `49369097`,
+  refreshed to the 0.16.13 release commit `5feec623` (fork commit `ce934e84`,
   2026-12-12). Upstream maintainer review and catalog publication remain
   pending.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
