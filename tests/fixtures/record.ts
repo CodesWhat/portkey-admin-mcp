@@ -21,6 +21,7 @@ import "dotenv/config";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildLiveCaptureStatus } from "./capture-status.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const RESPONSES_DIR = join(__dirname, "responses");
@@ -45,18 +46,15 @@ function saveFixture(name: string, data: unknown): void {
 
 function writeManifest(): void {
 	let documentationDerivedFixtures: string[] = [];
-	let liveCaptureStatus: string | undefined;
 	let previousCaptureOutcomes: Record<string, CaptureOutcome> = {};
 	try {
 		const previous = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as {
 			documentationDerivedFixtures?: string[];
-			liveCaptureStatus?: string;
 			captureOutcomes?: Record<string, CaptureOutcome>;
 		};
 		documentationDerivedFixtures = (
 			previous.documentationDerivedFixtures ?? []
 		).filter((name) => !recordedFixtures.has(name));
-		liveCaptureStatus = previous.liveCaptureStatus;
 		previousCaptureOutcomes = previous.captureOutcomes ?? {};
 	} catch {
 		// The first capture has no prior provenance to preserve.
@@ -68,7 +66,12 @@ function writeManifest(): void {
 		source: BASE_URL,
 		recorderScript: "tests/fixtures/record.ts",
 		...(documentationDerivedFixtures.length > 0
-			? { documentationDerivedFixtures, liveCaptureStatus }
+			? {
+					documentationDerivedFixtures,
+					liveCaptureStatus: buildLiveCaptureStatus(
+						documentationDerivedFixtures,
+					),
+				}
 			: {}),
 		captureOutcomes: { ...previousCaptureOutcomes, ...captureOutcomes },
 		fixtures: readdirSync(RESPONSES_DIR)

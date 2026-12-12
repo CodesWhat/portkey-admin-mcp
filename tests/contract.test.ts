@@ -14,7 +14,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-
 import {
 	A2aGroupAnalyticsResponseSchema,
 	CacheSummaryResponseSchema,
@@ -67,6 +66,7 @@ import {
 	ListSecretReferencesResponseSchema,
 	SecretReferenceDetailSchema,
 } from "../src/schemas/contracts/secret-references.contract.js";
+import { buildLiveCaptureStatus } from "./fixtures/capture-status.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = join(__dirname, "fixtures", "responses");
@@ -678,6 +678,44 @@ describe("Contract: fixtures manifest", () => {
 				"blocked documentation-derived fixtures must record the live-capture status",
 			);
 		}
+	});
+
+	it("generates liveCaptureStatus from the documentation-derived list", () => {
+		const manifest = JSON.parse(
+			readFileSync(join(__dirname, "fixtures", "manifest.json"), "utf-8"),
+		) as {
+			documentationDerivedFixtures?: string[];
+			liveCaptureStatus?: string;
+		};
+		const derived = manifest.documentationDerivedFixtures ?? [];
+		assert.equal(manifest.liveCaptureStatus, buildLiveCaptureStatus(derived));
+
+		const withoutJwt = buildLiveCaptureStatus([
+			"organisation-auth-settings-get",
+			"organisation-scim-settings-get",
+		]);
+		assert.match(withoutJwt, /The organisation-auth-settings-get fixture is /);
+		assert.ok(!withoutJwt.includes("organisation-jwt-settings"));
+
+		const withoutAuditLogs = buildLiveCaptureStatus(
+			derived.filter((name) => name !== "audit-logs-list"),
+		);
+		assert.ok(!withoutAuditLogs.includes("audit-logs-list"));
+		assert.ok(withoutAuditLogs.includes("403"));
+
+		const oneAnalytics = buildLiveCaptureStatus(["analytics-cache-summary"]);
+		assert.match(
+			oneAnalytics,
+			/while analytics-cache-summary fixture remains documentation-derived\./,
+		);
+		const twoAnalytics = buildLiveCaptureStatus([
+			"analytics-cache-summary",
+			"analytics-providers-group",
+		]);
+		assert.match(
+			twoAnalytics,
+			/while analytics-cache-summary and analytics-providers-group fixtures remain documentation-derived\./,
+		);
 	});
 
 	it("records permission-blocked captures explicitly", () => {

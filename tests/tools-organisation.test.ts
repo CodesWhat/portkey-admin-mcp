@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
+import { createMcpServer } from "../src/lib/mcp-server.js";
 import {
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
@@ -892,5 +894,64 @@ describe("organisation tool requests", () => {
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
+	});
+});
+
+describe("published input schemas carry the presence rules", () => {
+	async function listInputSchemas(): Promise<
+		Map<string, Record<string, unknown>>
+	> {
+		process.env.PORTKEY_API_KEY ??= "test-key-input-schemas";
+		const { server } = createMcpServer({
+			toolDomains: ["organisation", "egress-allowlist"],
+		});
+		const client = new Client({ name: "input-schema-test", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		try {
+			await server.connect(serverTransport);
+			await client.connect(clientTransport);
+			const { tools } = await client.listTools();
+			return new Map(
+				tools.map((tool) => [
+					tool.name,
+					tool.inputSchema as Record<string, unknown>,
+				]),
+			);
+		} finally {
+			await Promise.allSettled([client.close(), server.close()]);
+		}
+	}
+
+	it("publishes minProperties without dropping the top-level object type", async () => {
+		const schemas = await listInputSchemas();
+		const expected: Array<[string, number]> = [
+			["update_organisation_settings", 1],
+			["update_data_plane_enforcement", 1],
+			["update_metadata_schema_enforcement", 1],
+			["update_user_api_key_enforcement", 1],
+			["update_data_plane_security_settings", 1],
+			["update_security_permissions", 1],
+			["update_organisation_auth_settings", 1],
+			["update_jwt_auth_settings", 1],
+			["update_scim_settings", 1],
+			["update_auth_domain", 2],
+			["verify_auth_domain", 2],
+			["update_egress_allowlist_entry", 2],
+		];
+		for (const [name, minProperties] of expected) {
+			const schema = schemas.get(name);
+			assert.ok(schema, `${name} is listed`);
+			assert.equal(schema.type, "object", name);
+			assert.equal(schema.minProperties, minProperties, name);
+			assert.equal(schema.anyOf, undefined, `${name} has no top-level anyOf`);
+		}
+	});
+
+	it("requires a group inside workspace_overrides", async () => {
+		const schemas = await listInputSchemas();
+		const properties = schemas.get("update_security_permissions")
+			?.properties as Record<string, Record<string, unknown>>;
+		assert.equal(properties.workspace_overrides?.minProperties, 1);
 	});
 });
