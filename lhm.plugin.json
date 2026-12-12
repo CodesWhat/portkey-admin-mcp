@@ -683,7 +683,8 @@
 						]
 					}
 				},
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -753,7 +754,8 @@
 						]
 					}
 				},
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -876,7 +878,8 @@
 						]
 					}
 				},
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -977,7 +980,8 @@
 						"type": "boolean"
 					}
 				},
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1013,7 +1017,8 @@
 					}
 				},
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
-				"additionalProperties": false
+				"additionalProperties": false,
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1298,11 +1303,13 @@
 								"type": "boolean"
 							}
 						},
-						"additionalProperties": false
+						"additionalProperties": false,
+						"minProperties": 1
 					}
 				},
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
-				"additionalProperties": false
+				"additionalProperties": false,
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1463,7 +1470,8 @@
 					}
 				},
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
-				"additionalProperties": false
+				"additionalProperties": false,
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1539,7 +1547,8 @@
 					}
 				},
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
-				"additionalProperties": false
+				"additionalProperties": false,
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1629,7 +1638,8 @@
 					}
 				},
 				"required": ["id"],
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"minProperties": 2
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1686,7 +1696,8 @@
 					}
 				},
 				"required": ["id"],
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"minProperties": 2
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1752,7 +1763,8 @@
 					}
 				},
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
-				"additionalProperties": false
+				"additionalProperties": false,
+				"minProperties": 1
 			},
 			"annotations": {
 				"readOnlyHint": false,

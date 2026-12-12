@@ -675,6 +675,7 @@ function wrapToolCallback(
 }
 
 const registrationSchemas = new WeakMap<object, unknown>();
+const patchedRegistrationSchemas = new Map<string, unknown>();
 const outputSchemasByTool = new Map<string, unknown>();
 
 let jsonSchemaConversions = 0;
@@ -687,6 +688,57 @@ export function getJsonSchemaConversionCount(): number {
 	return jsonSchemaConversions;
 }
 
+type InputSchemaPatch = (
+	schema: Record<string, unknown>,
+) => Record<string, unknown>;
+
+/**
+ * Zod `.refine()` rules are not representable in the generated JSON Schema, so
+ * tools/list and lhm.plugin.json would accept `{}` for updates that need a
+ * field. These patches publish the "at least one field" rule as
+ * `minProperties`. It stays a plain keyword next to `type: "object"`: a
+ * top-level anyOf/not trips several MCP clients, so the sso_settings versus
+ * oidc_settings exclusion and the SCIM group selector stay server-side only.
+ * `required` fields (the id on id-plus-fields updates) count towards the
+ * minimum.
+ */
+const requireProperties =
+	(minProperties: number): InputSchemaPatch =>
+	(schema) => ({ ...schema, minProperties });
+
+const requireOneInputField = requireProperties(1);
+
+const TOOL_INPUT_SCHEMA_PATCHES: Record<string, InputSchemaPatch> = {
+	update_organisation_settings: requireOneInputField,
+	update_data_plane_enforcement: requireOneInputField,
+	update_metadata_schema_enforcement: requireOneInputField,
+	update_user_api_key_enforcement: requireOneInputField,
+	update_data_plane_security_settings: requireOneInputField,
+	update_security_permissions: (schema) => {
+		const properties = schema.properties;
+		const overrides = isRecord(properties)
+			? properties.workspace_overrides
+			: undefined;
+		return {
+			...schema,
+			minProperties: 1,
+			...(isRecord(properties) && isRecord(overrides)
+				? {
+						properties: {
+							...properties,
+							workspace_overrides: { ...overrides, minProperties: 1 },
+						},
+					}
+				: {}),
+		};
+	},
+	update_organisation_auth_settings: requireOneInputField,
+	update_jwt_auth_settings: requireOneInputField,
+	update_scim_settings: requireOneInputField,
+	update_auth_domain: requireProperties(2),
+	verify_auth_domain: requireProperties(2),
+};
+
 type JsonSchemaConverter = (options: unknown) => Record<string, unknown>;
 
 /**
@@ -695,7 +747,10 @@ type JsonSchemaConverter = (options: unknown) => Record<string, unknown>;
  * every request, and the schemas never change after module load. The wrapper
  * inherits everything else (validation included) from the original schema.
  */
-function memoizeJsonSchemaConversion(schema: object): unknown {
+function memoizeJsonSchemaConversion(
+	schema: object,
+	patchInput?: InputSchemaPatch,
+): unknown {
 	const standard = (
 		schema as {
 			"~standard"?: {
@@ -719,6 +774,7 @@ function memoizeJsonSchemaConversion(schema: object): unknown {
 			if (!result) {
 				jsonSchemaConversions += 1;
 				result = convert(options);
+				if (direction === "input" && patchInput) result = patchInput(result);
 				results.set(key, result);
 			}
 			return result;
@@ -735,8 +791,23 @@ function memoizeJsonSchemaConversion(schema: object): unknown {
 	});
 }
 
-function normalizeRegistrationSchema(schema: unknown): unknown {
+function normalizeRegistrationSchema(
+	schema: unknown,
+	toolName?: string,
+): unknown {
 	if (!isRecord(schema)) return schema;
+	const patch = toolName ? TOOL_INPUT_SCHEMA_PATCHES[toolName] : undefined;
+	if (toolName && patch) {
+		let patched = patchedRegistrationSchemas.get(toolName);
+		if (!patched) {
+			patched = memoizeJsonSchemaConversion(
+				"~standard" in schema ? schema : z.object(schema as z.ZodRawShape),
+				patch,
+			);
+			patchedRegistrationSchemas.set(toolName, patched);
+		}
+		return patched;
+	}
 	if (registrationSchemas.has(schema)) return registrationSchemas.get(schema);
 	const normalized = memoizeJsonSchemaConversion(
 		"~standard" in schema ? schema : z.object(schema as z.ZodRawShape),
@@ -771,7 +842,7 @@ function createSafeToolServer(server: McpServer): McpServer {
 			{
 				...config,
 				...(description === undefined ? {} : { description }),
-				inputSchema: normalizeRegistrationSchema(config.inputSchema),
+				inputSchema: normalizeRegistrationSchema(config.inputSchema, name),
 				outputSchema: normalizeRegistrationSchema(
 					config.outputSchema ?? getRegistrationOutputSchema(name),
 				),
