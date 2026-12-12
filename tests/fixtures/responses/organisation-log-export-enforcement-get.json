@@ -1,0 +1,4 @@
+{
+	"object": "organisation_log_export_enforcements",
+	"denied_fields": ["request", "response"]
+}

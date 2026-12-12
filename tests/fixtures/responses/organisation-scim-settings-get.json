@@ -1,0 +1,12 @@
+{
+	"object": "organisation_scim_settings",
+	"scim_enabled": true,
+	"scim_settings": {
+		"workspace_prefix": "pk-",
+		"role_separator": "-",
+		"group_based_user_provisioning": false,
+		"skip_scim_get_audit_logs": true
+	},
+	"use_only_scim": 0,
+	"use_only_scim_org": 0
+}

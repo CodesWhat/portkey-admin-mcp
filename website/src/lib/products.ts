@@ -1,5 +1,9 @@
 import { siteUrl } from "./routes.mjs";
+import { toolDomains } from "./tool-catalog.mjs";
 import manual from "../../content/manual.config.json" with { type: "json" };
+const toolCount = toolDomains.reduce((n, d) => n + d.tools.length, 0);
+const domainCount = toolDomains.length;
+
 export type Product = {
   id: string;
   name: string;
@@ -28,7 +32,7 @@ export const product: Product = {
   role: "PORTKEY ADMIN API × MODEL CONTEXT PROTOCOL",
   headline: ["Administer Portkey", "from your MCP client."],
   description:
-    "Bring Portkey administration into your MCP client. 195 tools across 22 domains cover prompts, configurations, analytics and governance, and you choose which ones to expose.",
+    `Bring Portkey administration into your MCP client. ${toolCount} tools across ${domainCount} domains cover prompts, configurations, analytics and governance, and you choose which ones to expose.`,
   intro: "The control plane, in your workflow.",
   repo: "CodesWhat/portkey-admin-mcp",
   action: "Connect your MCP client",

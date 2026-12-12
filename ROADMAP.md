@@ -1,8 +1,8 @@
 # Portkey Admin MCP roadmap
 
-> Last reviewed: 2026-11-27
+> Last reviewed: 2026-12-11
 > Status: active compatibility maintenance
-> Current catalog: 195 tools across 22 domains, including 57 Enterprise-gated tools
+> Current catalog: 226 tools across 23 domains, including 58 Enterprise-gated tools
 
 Portkey continues to publish control-plane additions after its acquisition by
 Palo Alto Networks. This project follows the stable public Portkey OpenAPI and
@@ -11,30 +11,31 @@ track and is not treated as a compatible `PORTKEY_BASE_URL`.
 
 ## Current coverage
 
-| Domain            | Tools | Current scope                                                                                                                                                             |
-| ----------------- | ----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Users             |    10 | Accepted users, invitations, stats, lifecycle                                                                                                                             |
-| Workspaces        |    14 | Workspace lifecycle, members, SCIM mappings/groups                                                                                                                        |
-| Configs           |     6 | Gateway configuration lifecycle and versions                                                                                                                              |
-| Deployments       |     5 | Self-hosted Gateway registration, tags, reads, updates, archival                                                                                                          |
-| Keys              |    11 | Virtual Keys and API keys, rotation, current limits/defaults; keys and providers take `usage_limit_type` plus `periodic_reset` or `periodic_reset_days` for reset cadence |
-| Collections       |     5 | Prompt collections, including nested collections                                                                                                                          |
-| Prompts           |    14 | Lifecycle, versions, render, completion, migration, promotion                                                                                                             |
-| Analytics         |    25 | Graphs, cache summary, and grouped user/model/provider/metadata/MCP/A2A/workspace views, filterable by deployment                                                         |
-| Guardrails        |    14 | LLM and MCP-tool policies, server mappings, organisation defaults, workspace exclusions                                                                                   |
-| Access Policies   |     5 | Versioned allow/deny policies for users, groups, agents, MCP tools, and provider models                                                                                   |
-| Egress Allowlist  |     5 | Organisation trust for custom outbound hosts                                                                                                                              |
-| Limits            |    12 | Rate/usage policies, tracked entities, counter reset                                                                                                                      |
-| Audit             |     1 | Audit-log reads                                                                                                                                                           |
-| Labels            |     5 | Prompt version labels                                                                                                                                                     |
-| Partials          |     7 | Prompt partial lifecycle and versions                                                                                                                                     |
-| Tracing           |     2 | Feedback creation and updates                                                                                                                                             |
-| Logging           |    10 | Logs, export jobs, downloads, field restrictions                                                                                                                          |
-| Providers         |     5 | Workspace provider configurations                                                                                                                                         |
-| Secret References |     5 | External-secret reference lifecycle                                                                                                                                       |
-| Integrations      |    11 | Provider integrations, tags, models, workspace access, public pricing, `configurations` passthrough                                                                       |
-| MCP Integrations  |    10 | External MCP integration lifecycle and access                                                                                                                             |
-| MCP Servers       |    12 | Registry, tests, capabilities, access, live connections                                                                                                                   |
+| Domain            | Tools | Current scope                                                                                                                                                                    |
+| ----------------- | ----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Users             |    10 | Accepted users, invitations, stats, lifecycle                                                                                                                                    |
+| Workspaces        |    14 | Workspace lifecycle, members, SCIM mappings/groups                                                                                                                               |
+| Configs           |     6 | Gateway configuration lifecycle and versions                                                                                                                                     |
+| Deployments       |     5 | Self-hosted Gateway registration, tags, reads, updates, archival                                                                                                                 |
+| Keys              |    11 | Virtual Keys and API keys, rotation, IP allowlists, limits/defaults; keys and providers take `usage_limit_type` plus `periodic_reset` or `periodic_reset_days` for reset cadence |
+| Collections       |     5 | Prompt collections, including nested collections                                                                                                                                 |
+| Prompts           |    14 | Lifecycle, versions, render, completion, migration, promotion                                                                                                                    |
+| Analytics         |    25 | Graphs, cache summary, and grouped user/model/provider/metadata/MCP/A2A/workspace views, filterable by deployment                                                                |
+| Guardrails        |    14 | LLM and MCP-tool policies, server mappings, organisation defaults, workspace exclusions                                                                                          |
+| Access Policies   |     5 | Versioned allow/deny policies for users, groups, agents, MCP tools, and provider models                                                                                          |
+| Egress Allowlist  |     5 | Organisation trust for custom outbound hosts                                                                                                                                     |
+| Organisation      |    31 | Org settings, enforcement and security policies, encryption, sign-in/SSO/JWT, login domains, SCIM settings and group mappings                                                    |
+| Limits            |    12 | Rate/usage policies, tracked entities, counter reset                                                                                                                             |
+| Audit             |     1 | Audit-log reads                                                                                                                                                                  |
+| Labels            |     5 | Prompt version labels                                                                                                                                                            |
+| Partials          |     7 | Prompt partial lifecycle and versions                                                                                                                                            |
+| Tracing           |     2 | Feedback creation and updates                                                                                                                                                    |
+| Logging           |    10 | Logs, export jobs, downloads, field restrictions                                                                                                                                 |
+| Providers         |     5 | Workspace provider configurations                                                                                                                                                |
+| Secret References |     5 | External-secret reference lifecycle                                                                                                                                              |
+| Integrations      |    11 | Provider integrations, tags, models, workspace access, public pricing, `configurations` passthrough                                                                              |
+| MCP Integrations  |    10 | External MCP integration lifecycle and access                                                                                                                                    |
+| MCP Servers       |    12 | Registry, tests, capabilities, access, live connections                                                                                                                          |
 
 The complete generated tool catalog and route matrix lives in
 [ENDPOINTS.md](./ENDPOINTS.md). `npm run verify:readme-tools` checks the source,

@@ -1,4 +1,10 @@
+import { toolDomains } from "@/lib/tool-catalog.mjs";
+
 export function LowerSections() {
+  const allTools = toolDomains.flatMap((d) => d.tools);
+  const writeCount = allTools.filter((t) => t.flag !== "Read").length;
+  const destructiveCount = allTools.filter((t) => t.flag === "Destructive").length;
+  const enterpriseCount = allTools.filter((t) => t.enterprise).length;
   return (
     <>
       <section id="safety" aria-labelledby="safety-h" className="home-section wrap">
@@ -12,8 +18,8 @@ export function LowerSections() {
           <div className="section-body">
             <ul className="srows">
               <li>
-                <b>Writes are real.</b> The server does whatever your key allows. 96 of the 195
-                tools write, and 38 carry a destructive hint, so a client that honours it can ask
+                <b>Writes are real.</b> The server does whatever your key allows. {writeCount} of the {allTools.length}
+                tools write, and {destructiveCount} carry a destructive hint, so a client that honours it can ask
                 first.
               </li>
               <li>
@@ -218,8 +224,9 @@ export function LowerSections() {
                 </summary>
                 <div className="a">
                   <p>
-                    Only for the 57 Enterprise-gated tools: organisation-level analytics,
-                    deployments, audit logs, organisation guardrails, log exports and SCIM.
+                    Only for the {enterpriseCount} Enterprise-gated tools: organisation-level analytics,
+                    deployments, audit logs, organisation guardrails, log exports, SCIM and
+                    KMS encryption settings.
                     Everything else works on a workspace key. The tool list above marks them.
                   </p>
                 </div>

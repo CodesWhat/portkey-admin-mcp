@@ -89,7 +89,7 @@ jobs:
       contents: read
     services:
       redis:
-        image: redis:8.10-alpine@sha256:3811787313eba226a2ef38658c6ccb91cd5e110edc89c37767de373120a0e5a0
+        image: redis:8.10-alpine@sha256:2a58d42216369bf49c5054fd0c6dd01586c1805f84af3ec93a3bcb88f8d119cd
         ports:
           - 6379:6379
         options: >-
@@ -211,7 +211,7 @@ jobs:
       contents: read
     services:
       redis:
-        image: redis:8.10-alpine@sha256:3811787313eba226a2ef38658c6ccb91cd5e110edc89c37767de373120a0e5a0
+        image: redis:8.10-alpine@sha256:2a58d42216369bf49c5054fd0c6dd01586c1805f84af3ec93a3bcb88f8d119cd
         ports:
           - 6379:6379
         options: >-

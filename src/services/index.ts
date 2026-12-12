@@ -32,6 +32,8 @@ export type * from "./mcp-integrations.service.js";
 export { McpIntegrationsService } from "./mcp-integrations.service.js";
 export type * from "./mcp-servers.service.js";
 export { McpServersService } from "./mcp-servers.service.js";
+export type * from "./organisation.service.js";
+export { OrganisationService } from "./organisation.service.js";
 export type * from "./partials.service.js";
 export { PartialsService } from "./partials.service.js";
 export type * from "./prompts.service.js";
@@ -68,6 +70,7 @@ import { LimitsService } from "./limits.service.js";
 import { LoggingService } from "./logging.service.js";
 import { McpIntegrationsService } from "./mcp-integrations.service.js";
 import { McpServersService } from "./mcp-servers.service.js";
+import { OrganisationService } from "./organisation.service.js";
 import { PartialsService } from "./partials.service.js";
 import { PromptsService } from "./prompts.service.js";
 import { ProvidersService } from "./providers.service.js";
@@ -114,6 +117,7 @@ const sharedPortkeyServices = new Map<string, PortkeyService>();
 export class PortkeyService {
 	public readonly accessPolicies: AccessPoliciesService;
 	public readonly egressAllowlist: EgressAllowlistService;
+	public readonly organisation: OrganisationService;
 	public readonly users: UsersService;
 	public readonly workspaces: WorkspacesService;
 	public readonly configs: ConfigsService;
@@ -144,6 +148,10 @@ export class PortkeyService {
 			resolvedBaseUrl,
 		);
 		this.egressAllowlist = new EgressAllowlistService(
+			resolvedApiKey,
+			resolvedBaseUrl,
+		);
+		this.organisation = new OrganisationService(
 			resolvedApiKey,
 			resolvedBaseUrl,
 		);

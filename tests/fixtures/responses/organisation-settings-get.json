@@ -1,0 +1,7 @@
+{
+	"object": "organisation_settings",
+	"name": "Acme Corp",
+	"timezone_id": 1,
+	"dashboard_gateway_url": "https://gateway.acme.example.com/v1",
+	"dashboard_mcp_gateway_url": null
+}

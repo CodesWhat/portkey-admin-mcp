@@ -48,7 +48,7 @@ async function callTool(
 	content?: unknown;
 }> {
 	const { server } = createMcpServer({
-		toolDomains: ["keys", "secret-references"],
+		toolDomains: ["keys", "secret-references", "organisation"],
 	});
 	const client = new Client({
 		name: "output-validation-test",
@@ -167,4 +167,24 @@ describe("get_secret_reference output validation", () => {
 		const data = result.structuredContent?.data as Record<string, unknown>;
 		assert.equal(data.status, "ARCHIVED");
 	});
+});
+
+describe("organisation open-object output validation", () => {
+	const DOMAIN_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+	for (const [name, args, body] of [
+		[
+			"verify_auth_domain",
+			{ id: DOMAIN_ID, email: "a@example.com" },
+			{ object: "x", id: DOMAIN_ID },
+		],
+		["delete_auth_domain", { id: DOMAIN_ID }, { success: true }],
+		["delete_auth_domain", { id: DOMAIN_ID }, {}],
+	] as const) {
+		it(`${name} accepts ${JSON.stringify(body)}`, async () => {
+			upstreamBody = body;
+			const result = await callTool(name, args);
+			assert.notEqual(result.isError, true, JSON.stringify(result.content));
+			assert.deepEqual(result.structuredContent?.data, body);
+		});
+	}
 });

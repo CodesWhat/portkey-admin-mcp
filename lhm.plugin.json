@@ -1,8 +1,8 @@
 {
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
-	"version": "0.16.10",
-	"description": "Portkey Admin API MCP server with current control-plane coverage, 195 tools, and Prisma AIRS interoperability guidance.",
+	"version": "0.16.11",
+	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
 	"category": "development",
@@ -627,6 +627,1273 @@
 			}
 		},
 		{
+			"name": "get_organisation_settings",
+			"description": "Read the organisation's display name, timezone ID and dashboard gateway and MCP gateway URLs. These are general account settings, not guardrail defaults; use get_organisation_defaults for the guardrails workspaces inherit. Requires an organisation API key with the organisation_settings.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_organisation_settings",
+			"description": "Change the organisation-wide display name, timezone ID or dashboard gateway and MCP gateway URLs. This changes organisation-wide settings for every workspace; it does not touch guardrail defaults, which update_organisation_defaults owns. Only supplied fields change, at least one is required, and a null URL clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_settings.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"name": {
+						"description": "Organisation display name (max 100 characters)",
+						"type": "string",
+						"maxLength": 100
+					},
+					"timezone_id": {
+						"description": "Timezone identifier for the organisation",
+						"type": "integer",
+						"minimum": -9007199254740991,
+						"maximum": 9007199254740991
+					},
+					"dashboard_gateway_url": {
+						"description": "Gateway URL used by the dashboard; null clears it",
+						"anyOf": [
+							{
+								"type": "string",
+								"format": "uri"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"dashboard_mcp_gateway_url": {
+						"description": "MCP gateway URL used by the dashboard; null clears it",
+						"anyOf": [
+							{
+								"type": "string",
+								"format": "uri"
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_data_plane_enforcement",
+			"description": "Read the organisation-wide data plane enforcement policy: response cache TTL, debug logging flag and the gateway lockout flag. Flags are integers 0 or 1. Inspect this before update_data_plane_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_data_plane_enforcement",
+			"description": "Change the organisation-wide data plane enforcement policy: response cache TTL (Enterprise, 60 seconds minimum, capped by plan), debug logging, and disable_portkey_gateway, which set to 1 blocks gateway access for the whole organisation. This changes org-wide policy for every workspace that has not overridden it. Only supplied fields change, at least one is required, and flags are integers 0 or 1, not booleans. Repeating the same values is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"cache_ttl": {
+						"description": "Response cache TTL in seconds, minimum 60. Enterprise plans only and capped by the plan's maximum TTL; null clears it",
+						"anyOf": [
+							{
+								"type": "integer",
+								"minimum": 60,
+								"maximum": 9007199254740991
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"debug_log": {
+						"description": "1 enables debug logging, 0 disables it. Integer, not a boolean. Applied to workspaces that have not overridden it",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					},
+					"disable_portkey_gateway": {
+						"description": "1 blocks gateway access for the whole organisation, 0 allows it. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_log_export_enforcement",
+			"description": "Read the log fields the organisation excludes from log exports. An empty denied_fields list means nothing is denied. Inspect this before update_log_export_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_log_export_enforcement",
+			"description": "Replace the complete list of log fields excluded from exports. This changes org-wide policy and the list is replaced as a whole, not merged, so read get_log_export_enforcement and send the full list; [] or null denies nothing. Applies to workspaces that have not overridden their export settings. Repeating the same list is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"denied_fields": {
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"enum": [
+										"id",
+										"trace_id",
+										"created_at",
+										"request",
+										"response",
+										"ai_org",
+										"ai_model",
+										"req_units",
+										"res_units",
+										"total_units",
+										"request_url",
+										"cost",
+										"cost_currency",
+										"response_time",
+										"response_status_code",
+										"config",
+										"prompt_slug",
+										"metadata"
+									]
+								}
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "Complete list of log fields that may not be exported. Replaces the existing list rather than merging; send [] or null to deny nothing. Duplicates are ignored"
+					}
+				},
+				"required": ["denied_fields"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_metadata_schema_enforcement",
+			"description": "Read whether the user API key metadata schema is enforced across the organisation and whether workspaces may override it. Flags are integers 0 or 1. Inspect this before update_metadata_schema_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_metadata_schema_enforcement",
+			"description": "Change whether the user API key metadata schema is enforced and whether workspaces may override it. This changes org-wide policy for workspaces that have not overridden it. Only supplied fields change and at least one is required. Disabling user_key_metadata also disables the override, and the override cannot be enabled while enforcement is off. Flags are integers 0 or 1. Repeating the same values is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"user_key_metadata": {
+						"description": "1 enforces the user API key metadata schema, 0 stops enforcing it. Disabling it also disables user_key_metadata_override. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					},
+					"user_key_metadata_override": {
+						"description": "1 lets workspaces override the metadata schema, 0 does not. Cannot be 1 while enforcement is off. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_user_api_key_enforcement",
+			"description": "Read the limits on workspace user API keys: keys per user, default and maximum TTL, rotation period, and auto-creation behaviour and scopes. Inspect this before update_user_api_key_enforcement. Requires an organisation API key with the organisation_enforcements.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_user_api_key_enforcement",
+			"description": "Change the limits on workspace user API keys: keys per user (-1 unlimited), default and maximum TTL in seconds, rotation period (days, weekly or monthly), and auto-creation and its scopes. This changes org-wide policy for workspaces that have not overridden it, except default_workspace_user_api_key_auto_create. Only supplied fields change and at least one is required. Lowering user_api_key_count is rejected if any user already holds more keys. Repeating the same values is safe. Returns the resulting policy. Requires an organisation API key with the organisation_enforcements.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"user_api_key_count": {
+						"description": "Maximum keys per user: -1 for unlimited, otherwise 1 or more",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": -1
+							},
+							{
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 9007199254740991
+							}
+						]
+					},
+					"user_api_key_ttl": {
+						"description": "Default key TTL in seconds",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"user_api_key_max_ttl": {
+						"description": "Maximum key TTL in seconds",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"user_api_key_rotation_period": {
+						"description": "Rotation period in days (1-365), or the strings weekly (7) or monthly (30). null or an empty string clears it",
+						"anyOf": [
+							{
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 365
+									},
+									{
+										"type": "string",
+										"enum": ["weekly", "monthly", ""]
+									}
+								]
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"user_api_key_auto_create": {
+						"description": "Automatically create a user API key for new users",
+						"type": "boolean"
+					},
+					"user_api_key_auto_create_scopes": {
+						"description": "Scopes granted to auto-created keys; must be non-empty",
+						"minItems": 1,
+						"type": "array",
+						"items": {
+							"type": "string",
+							"enum": [
+								"completions.write",
+								"logs.write",
+								"prompts.render",
+								"mcp.invoke",
+								"agents.invoke"
+							]
+						}
+					},
+					"default_workspace_user_api_key_auto_create": {
+						"description": "Default auto-creation setting for new workspaces",
+						"type": "boolean"
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_data_plane_security_settings",
+			"description": "Read the security settings enforced on gateway requests. Currently blockInlineConfig, which is null until it has been written. This is separate from get_data_plane_enforcement (cache TTL, debug logging, gateway lockout). Inspect this before update_data_plane_security_settings. Requires an organisation API key with the organisation_security.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_data_plane_security_settings",
+			"description": "Change the security settings enforced on gateway requests. blockInlineConfig true rejects every gateway request that passes a config inline instead of a saved config ID, which changes the organisation-wide security posture and can break callers that send inline configs. Only supplied fields change and at least one is required. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"blockInlineConfig": {
+						"description": "true rejects gateway requests that pass a config inline instead of referencing a saved config",
+						"type": "boolean"
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_encryption_settings",
+			"description": "Read the organisation's KMS envelope-encryption configuration: type, provider, region, key ARN and whether the key is multi-region. Every field is null when encryption has not been configured. Inspect this before update_encryption_settings. Requires an organisation API key with the organisation_security.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_encryption_settings",
+			"description": "Set or clear the organisation's KMS envelope-encryption configuration (Enterprise plans). This changes the organisation-wide security posture: pointing at the wrong or an inaccessible key can make stored data unreadable. The configuration is replaced as a whole, so region and key_arn are both required, and encryption_settings null clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"encryption_settings": {
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"region": {
+										"type": "string",
+										"minLength": 1,
+										"description": "AWS region of the KMS key"
+									},
+									"key_arn": {
+										"type": "string",
+										"minLength": 1,
+										"description": "ARN of the KMS key"
+									}
+								},
+								"required": ["region", "key_arn"],
+								"additionalProperties": false
+							},
+							{
+								"type": "null"
+							}
+						],
+						"description": "KMS envelope-encryption configuration, replaced as a whole (region and key_arn are both required). null clears it"
+					}
+				},
+				"required": ["encryption_settings"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_security_permissions",
+			"description": "Read the role-based permission flags for workspace members, managers and organisation admins, plus workspace_overrides, which say which permission groups workspaces may manage themselves. A setting that has never been written is null. Inspect this before update_security_permissions. Requires an organisation API key with the organisation_security.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_security_permissions",
+			"description": "Change role-based permission flags (who can view or write API keys, virtual keys, logs, configs, guardrails, prompts and more) and delegate permission groups to workspaces. This changes the organisation-wide security posture and also applies to existing workspaces, except groups delegated through workspace_overrides. Partial update: only the flags you send change, at least one is required, and workspace_overrides needs at least one group (true lets workspaces manage it, false keeps the organisation authoritative). Repeating the same values is safe. Returns the full resulting permissions. Requires an organisation API key with the organisation_security.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"membersViewApiKeys": {
+						"description": "Set membersViewApiKeys",
+						"type": "boolean"
+					},
+					"membersWriteApiKeys": {
+						"description": "Set membersWriteApiKeys",
+						"type": "boolean"
+					},
+					"managersViewApiKeys": {
+						"description": "Set managersViewApiKeys",
+						"type": "boolean"
+					},
+					"managersWriteApiKeys": {
+						"description": "Set managersWriteApiKeys",
+						"type": "boolean"
+					},
+					"membersViewVirtualKeys": {
+						"description": "Set membersViewVirtualKeys",
+						"type": "boolean"
+					},
+					"membersWriteVirtualKeys": {
+						"description": "Set membersWriteVirtualKeys",
+						"type": "boolean"
+					},
+					"managersViewVirtualKeys": {
+						"description": "Set managersViewVirtualKeys",
+						"type": "boolean"
+					},
+					"managersWriteVirtualKeys": {
+						"description": "Set managersWriteVirtualKeys",
+						"type": "boolean"
+					},
+					"membersViewLogs": {
+						"description": "Set membersViewLogs",
+						"type": "boolean"
+					},
+					"managersViewLogs": {
+						"description": "Set managersViewLogs",
+						"type": "boolean"
+					},
+					"organisationAdminsViewLogs": {
+						"description": "Set organisationAdminsViewLogs",
+						"type": "boolean"
+					},
+					"membersViewLogMetadata": {
+						"description": "Set membersViewLogMetadata",
+						"type": "boolean"
+					},
+					"managersViewLogMetadata": {
+						"description": "Set managersViewLogMetadata",
+						"type": "boolean"
+					},
+					"organisationAdminsViewLogMetadata": {
+						"description": "Set organisationAdminsViewLogMetadata",
+						"type": "boolean"
+					},
+					"membersViewAnalytics": {
+						"description": "Set membersViewAnalytics",
+						"type": "boolean"
+					},
+					"managersViewAnalytics": {
+						"description": "Set managersViewAnalytics",
+						"type": "boolean"
+					},
+					"managersWriteWsUsers": {
+						"description": "Set managersWriteWsUsers",
+						"type": "boolean"
+					},
+					"managersUpdateWs": {
+						"description": "Set managersUpdateWs",
+						"type": "boolean"
+					},
+					"membersViewConfigs": {
+						"description": "Set membersViewConfigs",
+						"type": "boolean"
+					},
+					"membersWriteConfigs": {
+						"description": "Set membersWriteConfigs",
+						"type": "boolean"
+					},
+					"managersViewConfigs": {
+						"description": "Set managersViewConfigs",
+						"type": "boolean"
+					},
+					"managersWriteConfigs": {
+						"description": "Set managersWriteConfigs",
+						"type": "boolean"
+					},
+					"membersViewGuardrails": {
+						"description": "Set membersViewGuardrails",
+						"type": "boolean"
+					},
+					"membersWriteGuardrails": {
+						"description": "Set membersWriteGuardrails",
+						"type": "boolean"
+					},
+					"managersViewGuardrails": {
+						"description": "Set managersViewGuardrails",
+						"type": "boolean"
+					},
+					"managersWriteGuardrails": {
+						"description": "Set managersWriteGuardrails",
+						"type": "boolean"
+					},
+					"membersViewAllData": {
+						"description": "Set membersViewAllData",
+						"type": "boolean"
+					},
+					"managersViewAllData": {
+						"description": "Set managersViewAllData",
+						"type": "boolean"
+					},
+					"membersViewPrompts": {
+						"description": "Set membersViewPrompts",
+						"type": "boolean"
+					},
+					"membersWritePrompts": {
+						"description": "Set membersWritePrompts",
+						"type": "boolean"
+					},
+					"managersViewPrompts": {
+						"description": "Set managersViewPrompts",
+						"type": "boolean"
+					},
+					"managersWritePrompts": {
+						"description": "Set managersWritePrompts",
+						"type": "boolean"
+					},
+					"managersWriteWsIntegrations": {
+						"description": "Set managersWriteWsIntegrations",
+						"type": "boolean"
+					},
+					"managersWriteWsMcpIntegrations": {
+						"description": "Set managersWriteWsMcpIntegrations",
+						"type": "boolean"
+					},
+					"managersWriteMcpServers": {
+						"description": "Set managersWriteMcpServers",
+						"type": "boolean"
+					},
+					"workspace_overrides": {
+						"description": "Delegate permission groups to workspaces: true lets workspaces manage that group, false keeps the organisation authoritative. Send only the groups to change",
+						"type": "object",
+						"properties": {
+							"api_keys": {
+								"description": "true lets workspaces manage their own api keys permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"virtual_keys": {
+								"description": "true lets workspaces manage their own virtual keys permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"logs": {
+								"description": "true lets workspaces manage their own logs permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"analytics": {
+								"description": "true lets workspaces manage their own analytics permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"users": {
+								"description": "true lets workspaces manage their own users permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"workspaces": {
+								"description": "true lets workspaces manage their own workspaces permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"configs": {
+								"description": "true lets workspaces manage their own configs permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"guardrails": {
+								"description": "true lets workspaces manage their own guardrails permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"data_visibility": {
+								"description": "true lets workspaces manage their own data visibility permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"prompts": {
+								"description": "true lets workspaces manage their own prompts permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"workspace_integrations": {
+								"description": "true lets workspaces manage their own workspace integrations permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"workspace_mcp_integrations": {
+								"description": "true lets workspaces manage their own workspace mcp integrations permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							},
+							"mcp_servers": {
+								"description": "true lets workspaces manage their own mcp servers permissions; false keeps the organisation setting authoritative",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_organisation_auth_settings",
+			"description": "Read the organisation's sign-in settings: email, social and SSO switches (integers 0 or 1), auto-provisioning, OAuth group pattern, session settings and the SSO provider configuration. The SSO client secret is masked (check client_secret_configured) and the SCIM token is never returned. SCIM has its own tools, get_scim_settings. Inspect this before update_organisation_auth_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_organisation_auth_settings",
+			"description": "Change the organisation's sign-in settings: email, social and SSO sign-in, auto-provisioning, OAuth group pattern, session settings and the SSO provider (OIDC or SAML) configuration. This changes org-wide sign-in and security posture for every user, and a wrong SSO configuration or disabling the wrong method can lock users out. Switches are booleans on write and integers 0 or 1 on read. Only supplied fields change and at least one is required; sso_settings is the current name and oidc_settings a deprecated alias, send only one. The SSO client_secret is write-only. Repeating the same values is safe. Returns the resulting settings without sso_settings. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"is_email_enabled": {
+						"description": "Enable email sign-in",
+						"type": "boolean"
+					},
+					"is_social_enabled": {
+						"description": "Enable social sign-in",
+						"type": "boolean"
+					},
+					"is_sso_enabled": {
+						"description": "Enable SSO sign-in",
+						"type": "boolean"
+					},
+					"disable_auto_provision_user": {
+						"description": "Disable automatic user provisioning on first sign-in",
+						"type": "boolean"
+					},
+					"oauth_pattern": {
+						"description": "OAuth group provisioning pattern; null clears it",
+						"type": ["string", "null"]
+					},
+					"session_settings": {
+						"description": "Session settings object; null clears it",
+						"anyOf": [
+							{
+								"type": "object",
+								"propertyNames": {
+									"type": "string"
+								},
+								"additionalProperties": {}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"sso_settings": {
+						"description": "SSO provider configuration; null clears it",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"type": {
+										"description": "SSO protocol",
+										"type": "string",
+										"enum": ["oidc", "saml"]
+									},
+									"issuer_url": {
+										"description": "OIDC issuer URL",
+										"type": "string"
+									},
+									"client_id": {
+										"description": "OIDC client ID",
+										"type": "string"
+									},
+									"client_secret": {
+										"description": "OIDC client secret. Write-only; never returned",
+										"type": "string"
+									},
+									"token_endpoint_auth_method": {
+										"description": "OIDC token endpoint authentication method",
+										"type": "string"
+									},
+									"metadata_xml": {
+										"description": "SAML metadata document",
+										"type": "string"
+									},
+									"jwks": {
+										"description": "Client key set used for private_key_jwt authentication",
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {}
+									}
+								},
+								"additionalProperties": false
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"oidc_settings": {
+						"description": "Deprecated alias for sso_settings; send only one of the two",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"type": {
+										"description": "SSO protocol",
+										"type": "string",
+										"enum": ["oidc", "saml"]
+									},
+									"issuer_url": {
+										"description": "OIDC issuer URL",
+										"type": "string"
+									},
+									"client_id": {
+										"description": "OIDC client ID",
+										"type": "string"
+									},
+									"client_secret": {
+										"description": "OIDC client secret. Write-only; never returned",
+										"type": "string"
+									},
+									"token_endpoint_auth_method": {
+										"description": "OIDC token endpoint authentication method",
+										"type": "string"
+									},
+									"metadata_xml": {
+										"description": "SAML metadata document",
+										"type": "string"
+									},
+									"jwks": {
+										"description": "Client key set used for private_key_jwt authentication",
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {}
+									}
+								},
+								"additionalProperties": false
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_jwt_auth_settings",
+			"description": "Read the JWKS URL and inline JWKS the organisation uses to verify JWT bearer tokens. Either can be null. Inspect this before update_jwt_auth_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_jwt_auth_settings",
+			"description": "Change how JWT bearer tokens are verified, using a remote HTTPS JWKS URL or an inline public JWKS (public keys only, at least one RS256 key). This changes org-wide authentication and security posture: a wrong key set rejects valid tokens, and a hostile one would accept forged tokens. At least one of jwks_url or jwks is required, and null clears a field. Available on plans that include JWT authentication. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"jwks_url": {
+						"description": "HTTPS URL of a remote JWKS endpoint; null clears it",
+						"anyOf": [
+							{
+								"type": "string",
+								"pattern": "^https:\\/\\/"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"jwks": {
+						"description": "Inline JWKS document. Must contain only public keys, including at least one RS256 key; null clears it",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"keys": {
+										"minItems": 1,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"kty": {
+													"type": "string",
+													"minLength": 1,
+													"description": "JWK key type, for example RSA"
+												}
+											},
+											"required": ["kty"],
+											"additionalProperties": {}
+										},
+										"description": "Public keys; at least one must be an RS256 key"
+									}
+								},
+								"required": ["keys"],
+								"additionalProperties": {}
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "list_auth_domains",
+			"description": "List the organisation's login (email) domains with their verification state, auto sign-in, default and subdomain flags. These control which email domains can sign in to the organisation; they are not SCIM or egress domains. Use it to get a domain id before update_auth_domain, verify_auth_domain or delete_auth_domain. Requires an organisation API key with the organisation_auth.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "create_auth_domain",
+			"description": "Add an email domain to the organisation's login domains, for example @example.com. This changes org-wide sign-in: users on the domain become eligible to sign in, and the first domain added becomes the default. Public mail provider domains are rejected. A new domain is unverified; run verify_auth_domain next. Not idempotent, adding a duplicate may fail. Returns the new domain id. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"domain": {
+						"type": "string",
+						"minLength": 1,
+						"description": "Domain to add, for example @example.com. Public mail provider domains are rejected"
+					},
+					"allow_subdomains": {
+						"description": "1 also accepts subdomains, 0 does not. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"required": ["domain"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_auth_domain",
+			"description": "Change auto sign-in or subdomain handling for a login domain. With is_auto_signin true, anyone with an email on the domain is signed in automatically, which changes org-wide sign-in and security posture. Only supplied fields change and at least one is required. Ownership is proven separately with verify_auth_domain. Repeating the same values is safe. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "Login domain UUID from list_auth_domains or create_auth_domain"
+					},
+					"is_auto_signin": {
+						"description": "Automatically sign in users with an email on this domain",
+						"type": "boolean"
+					},
+					"allow_subdomains": {
+						"description": "1 also accepts subdomains, 0 does not. Integer, not a boolean",
+						"anyOf": [
+							{
+								"type": "number",
+								"const": 0
+							},
+							{
+								"type": "number",
+								"const": 1
+							}
+						]
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "delete_auth_domain",
+			"description": "Delete a login domain, so users on it can no longer sign in through the domain. This changes org-wide sign-in and cannot be undone by this tool. The organisation's default domain cannot be deleted. Inspect list_auth_domains first. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "Login domain UUID from list_auth_domains or create_auth_domain"
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "verify_auth_domain",
+			"description": "Prove ownership of a login domain with a one-time code, which completes domain verification for org-wide sign-in. It takes two calls: first send email (an address on the domain) to have a code mailed, with resend requests rate limited, then send verification_code to confirm it before the code expires. Not idempotent, each call sends mail or consumes a code. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "Login domain UUID from list_auth_domains or create_auth_domain"
+					},
+					"email": {
+						"description": "Address on the domain that should receive a verification code (step 1)",
+						"type": "string",
+						"format": "email",
+						"pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+					},
+					"verification_code": {
+						"description": "Code received by email, to complete verification (step 2)",
+						"type": "string",
+						"minLength": 1
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "get_scim_settings",
+			"description": "Read the organisation's SCIM provisioning configuration: whether SCIM is enabled, the workspace prefix and role separator used to map SCIM groups onto workspaces, and the SCIM-only sign-in restrictions. The SCIM token is never returned. Inspect this before update_scim_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_scim_settings",
+			"description": "Enable or disable SCIM provisioning, configure how SCIM groups map onto workspaces, and restrict sign-in to SCIM-provisioned users. This changes org-wide sign-in and security posture: use_only_scim can lock out users who were not provisioned by the identity provider, and disabling SCIM revokes its token and clears the SCIM-only restrictions. Enabling SCIM returns the new SCIM token once in this response, so store it securely. Only supplied fields change and at least one is required. Available on plans that include SCIM. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"scim_enabled": {
+						"description": "Enable or disable SCIM. Enabling returns a SCIM token once; disabling revokes it and clears the SCIM-only restrictions",
+						"type": "boolean"
+					},
+					"scim_settings": {
+						"description": "Workspace prefix and role separator used to map SCIM groups onto workspaces; null clears it",
+						"anyOf": [
+							{
+								"type": "object",
+								"properties": {
+									"workspace_prefix": {
+										"description": "Prefix that marks a SCIM group name as a workspace group",
+										"type": "string"
+									},
+									"role_separator": {
+										"description": "Separator between the workspace name and the role in a SCIM group name",
+										"type": "string"
+									}
+								},
+								"additionalProperties": {}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"use_only_scim": {
+						"description": "Restrict sign-in to SCIM-provisioned users. SCIM must be enabled already or in the same request",
+						"type": "boolean"
+					},
+					"use_only_scim_org": {
+						"description": "Organisation-level SCIM-only sign-in restriction",
+						"type": "boolean"
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "list_scim_group_mappings",
+			"description": "List SCIM group to workspace role mappings through the organisation auth settings API, with page, page_size and workspace, group and role filters. Use this with an organisation API key that has the organisation_auth.read scope. list_scim_workspace_mappings lists SCIM group to workspace mappings through the older /scim/workspaces route instead. Use this one when you also need to change a mapping's role with update_scim_group_mapping, which the /scim/workspaces tools cannot do; mapping ids are not interchangeable between the two sets of tools. Returns total_count and the current page.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"page": {
+						"description": "Zero-indexed page number",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"page_size": {
+						"description": "Items per page, 1-1000",
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 1000
+					},
+					"workspace_id": {
+						"description": "Filter by workspace",
+						"type": "string"
+					},
+					"scim_group_id": {
+						"description": "Filter by SCIM group UUID",
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+					},
+					"role": {
+						"description": "Filter by role",
+						"type": "string",
+						"enum": ["admin", "manager", "member"]
+					}
+				},
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": true,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "create_scim_group_mapping",
+			"description": "Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"workspace_id": {
+						"type": "string",
+						"minLength": 1,
+						"description": "Workspace ID or slug"
+					},
+					"role": {
+						"type": "string",
+						"enum": ["admin", "manager", "member"],
+						"description": "Role granted to the group's members"
+					},
+					"scim_group_id": {
+						"description": "Existing SCIM group UUID",
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+					},
+					"scim_group_name": {
+						"description": "SCIM group name; created if it does not exist yet",
+						"type": "string",
+						"minLength": 1
+					}
+				},
+				"required": ["workspace_id", "role"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": false,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "update_scim_group_mapping",
+			"description": "Change the role an existing SCIM group mapping grants, which changes workspace access for every member of that group. Only the role changes; the workspace and group stay as they are. Inspect list_scim_group_mappings first. There is no equivalent in the /scim/workspaces tools, which can only create and delete. Repeating the same role is safe. Returns the mapping. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "SCIM group mapping UUID from list_scim_group_mappings or create_scim_group_mapping"
+					},
+					"role": {
+						"type": "string",
+						"enum": ["admin", "manager", "member"],
+						"description": "New role granted by the mapping"
+					}
+				},
+				"required": ["id", "role"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": true,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "delete_scim_group_mapping",
+			"description": "Delete a SCIM group mapping by id through the organisation auth settings API, so the group stops granting that workspace role. Other mappings for the same SCIM group are not affected, and the SCIM group and workspace are not deleted. Inspect list_scim_group_mappings first. delete_scim_workspace_mapping does the same through the older /scim/workspaces route using a mapping_id from list_scim_workspace_mappings; use the tool that matches where the id came from. Requires an organisation API key with the organisation_auth.update scope.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"format": "uuid",
+						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+						"description": "SCIM group mapping UUID from list_scim_group_mappings or create_scim_group_mapping"
+					}
+				},
+				"required": ["id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
 			"name": "list_all_users",
 			"description": "List accepted org users with id, name, email, role, workspace_ids, and timestamps. Use this to find a user_id before get_user, update_user, delete_user, or add_workspace_member; use list_user_invites for pending invitations. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
@@ -996,7 +2263,7 @@
 		},
 		{
 			"name": "list_scim_workspace_mappings",
-			"description": "List identity-provider SCIM group mappings that automatically grant Portkey workspace roles. Use it to audit provisioned access or obtain mapping_id before delete_scim_workspace_mapping; filter by workspace, group, or role and page through large directories. This reads mappings only and does not query individual workspace members. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List identity-provider SCIM group mappings that automatically grant Portkey workspace roles. Use it to audit provisioned access or obtain mapping_id before delete_scim_workspace_mapping; filter by workspace, group, or role and page through large directories. This reads mappings only and does not query individual workspace members. This is the older /scim/workspaces route. With an organisation API key that has the organisation_auth.read scope, list_scim_group_mappings reads the organisation auth settings API instead, with page/page_size paging and ids that update_scim_group_mapping accepts. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1038,7 +2305,7 @@
 		},
 		{
 			"name": "create_scim_workspace_mapping",
-			"description": "Map one identity-provider SCIM group to a Portkey workspace role so current and future group members receive access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the Portkey SCIM group before the IdP provisions it. Use list_scim_groups to discover existing groups and list_workspaces for the workspace ID. This changes access provisioning and is distinct from add_workspace_member, which grants one user directly. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Map one identity-provider SCIM group to a Portkey workspace role so current and future group members receive access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the Portkey SCIM group before the IdP provisions it. Use list_scim_groups to discover existing groups and list_workspaces for the workspace ID. This changes access provisioning and is distinct from add_workspace_member, which grants one user directly. This is the older /scim/workspaces route and its mappings cannot be updated, only deleted; create_scim_group_mapping is the organisation auth settings equivalent, usable with an organisation API key that has the organisation_auth.update scope, and its mappings can be changed with update_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1075,7 +2342,7 @@
 		},
 		{
 			"name": "delete_scim_workspace_mapping",
-			"description": "Delete a SCIM group-to-workspace mapping by mapping_id and stop future group updates from affecting that workspace. Existing provisioned members remain in the workspace and must be managed separately. Inspect list_scim_workspace_mappings first; this does not delete the identity-provider group or the Portkey workspace. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Delete a SCIM group-to-workspace mapping by mapping_id and stop future group updates from affecting that workspace. Existing provisioned members remain in the workspace and must be managed separately. Inspect list_scim_workspace_mappings first; this does not delete the identity-provider group or the Portkey workspace. Use it with a mapping_id from list_scim_workspace_mappings; ids from list_scim_group_mappings belong to delete_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2808,6 +4075,22 @@
 						"format": "date-time",
 						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
 					},
+					"allowed_ips": {
+						"description": "IP addresses or CIDR ranges allowed to use this key (1 to 100 entries; organisation service keys only); null removes the allowlist",
+						"anyOf": [
+							{
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
 					"rotation_policy": {
 						"description": "Automatic API-key rotation policy, or null to disable it",
 						"anyOf": [
@@ -2898,7 +4181,7 @@
 		},
 		{
 			"name": "get_api_key",
-			"description": "Fetch one API key by UUID without revealing the secret. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
+			"description": "Fetch one API key by UUID. By default the key value is not included in the output; reveal=true asks Portkey to reveal it and includes whatever comes back. Portkey only reveals to signed-in users with update permission, so with this server's API-key auth the value usually stays masked. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2907,6 +4190,11 @@
 						"format": "uuid",
 						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 						"description": "The UUID of the API key to retrieve"
+					},
+					"reveal": {
+						"default": false,
+						"description": "Ask Portkey to reveal the raw key and include the returned value in the output. Default false. Portkey only reveals to signed-in users with update permission; requests made with an API key, as this server sends, still get the masked value",
+						"type": "boolean"
 					}
 				},
 				"required": ["id"],
@@ -3047,6 +4335,22 @@
 								"type": "string",
 								"format": "date-time",
 								"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"allowed_ips": {
+						"description": "IP addresses or CIDR ranges allowed to use this key (1 to 100 entries; organisation service keys only); null removes the allowlist",
+						"anyOf": [
+							{
+								"minItems": 1,
+								"maxItems": 100,
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							},
 							{
 								"type": "null"

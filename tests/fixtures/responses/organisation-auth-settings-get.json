@@ -1,0 +1,19 @@
+{
+	"object": "organisation_auth_settings",
+	"is_email_enabled": 1,
+	"is_social_enabled": 1,
+	"is_sso_enabled": 0,
+	"disable_auto_provision_user": 0,
+	"oauth_pattern": null,
+	"session_settings": null,
+	"sso_settings": {
+		"issuer_url": "https://idp.example.com",
+		"client_id": "portkey-client",
+		"client_secret_configured": true,
+		"type": "oidc",
+		"token_endpoint_auth_method": "client_secret_basic",
+		"metadata_xml": null,
+		"status": "active",
+		"last_updated_at": "2026-11-02T10:15:00.000Z"
+	}
+}

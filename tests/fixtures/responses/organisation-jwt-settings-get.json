@@ -1,0 +1,5 @@
+{
+	"object": "organisation_jwt_settings",
+	"jwks_url": "https://idp.example.com/.well-known/jwks.json",
+	"jwks": null
+}
