@@ -4,6 +4,7 @@ export function LowerSections() {
   const allTools = toolDomains.flatMap((d) => d.tools);
   const writeCount = allTools.filter((t) => t.flag !== "Read").length;
   const destructiveCount = allTools.filter((t) => t.flag === "Destructive").length;
+  const enterpriseCount = allTools.filter((t) => t.enterprise).length;
   return (
     <>
       <section id="safety" aria-labelledby="safety-h" className="home-section wrap">
@@ -223,8 +224,9 @@ export function LowerSections() {
                 </summary>
                 <div className="a">
                   <p>
-                    Only for the 57 Enterprise-gated tools: organisation-level analytics,
-                    deployments, audit logs, organisation guardrails, log exports and SCIM.
+                    Only for the {enterpriseCount} Enterprise-gated tools: organisation-level analytics,
+                    deployments, audit logs, organisation guardrails, log exports, SCIM and
+                    KMS encryption settings.
                     Everything else works on a workspace key. The tool list above marks them.
                   </p>
                 </div>

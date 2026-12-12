@@ -32,7 +32,10 @@ test("website flags and Enterprise status match published tool metadata", () => 
     );
     assert.equal(tool.enterprise, original.description.includes("Enterprise-gated"));
   }
-  assert.equal(tools.filter((tool) => tool.enterprise).length, 57);
+  assert.equal(
+    tools.filter((tool) => tool.enterprise).length,
+    manifest.tools.filter((tool) => tool.description.includes("Enterprise-gated")).length,
+  );
 });
 
 for (const [label, eol] of [

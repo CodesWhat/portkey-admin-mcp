@@ -11,6 +11,10 @@ import manual from "../content/manual.config.json" with { type: "json" };
 import { toolDomains } from "../src/lib/tool-catalog.mjs";
 const toolCount = toolDomains.reduce((n, d) => n + d.tools.length, 0);
 const domainCount = toolDomains.length;
+const enterpriseCount = toolDomains.reduce(
+  (n, d) => n + d.tools.filter((tool) => tool.enterprise).length,
+  0,
+);
 const releaseVersion = manual.tag.replace(/^v/, "");
 const releaseUrl = `https://github.com/${manual.repo}/releases/tag/${manual.tag}`;
 
@@ -259,8 +263,8 @@ async function suite(browser, engine, base) {
       "checked Enterprise switch needs a visible active style",
     );
     expect(
-      (await page.locator("#tool-count").innerText()).startsWith("57 tools,"),
-      "expected 57 Enterprise tools",
+      (await page.locator("#tool-count").innerText()).startsWith(`${enterpriseCount} tools,`),
+      `expected ${enterpriseCount} Enterprise tools`,
     );
     await page.locator("#tool-q").fill("rotate_api_key");
     expect(

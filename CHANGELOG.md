@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.11] - 2026-12-11
+
+Catches up with Portkey's OpenAPI at 46af672f. Adds 31 organisation admin tools in a new `organisation` domain (226 tools across 23 domains) and IP allowlists plus `reveal` on API keys. MCP clients should refresh `tools/list`.
+
 ### Added
 
 - API keys: `allowed_ips` (IP/CIDR allowlist, `null` clears it) on create, update and get, and `reveal` on `get_api_key`, which asks Portkey for the raw key. Portkey only reveals to signed-in users, so API-key callers still get the masked value (Portkey spec 46af672f).
@@ -19,6 +23,7 @@ release until that reference and the release notes say so.
 - Organisation auth settings tools (4): sign-in, SSO and JWT verification settings (Portkey spec 46af672f).
 - Organisation login domain tools (5): list, add, update, delete and verify email domains (Portkey spec 46af672f).
 - Organisation SCIM tools (6): SCIM settings and SCIM group mappings with update support. The `/scim/workspaces` tool descriptions now say how they differ (Portkey spec 46af672f).
+- `update_encryption_settings` is listed as Enterprise-gated, matching the spec, which says KMS encryption is available on Enterprise plans.
 
 ## [0.16.10] - 2026-11-27
 
@@ -1177,7 +1182,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.10...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.11...HEAD
+[0.16.11]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.10...v0.16.11
 [0.16.10]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.9...v0.16.10
 [0.16.9]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.8...v0.16.9
 [0.16.8]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.7...v0.16.8
