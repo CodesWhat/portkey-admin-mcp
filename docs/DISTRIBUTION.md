@@ -1,8 +1,8 @@
 # Distribution and directory inventory
 
 > Last release verification: 2026-12-12. GitHub, npm provenance, the MCP
-> Registry, LobeHub, and the Vercel production deploy were checked for 0.16.14.
-> The Docker submission pin was bumped to the 0.16.14 release commit. Glama
+> Registry, LobeHub, and the Vercel production deploy were checked for 0.16.15.
+> The Docker submission pin was bumped to the 0.16.15 release commit. Glama
 > was intentionally not synced and stays at 0.16.9. Upstream catalog review and publication remain
 > pending. Other downstream observations retain their original dates.
 
@@ -18,7 +18,7 @@ legacy repository owner, so they should not be used to validate the runtime.
 | [npm](https://www.npmjs.com/package/portkey-admin-mcp)                                                                    | Canonical package distribution                                                                                                             | Automated from a protected release tag using `package.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | [Official MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.CodesWhat/portkey-admin-mcp) | Canonical MCP metadata under `io.github.CodesWhat/portkey-admin-mcp`                                                                       | Automated after npm publication using `server.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | [LobeHub](https://lobehub.com/mcp/codeswhat-portkey-admin-mcp)                                                            | Claimed marketplace listing                                                                                                                | Run `npm run update:lobehub` after release; `lhm.plugin.json` is owner-declared metadata                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| [Glama](https://glama.ai/mcp/servers/CodesWhat/portkey-admin-mcp)                                                         | Claimed directory and quality listing; last synced to `4b1d4a6` and published 0.16.9 on 2026-11-27; not synced for 0.16.10 through 0.16.14 | Indexes GitHub; Glama is synced only on the last release of a run (maintainer decision 2026-11-27), so skip it for 0.16.10 through 0.16.14 and sync at 0.17.0. When syncing, use **Repository > Sync Server**, then **Dockerfile > Build & Release**, and verify the version and tool count it shows. For future releases, sync first and wait for Auto-Release; use Build & Release only if no build appears, because its default version creates a stray release (1.0.13 this time, 1.0.12 before). The generated description and FAQ text are Glama's and refresh on their own schedule |
+| [Glama](https://glama.ai/mcp/servers/CodesWhat/portkey-admin-mcp)                                                         | Claimed directory and quality listing; last synced to `4b1d4a6` and published 0.16.9 on 2026-11-27; not synced for 0.16.10 through 0.16.15 | Indexes GitHub; Glama is synced only on the last release of a run (maintainer decision 2026-11-27), so skip it for 0.16.10 through 0.16.15 and sync at 0.17.0. When syncing, use **Repository > Sync Server**, then **Dockerfile > Build & Release**, and verify the version and tool count it shows. For future releases, sync first and wait for Auto-Release; use Build & Release only if no build appears, because its default version creates a stray release (1.0.13 this time, 1.0.12 before). The generated description and FAQ text are Glama's and refresh on their own schedule |
 | [Awesome MCP Servers](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)                                         | Community list entry; the CodesWhat correction (PR #13074) merged on 2026-09-13                                                            | Update the entry through a new PR when the repository owner, Glama badge, or released catalog count changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 The canonical description for owner-controlled records is:
@@ -29,6 +29,30 @@ The canonical description for owner-controlled records is:
 Counts belong only in generated or release-specific records. `README.md`,
 `ENDPOINTS.md`, and `lhm.plugin.json` are regenerated or verified from the
 runtime catalog before release.
+
+### 0.16.15 publication checks, 2026-12-12
+
+- GitHub [v0.16.15](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.16.15)
+  resolves to `28ab4e14b52e955a2433a6c9804a9337e6bebf3b` (`main`, promotion
+  #293, prep #292, and CodeQL on the PR ref showed 0 high or error alerts and
+  two non-author approvals). The release was published 2026-12-12T11:03:04Z and
+  is marked Latest.
+  [Release workflow 48966267779](https://github.com/CodesWhat/portkey-admin-mcp/actions/runs/48966267779)
+  completed successfully.
+- npm reports `portkey-admin-mcp@0.16.15` with dist-tag `latest` and SLSA
+  provenance (`https://slsa.dev/provenance/v1`).
+- The official MCP Registry lists `io.github.CodesWhat/portkey-admin-mcp`
+  with latest version 0.16.15 (`isLatest`).
+- LobeHub: `codeswhat-portkey-admin-mcp` was updated from 0.16.14 to 0.16.15 with
+  226 tools.
+- Vercel: the Production deployment at `28ab4e14` is in state success.
+  https://portkey.codeswhat.com/ shows "226 tools · 23 domains".
+- Docker submission [#5026](https://github.com/docker/mcp-registry/pull/5026):
+  `source.commit` was bumped to `28ab4e14` (fork commit `0119ed14`). The PR is
+  still waiting on a maintainer, and catalog publication remains pending.
+- Glama: intentionally not synced for 0.16.15, so it stays at 0.16.9. Policy
+  (`docs/RELEASE.md`): Glama is synced only on the last release of a run, next
+  at 0.17.0.
 
 ### 0.16.14 publication checks, 2026-12-12
 
@@ -322,7 +346,7 @@ The [Docker MCP Catalog](https://hub.docker.com/mcp) is curated, has a documente
 pull-request submission path, and matches the repository's existing non-root
 Docker image and stdio support. The submission is
 [docker/mcp-registry#5026](https://github.com/docker/mcp-registry/pull/5026),
-open and awaiting maintainer review as of 2026-11-27, with the 0.16.14 source pin.
+open and awaiting maintainer review as of 2026-11-27, with the 0.16.15 source pin.
 Its PR description may still describe earlier releases. Its `source.commit` is the
 release pin; refresh that pin, the PR release description, and discovery evidence
 after publication. It is not listed until Docker merges it and the catalog is live.
