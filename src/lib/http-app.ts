@@ -129,6 +129,10 @@ function normalizeAdvertisedHost(host: string): string {
 	) {
 		return "127.0.0.1";
 	}
+	// URL.hostname only accepts an IPv6 literal inside brackets.
+	if (withoutIpv6Brackets.includes(":")) {
+		return `[${withoutIpv6Brackets}]`;
+	}
 	return withoutIpv6Brackets;
 }
 
