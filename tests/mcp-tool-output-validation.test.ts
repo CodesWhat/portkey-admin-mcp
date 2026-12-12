@@ -48,7 +48,13 @@ async function callTool(
 	content?: unknown;
 }> {
 	const { server } = createMcpServer({
-		toolDomains: ["keys", "secret-references", "organisation"],
+		toolDomains: [
+			"keys",
+			"secret-references",
+			"organisation",
+			"access-policies",
+			"egress-allowlist",
+		],
 	});
 	const client = new Client({
 		name: "output-validation-test",
@@ -181,6 +187,35 @@ describe("organisation open-object output validation", () => {
 		["delete_auth_domain", { id: DOMAIN_ID }, {}],
 	] as const) {
 		it(`${name} accepts ${JSON.stringify(body)}`, async () => {
+			upstreamBody = body;
+			const result = await callTool(name, args);
+			assert.notEqual(result.isError, true, JSON.stringify(result.content));
+			assert.deepEqual(result.structuredContent?.data, body);
+		});
+	}
+});
+
+describe("governance update output validation", () => {
+	const POLICY_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+	for (const [name, args, body] of [
+		[
+			"update_access_policy",
+			{
+				id: POLICY_ID,
+				version: 2,
+				subjects: [{ type: "user", id: "user-id" }],
+				targets: [{ type: "mcp_server", server_id: "github", tools: "ALL" }],
+			},
+			{ id: POLICY_ID, version: 3, object: "access" },
+		],
+		[
+			"update_egress_allowlist_entry",
+			{ id: POLICY_ID, description: "Updated" },
+			{ id: POLICY_ID, description: "Updated", status: "active" },
+		],
+		["update_egress_allowlist_entry", { id: POLICY_ID, description: null }, {}],
+	] as const) {
+		it(`${name} keeps ${JSON.stringify(body)}`, async () => {
 			upstreamBody = body;
 			const result = await callTool(name, args);
 			assert.notEqual(result.isError, true, JSON.stringify(result.content));
