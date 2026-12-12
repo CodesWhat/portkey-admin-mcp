@@ -154,7 +154,7 @@ https://glama.ai/mcp/servers/CodesWhat/portkey-admin-mcp
 Glama is synced only on the last release of a run (maintainer decision
 2026-11-27). A run is the set of releases cut back to back for the same piece
 of work: if another release is already planned to follow this one, skip the
-sync; otherwise this is the last release, so sync. 0.16.10 and 0.16.11 were
+sync; otherwise this is the last release, so sync. 0.16.10 through 0.16.12 were
 skipped and the next sync is at 0.17.0.
 
 On the claimed listing, open **Repository > Sync Server**, confirm the indexed
