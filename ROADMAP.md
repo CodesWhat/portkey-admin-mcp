@@ -43,12 +43,31 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next unreleased version
 
-- 0.16.11 is the published release. Work for the next version lands on
+- 0.16.12 is the published release. Work for the next version lands on
   `dev/0.16` and is recorded under the CHANGELOG's Unreleased section.
 - 0.17.0, on or after 2027-01-31: remove Clerk auth mode (deprecated in 0.16.10).
 - Carried over from 0.16.6 and already shipped: dependency updates (#207), the
   fail-closed security test module-loading fix (#226), and the prompt promotion
   fix that preserves `ai_model_id` and `finetune_id` (#227).
+
+## Completed 2026-12-12 (0.16.12)
+
+- Fixed HTTP Host validation so a Host with userinfo or a bad port is rejected
+  (#268), and published `minProperties` on update tool schemas plus open output
+  records for `update_access_policy` and `update_egress_allowlist_entry` (#271).
+- Published 0.16.12: annotated tag `v0.16.12` at
+  `7210277d45894a1a290b207ddcb286e82ae0a993` (`main`, promotion #274, prep #273,
+  and CodeQL on the PR ref showed 0 high or error alerts and two non-author
+  approvals), GitHub Release marked Latest, npm with SLSA provenance and
+  dist-tag `latest`, and the MCP Registry entry at 0.16.12 (`isLatest`). Release
+  workflow 48922173785 succeeded.
+- LobeHub was updated to 0.16.12 (226 tools). The Vercel production deploy
+  serves `7210277d`, and https://portkey.codeswhat.com/ shows "226 tools · 23
+  domains".
+- Docker catalog #5026 now pins `7210277d` (fork commit `49369097`). Upstream
+  review and catalog publication remain pending.
+- Glama was intentionally not synced for 0.16.12 and stays at 0.16.9. Next sync
+  is at 0.17.0. See `docs/DISTRIBUTION.md`.
 
 ## Completed 2026-12-12 (0.16.11)
 
@@ -429,7 +448,7 @@ for the side-by-side model).
 
 - Docker MCP Catalog: submitted as
   [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
-  refreshed to the 0.16.11 release commit `2094fccd` (fork commit `f16712da`,
+  refreshed to the 0.16.12 release commit `7210277d` (fork commit `49369097`,
   2026-12-12). Upstream maintainer review and catalog publication remain
   pending.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
