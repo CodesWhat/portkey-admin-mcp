@@ -378,6 +378,7 @@ export function registerOrganisationTools(
 			description:
 				"Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
 			inputSchema: CreateScimGroupMappingRequestSchema,
+			annotations: { idempotentHint: true },
 		},
 		async (params) =>
 			jsonResult(await service.organisation.createScimGroupMapping(params)),

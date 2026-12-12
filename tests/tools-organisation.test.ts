@@ -156,15 +156,20 @@ describe("organisation tool discovery", () => {
 			tools("list_scim_group_mappings").annotations?.readOnlyHint,
 			true,
 		);
-		for (const name of [
-			"create_auth_domain",
-			"verify_auth_domain",
-			"create_scim_group_mapping",
-		]) {
+		for (const name of ["create_auth_domain", "verify_auth_domain"]) {
 			const { annotations } = tools(name);
 			assert.equal(annotations?.readOnlyHint, false);
 			assert.equal(annotations?.idempotentHint, false);
 		}
+		// A repeat POST returns the existing mapping.
+		assert.equal(
+			tools("create_scim_group_mapping").annotations?.idempotentHint,
+			true,
+		);
+		assert.equal(
+			tools("create_scim_group_mapping").annotations?.readOnlyHint,
+			false,
+		);
 		assert.equal(
 			tools("delete_auth_domain").annotations?.destructiveHint,
 			true,
@@ -301,6 +306,16 @@ describe("organisation request validation", () => {
 			parses(encryption, { encryption_settings: { region: "us-east-1" } }),
 			false,
 		);
+		assert.equal(
+			parses(encryption, {
+				encryption_settings: {
+					region: "us-east-1",
+					key_arn: "arn:aws:kms:x",
+					keyArn: "typo",
+				},
+			}),
+			false,
+		);
 	});
 	it("accepts partial permission updates and rejects unknown groups", () => {
 		const tool = "update_security_permissions";
@@ -323,6 +338,15 @@ describe("organisation request validation", () => {
 			}),
 		);
 		assert.ok(parses(tool, { sso_settings: null }));
+		assert.ok(parses(tool, { oidc_settings: { issuer_url: "https://x.io" } }));
+		assert.equal(
+			parses(tool, { sso_settings: { issuerUrl: "https://x.io" } }),
+			false,
+		);
+		assert.equal(
+			parses(tool, { oidc_settings: { issuerUrl: "https://x.io" } }),
+			false,
+		);
 		assert.equal(parses(tool, { is_email_enabled: 1 }), false);
 		assert.equal(parses(tool, { sso_settings: { type: "ldap" } }), false);
 		assert.equal(parses(tool, { sso_settings: {}, oidc_settings: {} }), false);
@@ -331,8 +355,26 @@ describe("organisation request validation", () => {
 	it("requires jwks_url or jwks for JWT settings", () => {
 		const tool = "update_jwt_auth_settings";
 		assert.ok(parses(tool, { jwks_url: "https://idp.example.com/jwks.json" }));
-		assert.ok(parses(tool, { jwks: { keys: [] } }));
+		assert.ok(
+			parses(tool, { jwks: { keys: [{ kty: "RSA", alg: "RS256", n: "x" }] } }),
+		);
 		assert.ok(parses(tool, { jwks: null }));
+		assert.equal(parses(tool, { jwks: { keys: [] } }), false);
+		assert.equal(parses(tool, { jwks: {} }), false);
+		assert.equal(
+			parses(tool, { jwks: { keys: [{ alg: "RS256", n: "x" }] } }),
+			false,
+		);
+		assert.equal(
+			parses(tool, {
+				jwks: { keys: [{ kty: "RSA", alg: "RS256", n: "x", d: "secret" }] },
+			}),
+			false,
+		);
+		assert.equal(
+			parses(tool, { jwks: { keys: [{ kty: "RSA", alg: "RS384", n: "x" }] } }),
+			false,
+		);
 		assert.equal(parses(tool, {}), false);
 		assert.equal(
 			parses(tool, { jwks_url: "http://idp.example.com/jwks.json" }),

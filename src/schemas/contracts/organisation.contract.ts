@@ -226,17 +226,20 @@ export const EncryptionSettingsSchema = z.object({
 	key_arn: z.string().nullable(),
 	multi_region: z.boolean().nullable(),
 });
-export const UpdateEncryptionSettingsRequestSchema = z.object({
-	encryption_settings: z
-		.object({
-			region: z.string().min(1).describe("AWS region of the KMS key"),
-			key_arn: z.string().min(1).describe("ARN of the KMS key"),
-		})
-		.nullable()
-		.describe(
-			"KMS envelope-encryption configuration, replaced as a whole (region and key_arn are both required). null clears it",
-		),
-});
+export const UpdateEncryptionSettingsRequestSchema = z
+	.object({
+		encryption_settings: z
+			.object({
+				region: z.string().min(1).describe("AWS region of the KMS key"),
+				key_arn: z.string().min(1).describe("ARN of the KMS key"),
+			})
+			.strict()
+			.nullable()
+			.describe(
+				"KMS envelope-encryption configuration, replaced as a whole (region and key_arn are both required). null clears it",
+			),
+	})
+	.strict();
 
 export const SECURITY_PERMISSION_FLAGS = [
 	"membersViewApiKeys",
@@ -395,24 +398,26 @@ export const OrganisationAuthSettingsUpdateResponseSchema = z.object(
 	AuthSettingsBaseShape,
 );
 
-const SsoSettingsRequestSchema = z.object({
-	type: z.enum(["oidc", "saml"]).optional().describe("SSO protocol"),
-	issuer_url: z.string().optional().describe("OIDC issuer URL"),
-	client_id: z.string().optional().describe("OIDC client ID"),
-	client_secret: z
-		.string()
-		.optional()
-		.describe("OIDC client secret. Write-only; never returned"),
-	token_endpoint_auth_method: z
-		.string()
-		.optional()
-		.describe("OIDC token endpoint authentication method"),
-	metadata_xml: z.string().optional().describe("SAML metadata document"),
-	jwks: z
-		.record(z.string(), z.unknown())
-		.optional()
-		.describe("Client key set used for private_key_jwt authentication"),
-});
+const SsoSettingsRequestSchema = z
+	.object({
+		type: z.enum(["oidc", "saml"]).optional().describe("SSO protocol"),
+		issuer_url: z.string().optional().describe("OIDC issuer URL"),
+		client_id: z.string().optional().describe("OIDC client ID"),
+		client_secret: z
+			.string()
+			.optional()
+			.describe("OIDC client secret. Write-only; never returned"),
+		token_endpoint_auth_method: z
+			.string()
+			.optional()
+			.describe("OIDC token endpoint authentication method"),
+		metadata_xml: z.string().optional().describe("SAML metadata document"),
+		jwks: z
+			.record(z.string(), z.unknown())
+			.optional()
+			.describe("Client key set used for private_key_jwt authentication"),
+	})
+	.strict();
 export const UpdateOrganisationAuthSettingsRequestSchema = z
 	.object({
 		is_email_enabled: z.boolean().optional().describe("Enable email sign-in"),
@@ -457,16 +462,46 @@ export const JwtAuthSettingsSchema = z.object({
 		.object({ keys: z.array(z.record(z.string(), z.unknown())).optional() })
 		.nullable(),
 });
+const JWK_PRIVATE_MEMBERS = [
+	"d",
+	"p",
+	"q",
+	"dp",
+	"dq",
+	"qi",
+	"oth",
+	"k",
+] as const;
+const InlineJwksSchema = z
+	.object({
+		keys: z
+			.array(
+				z
+					.object({
+						kty: z.string().min(1).describe("JWK key type, for example RSA"),
+					})
+					.catchall(z.unknown())
+					.refine(
+						(key) => JWK_PRIVATE_MEMBERS.every((member) => !(member in key)),
+						{ message: "JWKS must contain only public keys" },
+					),
+			)
+			.min(1)
+			.describe("Public keys; at least one must be an RS256 key")
+			.refine((keys) => keys.some((key) => key.alg === "RS256"), {
+				message: "JWKS must include at least one RS256 key",
+			}),
+	})
+	.catchall(z.unknown());
 export const UpdateJwtAuthSettingsRequestSchema = z
 	.object({
 		jwks_url: z
 			.url({ protocol: /^https$/ })
+			.regex(/^https:\/\//, "jwks_url must use https")
 			.nullable()
 			.optional()
 			.describe("HTTPS URL of a remote JWKS endpoint; null clears it"),
-		jwks: z
-			.record(z.string(), z.unknown())
-			.nullable()
+		jwks: InlineJwksSchema.nullable()
 			.optional()
 			.describe(
 				"Inline JWKS document. Must contain only public keys, including at least one RS256 key; null clears it",

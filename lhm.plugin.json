@@ -1059,7 +1059,8 @@
 										"description": "ARN of the KMS key"
 									}
 								},
-								"required": ["region", "key_arn"]
+								"required": ["region", "key_arn"],
+								"additionalProperties": false
 							},
 							{
 								"type": "null"
@@ -1069,7 +1070,8 @@
 					}
 				},
 				"required": ["encryption_settings"],
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": false
 			},
 			"annotations": {
 				"readOnlyHint": false,
@@ -1404,7 +1406,8 @@
 										},
 										"additionalProperties": {}
 									}
-								}
+								},
+								"additionalProperties": false
 							},
 							{
 								"type": "null"
@@ -1450,7 +1453,8 @@
 										},
 										"additionalProperties": {}
 									}
-								}
+								},
+								"additionalProperties": false
 							},
 							{
 								"type": "null"
@@ -1494,7 +1498,7 @@
 						"anyOf": [
 							{
 								"type": "string",
-								"format": "uri"
+								"pattern": "^https:\\/\\/"
 							},
 							{
 								"type": "null"
@@ -1506,9 +1510,26 @@
 						"anyOf": [
 							{
 								"type": "object",
-								"propertyNames": {
-									"type": "string"
+								"properties": {
+									"keys": {
+										"minItems": 1,
+										"type": "array",
+										"items": {
+											"type": "object",
+											"properties": {
+												"kty": {
+													"type": "string",
+													"minLength": 1,
+													"description": "JWK key type, for example RSA"
+												}
+											},
+											"required": ["kty"],
+											"additionalProperties": {}
+										},
+										"description": "Public keys; at least one must be an RS256 key"
+									}
 								},
+								"required": ["keys"],
 								"additionalProperties": {}
 							},
 							{
@@ -1817,7 +1838,7 @@
 			"annotations": {
 				"readOnlyHint": false,
 				"destructiveHint": false,
-				"idempotentHint": false,
+				"idempotentHint": true,
 				"openWorldHint": true
 			}
 		},
