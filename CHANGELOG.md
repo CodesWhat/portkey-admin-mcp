@@ -11,6 +11,19 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.13] - 2026-12-12
+
+Two fixes found by the new generated-input and hand-mutation test passes.
+
+### Fixed
+
+- Upstream error bodies with wrong-typed fields no longer pass through as-is. A body like `{"message": 42}` or `{"status_code": "500"}` used to produce a non-string message or a string status. Now a field is kept only if it's a string, `status_code` only if it's a finite number (otherwise the HTTP status is used), and a non-object `error` or `data` envelope is treated as empty. Well-formed bodies behave the same.
+- With `MCP_HOST` set to an IPv6 literal such as `[::1]`, the HTTP server advertised `http://localhost:<port>` as its base URL instead of the configured address. IPv6 hosts are now bracketed when the advertised URL is built.
+
+### Tests
+
+- Seeded corpus tests for upstream error bodies and URL path segments, and hand guard-mutation suites for the HTTP app.
+
 ## [0.16.12] - 2026-12-12
 
 Hardens the DNS-rebinding guard used when `MCP_AUTH_MODE=none`, and publishes more input rules in tool schemas.
@@ -1192,7 +1205,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.12...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.13...HEAD
+[0.16.13]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.12...v0.16.13
 [0.16.12]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.11...v0.16.12
 [0.16.11]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.10...v0.16.11
 [0.16.10]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.9...v0.16.10
