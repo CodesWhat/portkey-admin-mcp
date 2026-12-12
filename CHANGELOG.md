@@ -11,6 +11,18 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.15] - 2026-12-12
+
+Closes gaps in how credentials are masked in tool output.
+
+### Fixed
+
+- `get_integration` and `get_secret_reference` mask provider credentials before they reach the MCP transcript, but each used its own key list and missed some shapes. Credentials inside arrays of objects came through, as did camelCase or kebab-case keys like `apiKey`, `privateKey` or `x-api-key`, token keys like `access_token` on integrations, and `custom_headers` sent as a string or a list. Both tools now share one matcher that ignores case and separators, recurses into arrays, and masks every value under `custom_headers`. Settings such as `max_tokens` and `token_limit` stay visible, and so does `secret_reference_id`.
+
+### Tests
+
+- A seeded corpus test for credential masking that runs 3000 generated configs through both tools.
+
 ## [0.16.14] - 2026-12-12
 
 Tightens the private-host guard on `PORTKEY_BASE_URL`.
@@ -1217,7 +1229,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.14...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.15...HEAD
+[0.16.15]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.14...v0.16.15
 [0.16.14]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.13...v0.16.14
 [0.16.13]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.12...v0.16.13
 [0.16.12]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.11...v0.16.12
