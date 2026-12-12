@@ -167,6 +167,16 @@ interface ErrorBody extends ErrorFields {
 	data?: ErrorFields;
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+function asString(value: unknown): string | undefined {
+	return typeof value === "string" ? value : undefined;
+}
+
 /**
  * Parse error response from Portkey API, preserving the full error structure.
  * Portkey returns errors as: { status_code, error: { message, slug, code, type }, success: false }
@@ -177,18 +187,25 @@ export async function parseErrorResponse(
 	maxBytes = DEFAULT_MAX_UPSTREAM_BODY_BYTES,
 ): Promise<PortkeyApiError> {
 	try {
-		const body = await readBoundedJson<ErrorBody>(response, maxBytes);
-		// Portkey wraps errors in `error`, `data`, or top-level depending on endpoint
-		const err = body.error ?? body.data ?? body ?? {};
-		const code = err?.errorCode ?? err?.code;
+		const parsed = await readBoundedJson<unknown>(response, maxBytes);
+		const body = asRecord(parsed) as ErrorBody;
+		// Portkey wraps errors in `error`, `data`, or top-level depending on endpoint.
+		// Upstream bodies are untrusted, so anything not of the documented type is dropped.
+		const err = asRecord(body.error ?? body.data ?? body) as ErrorFields;
+		const errorCode = asString(err.errorCode);
+		const code = errorCode ?? asString(err.code);
+		const statusCode = body.status_code;
 		return {
-			status_code: body?.status_code ?? response.status,
+			status_code:
+				typeof statusCode === "number" && Number.isFinite(statusCode)
+					? statusCode
+					: response.status,
 			message:
-				err?.message ??
+				asString(err.message) ??
 				`HTTP error! status: ${response.status}${code ? ` (${code})` : ""}`,
-			slug: err?.slug,
+			slug: asString(err.slug),
 			code,
-			type: err?.type,
+			type: asString(err.type),
 		};
 	} catch (error) {
 		return {
