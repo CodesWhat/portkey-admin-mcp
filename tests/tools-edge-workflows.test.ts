@@ -903,3 +903,297 @@ describe("workspace detail edge cases", () => {
 		]);
 	});
 });
+
+// Seeded corpus for credential masking in tool output (roadmap FZ4). Shapes
+// the upstream contracts allow: integration `configurations` is an open record
+// (IntegrationConfigurations has an index signature) that holds nested arrays
+// of objects (azure_deployment_config) and `custom_headers` as a string record;
+// a secret reference's `auth_config` is `z.record(z.string(), z.unknown())`.
+// Masking is defense in depth, so the corpus also feeds shapes the spec does
+// not name (camelCase and kebab-case keys, custom_headers as a JSON string or
+// a list of {key, value} pairs, credentials inside arrays of objects). Every
+// credential-named value carries a unique sentinel that must never reach the
+// serialized output; non-secret fields must pass through unchanged.
+const MASKING_SEED = 0x0f24_5eed;
+const MASKING_CORPUS_SIZE = 3000;
+const MASKED = "[REDACTED]";
+
+function maskingRng(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let t = state;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+const CREDENTIAL_WORDS: readonly (readonly string[])[] = [
+	["x", "api", "key"],
+	["api", "key"],
+	["aws", "secret", "access", "key"],
+	["aws", "access", "key", "id"],
+	["client", "secret"],
+	["password"],
+	["token"],
+	["access", "token"],
+	["refresh", "token"],
+	["session", "token"],
+	["id", "token"],
+	["private", "key"],
+	["authorization"],
+	["passphrase"],
+	["service", "account", "json"],
+	["credentials"],
+	["bearer", "token"],
+];
+const CREDENTIAL_PREFIXES: readonly (readonly string[])[] = [
+	[],
+	[],
+	["oauth"],
+	["azure", "entra"],
+	["vault"],
+	["my"],
+];
+const CREDENTIAL_SUFFIXES: readonly (readonly string[])[] = [
+	[],
+	[],
+	[],
+	["value"],
+	["v2"],
+];
+const SAFE_SCALAR_KEYS = [
+	"id",
+	"name",
+	"slug",
+	"aws_region",
+	"vertex_region",
+	"custom_host",
+	"oauth_token_endpoint",
+	"azure_foundry_url",
+	"provider_auth_type",
+	"is_default",
+	"secret_reference_id",
+	"description",
+];
+const SAFE_NUMERIC_KEYS = [
+	"max_tokens",
+	"maxTokens",
+	"token_limit",
+	"tokens_per_minute",
+	"token_count",
+	"rate_limit_tokens",
+	"TokenBudget",
+	"min-tokens",
+];
+const SAFE_CONTAINER_KEYS = [
+	"azure_deployment_config",
+	"models",
+	"fallback_regions",
+	"extra",
+	"settings",
+];
+
+type Style = "snake" | "camel" | "pascal" | "kebab" | "upper" | "upper-kebab";
+const STYLES: readonly Style[] = [
+	"snake",
+	"camel",
+	"pascal",
+	"kebab",
+	"upper",
+	"upper-kebab",
+];
+
+function styleKey(words: readonly string[], style: Style): string {
+	const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+	switch (style) {
+		case "snake":
+			return words.join("_");
+		case "kebab":
+			return words.join("-");
+		case "upper":
+			return words.join("_").toUpperCase();
+		case "upper-kebab":
+			return words.join("-").toUpperCase();
+		case "pascal":
+			return words.map(cap).join("");
+		case "camel":
+			return words.map((w, i) => (i === 0 ? w : cap(w))).join("");
+	}
+}
+
+type Generated = { input: unknown; expected: unknown };
+
+function generateMaskingCase(rng: () => number, sentinels: string[]) {
+	const pick = <T>(items: readonly T[]): T =>
+		items[Math.floor(rng() * items.length)] as T;
+	const sentinel = () => {
+		const value = `SENTINEL-${sentinels.length}-${Math.floor(rng() * 0xffffff).toString(16)}`;
+		sentinels.push(value);
+		return value;
+	};
+
+	const credentialKey = () =>
+		styleKey(
+			[
+				...pick(CREDENTIAL_PREFIXES),
+				...pick(CREDENTIAL_WORDS),
+				...pick(CREDENTIAL_SUFFIXES),
+			],
+			pick(STYLES),
+		);
+
+	const credentialValue = (): Generated => {
+		const roll = rng();
+		if (roll < 0.6) return { input: sentinel(), expected: MASKED };
+		if (roll < 0.7) return { input: null, expected: MASKED };
+		if (roll < 0.8) return { input: 12345, expected: MASKED };
+		if (roll < 0.85) return { input: true, expected: MASKED };
+		if (roll < 0.93) {
+			return {
+				input: { inner: sentinel(), list: [sentinel()] },
+				expected: MASKED,
+			};
+		}
+		return { input: [sentinel(), { v: sentinel() }], expected: MASKED };
+	};
+
+	const safeScalar = (): unknown => {
+		const roll = rng();
+		if (roll < 0.5) return `safe-${Math.floor(rng() * 1e6)}`;
+		if (roll < 0.65) return Math.floor(rng() * 1e6);
+		if (roll < 0.8) return rng() < 0.5;
+		return null;
+	};
+
+	const customHeaders = (): Generated => {
+		const name = pick(["Authorization", "x-api-key", "X-Custom", "cookie"]);
+		const shape = Math.floor(rng() * 3);
+		if (shape === 0) {
+			return { input: { [name]: sentinel() }, expected: { [name]: MASKED } };
+		}
+		if (shape === 1) {
+			return {
+				input: JSON.stringify({ [name]: sentinel() }),
+				expected: MASKED,
+			};
+		}
+		return {
+			input: [{ key: name, value: sentinel() }],
+			expected: [{ key: MASKED, value: MASKED }],
+		};
+	};
+
+	const generateObject = (depth: number): Generated => {
+		const input: Record<string, unknown> = {};
+		const expected: Record<string, unknown> = {};
+		const count = 2 + Math.floor(rng() * 5);
+		for (let i = 0; i < count; i++) {
+			const roll = rng();
+			if (roll < 0.4) {
+				const key = credentialKey();
+				if (key in input) continue;
+				const value = credentialValue();
+				input[key] = value.input;
+				expected[key] = value.expected;
+			} else if (roll < 0.6) {
+				const key = pick(SAFE_SCALAR_KEYS);
+				if (key in input) continue;
+				const value = safeScalar();
+				input[key] = value;
+				expected[key] = value;
+			} else if (roll < 0.64) {
+				const key = pick(SAFE_NUMERIC_KEYS);
+				if (key in input) continue;
+				const value = Math.floor(rng() * 1e6);
+				input[key] = value;
+				expected[key] = value;
+			} else if (roll < 0.68) {
+				const key = pick(["custom_headers"]);
+				if (key in input) continue;
+				const value = customHeaders();
+				input[key] = value.input;
+				expected[key] = value.expected;
+			} else if (depth > 0 && roll < 0.86) {
+				const key = pick(SAFE_CONTAINER_KEYS);
+				if (key in input) continue;
+				const child = generateObject(depth - 1);
+				input[key] = child.input;
+				expected[key] = child.expected;
+			} else if (depth > 0) {
+				const key = pick(SAFE_CONTAINER_KEYS);
+				if (key in input) continue;
+				const size = 1 + Math.floor(rng() * 3);
+				const children = Array.from({ length: size }, () =>
+					generateObject(depth - 1),
+				);
+				input[key] = children.map((child) => child.input);
+				expected[key] = children.map((child) => child.expected);
+			}
+		}
+		return { input, expected };
+	};
+
+	return generateObject(Math.floor(rng() * 5));
+}
+
+describe("credential masking corpus", () => {
+	it("masks every credential-named value and passes the rest through", async () => {
+		const rng = maskingRng(MASKING_SEED);
+		let currentConfig: unknown;
+		const integrations = callbacksForDomain("integrations", {
+			integrations: {
+				getIntegration: async () => ({
+					id: "int_1",
+					name: "Corpus",
+					slug: "corpus",
+					ai_provider_id: "openai",
+					status: "active",
+					organisation_id: "org_1",
+					configurations: currentConfig,
+				}),
+			},
+		}).get("get_integration");
+		const secretRefs = callbacksForDomain("secret-references", {
+			secretReferences: {
+				getSecretReference: async () => ({
+					...SECRET_REFERENCE,
+					auth_config: currentConfig,
+				}),
+			},
+		}).get("get_secret_reference");
+		assert.ok(integrations && secretRefs);
+
+		let sentinelCount = 0;
+		for (let i = 0; i < MASKING_CORPUS_SIZE; i++) {
+			const sentinels: string[] = [];
+			const { input, expected } = generateMaskingCase(rng, sentinels);
+			sentinelCount += sentinels.length;
+			currentConfig = input;
+
+			const integration = parseEnvelope(await integrations({ slug: "corpus" }));
+			const reference = parseEnvelope(
+				await secretRefs({ id: SECRET_REFERENCE.slug }),
+			);
+			for (const [label, output, masked] of [
+				["integration", integration.configurations, integration],
+				["secret reference", reference.auth_config, reference],
+			] as const) {
+				const serialized = JSON.stringify(masked);
+				for (const sentinel of sentinels) {
+					assert.ok(
+						!serialized.includes(sentinel),
+						`case ${i}: ${label} leaked ${sentinel}\ninput: ${JSON.stringify(input)}\noutput: ${JSON.stringify(output)}`,
+					);
+				}
+				assert.deepEqual(
+					output,
+					expected,
+					`case ${i}: ${label} output differs\ninput: ${JSON.stringify(input)}`,
+				);
+			}
+		}
+		assert.ok(sentinelCount > MASKING_CORPUS_SIZE, "corpus must carry secrets");
+	});
+});

@@ -43,12 +43,53 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next unreleased version
 
-- 0.16.13 is the published release. Work for the next version lands on
+- 0.16.15 is the published release. Work for the next version lands on
   `dev/0.16` and is recorded under the CHANGELOG's Unreleased section.
 - 0.17.0, on or after 2027-01-31: remove Clerk auth mode (deprecated in 0.16.10).
 - Carried over from 0.16.6 and already shipped: dependency updates (#207), the
   fail-closed security test module-loading fix (#226), and the prompt promotion
   fix that preserves `ai_model_id` and `finetune_id` (#227).
+
+## Completed 2026-12-12 (0.16.15)
+
+- Fixed credential masking in `get_integration` and `get_secret_reference`
+  (#289). Both tools now share one matcher in `src/lib/credential-redaction.ts`
+  that recurses into arrays, matches camelCase and kebab-case keys such as
+  `apiKey` and `x-api-key`, masks every leaf under `custom_headers`, and keeps
+  settings like `max_tokens` visible. A seeded corpus of 3000 nested configs
+  checks that no credential value reaches the output.
+- Published 0.16.15: annotated tag `v0.16.15` at
+  `28ab4e14b52e955a2433a6c9804a9337e6bebf3b` (`main`, promotion #293, prep #292,
+  and CodeQL on the PR ref showed 0 high or error alerts and two non-author
+  approvals), GitHub Release marked Latest, npm with SLSA provenance and
+  dist-tag `latest`, and the MCP Registry entry at 0.16.15 (`isLatest`). Release
+  workflow 48966267779 succeeded.
+- LobeHub was updated to 0.16.15 (226 tools). The Vercel production deploy
+  serves `28ab4e14`, and https://portkey.codeswhat.com/ shows "226 tools · 23
+  domains".
+- Docker catalog #5026 now pins `28ab4e14` (fork commit `0119ed14`). Upstream
+  review and catalog publication remain pending.
+- Glama was intentionally not synced for 0.16.15 and stays at 0.16.9. Next sync
+  is at 0.17.0. See `docs/DISTRIBUTION.md`.
+
+## Completed 2026-12-12 (0.16.14)
+
+- Fixed the private-host guard so every trailing dot is stripped before the
+  localhost check (#284), backed by a seeded private-host differential corpus.
+- Added the MT2 and MT3 hand guard-mutation tests (#278, #279).
+- Published 0.16.14: annotated tag `v0.16.14` at
+  `ce24552e8e9b189761e6d43d3be147104930a68d` (`main`, promotion #288, prep #287,
+  and CodeQL on the PR ref showed 0 high or error alerts and two non-author
+  approvals), GitHub Release marked Latest, npm with SLSA provenance and
+  dist-tag `latest`, and the MCP Registry entry at 0.16.14 (`isLatest`). Release
+  workflow 48960528635 succeeded.
+- LobeHub was updated to 0.16.14 (226 tools). The Vercel production deploy
+  serves `ce24552e`, and https://portkey.codeswhat.com/ shows "226 tools · 23
+  domains".
+- Docker catalog #5026 now pins `ce24552e` (fork commit `e8c50b91`). Upstream
+  review and catalog publication remain pending.
+- Glama was intentionally not synced for 0.16.14 and stays at 0.16.9. Next sync
+  is at 0.17.0. See `docs/DISTRIBUTION.md`.
 
 ## Completed 2026-12-12 (0.16.13)
 
@@ -469,7 +510,7 @@ for the side-by-side model).
 
 - Docker MCP Catalog: submitted as
   [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
-  refreshed to the 0.16.13 release commit `5feec623` (fork commit `ce934e84`,
+  refreshed to the 0.16.15 release commit `28ab4e14` (fork commit `0119ed14`,
   2026-12-12). Upstream maintainer review and catalog publication remain
   pending.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
