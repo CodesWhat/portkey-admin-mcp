@@ -11,6 +11,16 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.12] - 2026-12-12
+
+Hardens the DNS-rebinding guard used when `MCP_AUTH_MODE=none`, and publishes more input rules in tool schemas.
+
+### Fixed
+
+- HTTP Host validation now only accepts a plain host and optional port (1 to 65535). Before, a Host like `localhost:80@evil.test` passed the allow-list check even though its authority points at `evil.test`, and malformed ports such as `localhost:abc` or `localhost:` also got through. Found by a new seeded Host and Origin differential test.
+- Update tools that need at least one field now publish `minProperties` in their input schema, so clients validating against tools/list or the manifest reject an empty update the same way the server does.
+- `update_access_policy` and `update_egress_allowlist_entry` now advertise an open output record instead of an empty object, matching the upstream body they return.
+
 ## [0.16.11] - 2026-12-11
 
 Catches up with Portkey's OpenAPI at 46af672f. Adds 31 organisation admin tools in a new `organisation` domain (226 tools across 23 domains) and IP allowlists plus `reveal` on API keys. MCP clients should refresh `tools/list`.
@@ -1182,7 +1192,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.11...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.12...HEAD
+[0.16.12]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.11...v0.16.12
 [0.16.11]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.10...v0.16.11
 [0.16.10]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.9...v0.16.10
 [0.16.9]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.8...v0.16.9
