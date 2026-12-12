@@ -977,6 +977,16 @@ const SAFE_SCALAR_KEYS = [
 	"secret_reference_id",
 	"description",
 ];
+const SAFE_NUMERIC_KEYS = [
+	"max_tokens",
+	"maxTokens",
+	"token_limit",
+	"tokens_per_minute",
+	"token_count",
+	"rate_limit_tokens",
+	"TokenBudget",
+	"min-tokens",
+];
 const SAFE_CONTAINER_KEYS = [
 	"azure_deployment_config",
 	"models",
@@ -1091,6 +1101,12 @@ function generateMaskingCase(rng: () => number, sentinels: string[]) {
 				const key = pick(SAFE_SCALAR_KEYS);
 				if (key in input) continue;
 				const value = safeScalar();
+				input[key] = value;
+				expected[key] = value;
+			} else if (roll < 0.64) {
+				const key = pick(SAFE_NUMERIC_KEYS);
+				if (key in input) continue;
+				const value = Math.floor(rng() * 1e6);
 				input[key] = value;
 				expected[key] = value;
 			} else if (roll < 0.68) {
