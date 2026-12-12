@@ -226,18 +226,20 @@ export const EncryptionSettingsSchema = z.object({
 	key_arn: z.string().nullable(),
 	multi_region: z.boolean().nullable(),
 });
-export const UpdateEncryptionSettingsRequestSchema = z.object({
-	encryption_settings: z
-		.object({
-			region: z.string().min(1).describe("AWS region of the KMS key"),
-			key_arn: z.string().min(1).describe("ARN of the KMS key"),
-		})
-		.strict()
-		.nullable()
-		.describe(
-			"KMS envelope-encryption configuration, replaced as a whole (region and key_arn are both required). null clears it",
-		),
-});
+export const UpdateEncryptionSettingsRequestSchema = z
+	.object({
+		encryption_settings: z
+			.object({
+				region: z.string().min(1).describe("AWS region of the KMS key"),
+				key_arn: z.string().min(1).describe("ARN of the KMS key"),
+			})
+			.strict()
+			.nullable()
+			.describe(
+				"KMS envelope-encryption configuration, replaced as a whole (region and key_arn are both required). null clears it",
+			),
+	})
+	.strict();
 
 export const SECURITY_PERMISSION_FLAGS = [
 	"membersViewApiKeys",
@@ -460,7 +462,16 @@ export const JwtAuthSettingsSchema = z.object({
 		.object({ keys: z.array(z.record(z.string(), z.unknown())).optional() })
 		.nullable(),
 });
-const JWK_PRIVATE_MEMBERS = ["d", "p", "q", "dp", "dq", "qi"] as const;
+const JWK_PRIVATE_MEMBERS = [
+	"d",
+	"p",
+	"q",
+	"dp",
+	"dq",
+	"qi",
+	"oth",
+	"k",
+] as const;
 const InlineJwksSchema = z
 	.object({
 		keys: z
