@@ -16,11 +16,14 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+	assertResetCadenceExclusive,
 	buildRateLimits,
 	buildRateLimitsRpm,
 	buildUsageLimits,
 	buildUsageLimitsUpdate,
+	type ExistingUsageLimits,
 	mergeUsageLimitsUpdate,
+	type UsageLimitsParams,
 } from "../src/lib/limits.js";
 import { BaseService } from "../src/services/base.service.js";
 import { registerAuditTools } from "../src/tools/audit.tools.js";
@@ -267,6 +270,267 @@ describe("mergeUsageLimitsUpdate", () => {
 			await mergeUsageLimitsUpdate({ alert_threshold: 80 }, async () => null),
 			{ type: "cost", periodic_reset: "monthly", alert_threshold: 80 },
 		);
+	});
+});
+
+describe("usage-limit merge corpus (seeded)", () => {
+	const FIELDS = [
+		"type",
+		"credit_limit",
+		"alert_threshold",
+		"periodic_reset",
+		"periodic_reset_days",
+	] as const;
+	type Field = (typeof FIELDS)[number];
+	type Loose = Record<string, unknown>;
+
+	// mulberry32, so the corpus is identical on every run.
+	function makeRng(seed: number): () => number {
+		let a = seed >>> 0;
+		return () => {
+			a = (a + 0x6d2b79f5) >>> 0;
+			let t = a;
+			t = Math.imul(t ^ (t >>> 15), t | 1);
+			t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+	}
+
+	const VALUES: Record<Field, unknown[]> = {
+		type: ["cost", "tokens"],
+		credit_limit: [0, 1, 250],
+		alert_threshold: [0, 5, 80],
+		periodic_reset: ["monthly", "weekly"],
+		periodic_reset_days: [0, 7, 30],
+	};
+
+	// Fields a caller or the API may leave absent, undefined, null or zero.
+	function pick(rng: () => number, field: Field, existing: boolean): unknown {
+		const r = rng();
+		if (r < 0.3) return undefined;
+		if (r < 0.45 && field !== "type") return null;
+		const pool = VALUES[field].slice();
+		// Older responses carry non-enum cadence strings.
+		if (existing && field === "periodic_reset") pool.push("daily");
+		return pool[Math.floor(rng() * pool.length)];
+	}
+
+	const SERVER_ONLY: Loose = {
+		id: "lim-1",
+		next_usage_reset_at: "2026-12-01T00:00:00Z",
+		last_reset_at: "2026-11-01T00:00:00Z",
+		current_usage: 12.5,
+		status: "active",
+		workspace_id: "ws-1",
+		created_at: "2026-01-01T00:00:00Z",
+	};
+
+	function genSupplied(rng: () => number): Loose {
+		const params: Loose = {};
+		for (const f of FIELDS) {
+			const v = pick(rng, f, false);
+			if (v !== undefined) params[f] = v;
+		}
+		// The tool layer rejects both cadences, so the corpus never supplies both.
+		if (
+			params.periodic_reset !== undefined &&
+			params.periodic_reset_days !== undefined
+		) {
+			if (rng() < 0.5) delete params.periodic_reset;
+			else delete params.periodic_reset_days;
+		}
+		return params;
+	}
+
+	function genExisting(rng: () => number): Loose | null | undefined {
+		const r = rng();
+		if (r < 0.08) return null;
+		if (r < 0.14) return undefined;
+		const rec: Loose = rng() < 0.7 ? { ...SERVER_ONLY } : {};
+		const shape = rng();
+		for (const f of FIELDS) {
+			const v = pick(rng, f, true);
+			if (v !== undefined || rng() < 0.2) rec[f] = v;
+		}
+		// Bias toward the two real cadence shapes, plus the odd both-set record.
+		if (shape < 0.3) {
+			rec.periodic_reset = "monthly";
+			rec.periodic_reset_days = shape < 0.1 ? null : undefined;
+		} else if (shape < 0.6) {
+			rec.periodic_reset = shape < 0.4 ? null : undefined;
+			rec.periodic_reset_days = 30;
+		} else if (shape < 0.65) {
+			rec.periodic_reset = "weekly";
+			rec.periodic_reset_days = 14;
+		}
+		return rec;
+	}
+
+	function isSet(v: unknown): boolean {
+		return v !== undefined && v !== null;
+	}
+
+	// Independent statement of the rule, written from the documented contract.
+	function reference(
+		supplied: Loose | undefined,
+		existing: Loose | null | undefined,
+	): Loose | undefined {
+		if (supplied === undefined) return undefined;
+		const out: Loose = {};
+		if (existing) {
+			for (const f of FIELDS) {
+				if (existing[f] !== undefined) out[f] = existing[f];
+			}
+			if (supplied.periodic_reset !== undefined) {
+				delete out.periodic_reset_days;
+			} else if (supplied.periodic_reset_days !== undefined) {
+				delete out.periodic_reset;
+			} else if (isSet(existing.periodic_reset_days)) {
+				delete out.periodic_reset;
+			}
+		} else {
+			out.type = "cost";
+			if (supplied.periodic_reset_days === undefined) {
+				out.periodic_reset = "monthly";
+			}
+		}
+		for (const f of FIELDS) {
+			if (supplied[f] !== undefined) out[f] = supplied[f];
+		}
+		return out;
+	}
+
+	const CASES = 4000;
+
+	it("matches the reference and holds the invariants on every case", async () => {
+		const rng = makeRng(0xf26);
+		const started = Date.now();
+		let reads = 0;
+		let withExisting = 0;
+		let cadenceSwitches = 0;
+		let zeroes = 0;
+
+		for (let i = 0; i < CASES; i++) {
+			const params = genSupplied(rng);
+			const existing = genExisting(rng);
+			const label = `case ${i}: params=${JSON.stringify(params)} existing=${JSON.stringify(existing)}`;
+
+			assertResetCadenceExclusive(params as UsageLimitsParams);
+			const supplied = buildUsageLimitsUpdate(params as UsageLimitsParams);
+			const hasInput = Object.keys(params).length > 0;
+			assert.equal(supplied === undefined, !hasInput, label);
+			if (supplied) {
+				// Builder copies exactly what was supplied, zeros and nulls included.
+				assert.deepEqual(supplied, params, label);
+			}
+
+			let calls = 0;
+			const merged = await mergeUsageLimitsUpdate(supplied, async () => {
+				calls += 1;
+				return existing as ExistingUsageLimits | null | undefined;
+			});
+			reads += calls;
+			assert.equal(calls, hasInput ? 1 : 0, label);
+
+			// Output equals the reference.
+			assert.deepEqual(
+				merged,
+				reference(hasInput ? params : undefined, existing),
+				label,
+			);
+			if (merged === undefined) continue;
+
+			const out = merged as Loose;
+			// Never a server-only field or anything outside the five.
+			for (const key of Object.keys(out)) {
+				assert.ok(
+					(FIELDS as readonly string[]).includes(key),
+					`${label} key=${key}`,
+				);
+			}
+			for (const [key, value] of Object.entries(out)) {
+				assert.notEqual(value, undefined, `${label} ${key} sent as undefined`);
+			}
+			// Never both cadences at once.
+			assert.ok(
+				!(isSet(out.periodic_reset) && isSet(out.periodic_reset_days)),
+				`${label} sent both cadences`,
+			);
+			// Supplied fields always win, zero included.
+			for (const f of FIELDS) {
+				if (params[f] !== undefined) {
+					assert.strictEqual(out[f], params[f], `${label} supplied ${f}`);
+					if (params[f] === 0) zeroes += 1;
+				}
+			}
+			// Unsupplied non-cadence fields come from the existing record or the defaults.
+			for (const f of ["type", "credit_limit", "alert_threshold"] as const) {
+				if (params[f] !== undefined) continue;
+				if (existing) {
+					assert.strictEqual(out[f], existing[f], `${label} kept ${f}`);
+				} else if (f === "type") {
+					assert.strictEqual(out.type, "cost", label);
+				} else {
+					assert.equal(f in out, false, `${label} invented ${f}`);
+				}
+			}
+			// An unsupplied cadence field changes only through the cadence switch.
+			if (existing) {
+				withExisting += 1;
+				for (const f of ["periodic_reset", "periodic_reset_days"] as const) {
+					if (params[f] !== undefined) continue;
+					const other =
+						f === "periodic_reset" ? "periodic_reset_days" : "periodic_reset";
+					if (out[f] === existing[f]) continue;
+					const cleared = !(f in out) && existing[f] !== undefined;
+					const inheritedOtherWins =
+						f === "periodic_reset" && isSet(existing[other]);
+					assert.ok(
+						cleared && (params[other] !== undefined || inheritedOtherWins),
+						`${label} ${f} changed without a cadence switch`,
+					);
+					cadenceSwitches += 1;
+				}
+			} else {
+				// No record yet: create defaults, but no monthly beside custom days.
+				const expectedReset =
+					params.periodic_reset !== undefined
+						? params.periodic_reset
+						: params.periodic_reset_days !== undefined
+							? undefined
+							: "monthly";
+				assert.strictEqual(out.periodic_reset, expectedReset, label);
+			}
+		}
+
+		// Sanity: the corpus really exercised the interesting shapes.
+		assert.ok(reads > CASES * 0.8, `reads=${reads}`);
+		assert.ok(withExisting > CASES * 0.6, `withExisting=${withExisting}`);
+		assert.ok(cadenceSwitches > 200, `cadenceSwitches=${cadenceSwitches}`);
+		assert.ok(zeroes > 200, `zeroes=${zeroes}`);
+		const elapsed = Date.now() - started;
+		assert.ok(elapsed < 20000, `corpus took ${elapsed}ms`);
+	});
+
+	it("buildUsageLimits keeps zeroes and defaults the cadence only when none is given", () => {
+		const rng = makeRng(0x6c1);
+		for (let i = 0; i < CASES; i++) {
+			const params = genSupplied(rng);
+			const label = `case ${i}: params=${JSON.stringify(params)}`;
+			const built = buildUsageLimits(params as UsageLimitsParams);
+			if (Object.keys(params).length === 0) {
+				assert.equal(built, undefined, label);
+				continue;
+			}
+			const expected: Loose = { type: "cost" };
+			if (params.periodic_reset_days === undefined) {
+				expected.periodic_reset = "monthly";
+			}
+			for (const f of FIELDS) {
+				if (params[f] !== undefined) expected[f] = params[f];
+			}
+			assert.deepEqual(built, expected, label);
+		}
 	});
 });
 
