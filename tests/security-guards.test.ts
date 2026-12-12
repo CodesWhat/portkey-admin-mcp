@@ -648,18 +648,35 @@ describe("Redis rate-limit store guards", () => {
 			await new Promise((resolve) => setTimeout(resolve, 40));
 			return [1, 0];
 		};
+		const originalSetTimeout = globalThis.setTimeout;
+		const commandTimers: unknown[] = [];
+		const schedule = mock.method(
+			globalThis,
+			"setTimeout",
+			(callback: () => void, delay?: number) => {
+				const handle = originalSetTimeout(callback, delay);
+				if (delay === 5_000) commandTimers.push(handle);
+				return handle;
+			},
+		);
 		const clear = mock.method(globalThis, "clearTimeout");
-		const result = await security.consumeRedisRateLimitToken(client, {
-			key: "k",
-			maxTokens: 1,
-			windowMs: 1000,
-			refillRate: 1,
-			now: 1,
-		});
+		let result: unknown;
+		try {
+			result = await security.consumeRedisRateLimitToken(client, {
+				key: "k",
+				maxTokens: 1,
+				windowMs: 1000,
+				refillRate: 1,
+				now: 1,
+			});
+		} finally {
+			schedule.mock.restore();
+		}
 		assert.deepEqual(result, { allowed: true });
+		assert.equal(commandTimers.length, 1, "one command timer is scheduled");
 		assert.ok(
-			clear.mock.calls.some((call) => call.arguments[0] !== undefined),
-			"the timeout handle should be cleared",
+			clear.mock.calls.some((call) => call.arguments[0] === commandTimers[0]),
+			"the command timer handle should be cleared",
 		);
 	});
 
@@ -706,7 +723,11 @@ describe("Redis rate-limit store guards", () => {
 		const client = createFakeRedisClient({ connectDelayMs: 30 });
 		redisFactory = () => client;
 		const pending = hit(security.rateLimitMiddleware);
+		const deadline = Date.now() + 2_000;
 		while (client.connectCalls === 0) {
+			if (Date.now() > deadline) {
+				assert.fail("the rate limiter never attempted to connect");
+			}
 			await new Promise((resolve) => setImmediate(resolve));
 		}
 		await security.closeRateLimitStore();
