@@ -11,7 +11,7 @@ interface DerivationNote {
 	members: readonly string[];
 	/** Subject used while every member is still documentation-derived. */
 	subject: string;
-	/** Rest of the sentence, with {is} and {was} agreeing with the subject. */
+	/** Rest of the sentence, with {is}, {was} and {remain} agreeing with the subject. */
 	predicate: string;
 }
 
@@ -27,7 +27,7 @@ const ANALYTICS_CLAUSE: DerivationNote = {
 		"usage-limit-entities-list",
 	],
 	subject: "analytics and usage-limit-entity fixtures",
-	predicate: "remain documentation-derived",
+	predicate: "{remain} documentation-derived",
 };
 
 const DERIVATION_NOTES: readonly DerivationNote[] = [
@@ -141,7 +141,8 @@ function sentence(
 	const plural = remaining.length > 1;
 	const predicate = note.predicate
 		.replaceAll("{is}", plural ? "are" : "is")
-		.replaceAll("{was}", plural ? "were" : "was");
+		.replaceAll("{was}", plural ? "were" : "was")
+		.replaceAll("{remain}", plural ? "remain" : "remains");
 	return `${subject} ${predicate}`;
 }
 

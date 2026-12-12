@@ -690,9 +690,10 @@ describe("Contract: fixtures manifest", () => {
 		const derived = manifest.documentationDerivedFixtures ?? [];
 		assert.equal(manifest.liveCaptureStatus, buildLiveCaptureStatus(derived));
 
-		const withoutJwt = buildLiveCaptureStatus(
-			derived.filter((name) => name !== "organisation-jwt-settings-get"),
-		);
+		const withoutJwt = buildLiveCaptureStatus([
+			"organisation-auth-settings-get",
+			"organisation-scim-settings-get",
+		]);
 		assert.match(withoutJwt, /The organisation-auth-settings-get fixture is /);
 		assert.ok(!withoutJwt.includes("organisation-jwt-settings"));
 
@@ -701,6 +702,20 @@ describe("Contract: fixtures manifest", () => {
 		);
 		assert.ok(!withoutAuditLogs.includes("audit-logs-list"));
 		assert.ok(withoutAuditLogs.includes("403"));
+
+		const oneAnalytics = buildLiveCaptureStatus(["analytics-cache-summary"]);
+		assert.match(
+			oneAnalytics,
+			/while analytics-cache-summary fixture remains documentation-derived\./,
+		);
+		const twoAnalytics = buildLiveCaptureStatus([
+			"analytics-cache-summary",
+			"analytics-providers-group",
+		]);
+		assert.match(
+			twoAnalytics,
+			/while analytics-cache-summary and analytics-providers-group fixtures remain documentation-derived\./,
+		);
 	});
 
 	it("records permission-blocked captures explicitly", () => {

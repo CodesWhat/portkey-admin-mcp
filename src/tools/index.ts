@@ -737,6 +737,7 @@ const TOOL_INPUT_SCHEMA_PATCHES: Record<string, InputSchemaPatch> = {
 	update_scim_settings: requireOneInputField,
 	update_auth_domain: requireProperties(2),
 	verify_auth_domain: requireProperties(2),
+	update_egress_allowlist_entry: requireProperties(2),
 };
 
 type JsonSchemaConverter = (options: unknown) => Record<string, unknown>;

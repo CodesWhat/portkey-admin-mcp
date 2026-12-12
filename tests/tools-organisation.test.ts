@@ -902,7 +902,9 @@ describe("published input schemas carry the presence rules", () => {
 		Map<string, Record<string, unknown>>
 	> {
 		process.env.PORTKEY_API_KEY ??= "test-key-input-schemas";
-		const { server } = createMcpServer({ toolDomains: ["organisation"] });
+		const { server } = createMcpServer({
+			toolDomains: ["organisation", "egress-allowlist"],
+		});
 		const client = new Client({ name: "input-schema-test", version: "1.0.0" });
 		const [clientTransport, serverTransport] =
 			InMemoryTransport.createLinkedPair();
@@ -935,6 +937,7 @@ describe("published input schemas carry the presence rules", () => {
 			["update_scim_settings", 1],
 			["update_auth_domain", 2],
 			["verify_auth_domain", 2],
+			["update_egress_allowlist_entry", 2],
 		];
 		for (const [name, minProperties] of expected) {
 			const schema = schemas.get(name);
