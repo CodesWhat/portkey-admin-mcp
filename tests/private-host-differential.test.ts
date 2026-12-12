@@ -84,7 +84,7 @@ function oracleIsPrivate(hostname: string): boolean {
 	if (family === 6) {
 		return ORACLE.check(host, "ipv6");
 	}
-	const name = host.replace(/\.$/, "");
+	const name = host.replace(/\.+$/, "");
 	return name === "localhost" || name.endsWith(".localhost");
 }
 
@@ -296,6 +296,8 @@ const FIXED_PUBLIC = [
 const FIXED_PRIVATE = [
 	"localhost",
 	"localhost.",
+	"localhost..",
+	"a.localhost...",
 	"a.localhost",
 	"a.localhost.",
 	"LOCALHOST.",

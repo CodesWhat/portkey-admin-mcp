@@ -121,7 +121,7 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
 		.trim()
 		.toLowerCase()
 		.replace(/^\[|\]$/g, "")
-		.replace(/\.$/, "");
+		.replace(/\.+$/, "");
 	if (host === "localhost" || host.endsWith(".localhost")) {
 		return true;
 	}
