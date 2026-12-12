@@ -1201,3 +1201,606 @@ describe("clerk auth mode deprecation warning", () => {
 		assert.equal(lines.length, 0);
 	});
 });
+
+// ---------------------------------------------------------------------------
+// Seeded corpus: Clerk claim decoding and bearer header parsing (FZ5)
+//
+// A fixed-seed PRNG drives a few thousand generated claim payloads and
+// Authorization headers through the exported entry points. An independent
+// reference, written from the documented session token v2 rules, says what
+// each input may grant. The implementation may be stricter than the reference
+// (subset) but must never grant a permission, role or organization the
+// reference doesn't. Where the reference is confident, the two must be equal.
+// ---------------------------------------------------------------------------
+
+function mulberry32(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let t = state;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+class Rng {
+	private readonly raw: () => number;
+	constructor(seed: number) {
+		this.raw = mulberry32(seed);
+	}
+	chance(p: number): boolean {
+		return this.raw() < p;
+	}
+	int(maxExclusive: number): number {
+		return Math.floor(this.raw() * maxExclusive);
+	}
+	pick<T>(items: readonly T[]): T {
+		return items[this.int(items.length)] as T;
+	}
+}
+
+// Reference decoder. Rules, from Clerk's session token v2 documentation
+// (https://clerk.com/docs/guides/sessions/session-tokens) and jwtPayloadParser:
+//  - v === 2 tokens carry the org in `o` ({ id, rol, per, fpm, slg }); flat
+//    org_* claims are v1 only and are ignored on v2.
+//  - `fea` lists `<scope>:<feature>`; a feature is organization-scoped when
+//    its scope is o, ou or uo. User-only (`u`) features have no org mask.
+//  - `o.per` lists permission names; `o.fpm` holds one decimal bitmask per
+//    org-scoped feature, in `fea` order. Bit i of a feature's mask grants
+//    `org:<feature>:<per[i]>`. A mask that isn't plain decimal skips only its
+//    own feature, and a missing mask grants nothing.
+//  - `o.rol` becomes the role `org:<rol>`. Top-level `roles` and `permissions`
+//    arrays are custom template claims and add to the decoded ones.
+//  - Masks are read as arbitrary-width integers. Clerk's own parser uses JS
+//    32-bit ops, so masks at or above 2^32 are flagged unconfident.
+const REF_ORG_SCOPES = new Set(["o", "ou", "uo"]);
+
+interface Reference {
+	subject: string | undefined;
+	organizationId: string | undefined;
+	roles: Set<string>;
+	permissions: Set<string>;
+	confident: boolean;
+}
+
+function refText(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	const text = value.trim();
+	return text === "" ? undefined : text;
+}
+
+function refTextList(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	const out: string[] = [];
+	for (const item of value) {
+		const text = refText(item);
+		if (text !== undefined) out.push(text);
+	}
+	return out;
+}
+
+function refIsDecimal(text: string): boolean {
+	if (text.length === 0) return false;
+	for (const ch of text) {
+		if (ch < "0" || ch > "9") return false;
+	}
+	return true;
+}
+
+function refCompactPermissions(
+	fea: unknown,
+	per: unknown,
+	fpm: unknown,
+): { granted: string[]; confident: boolean } {
+	if (
+		typeof fea !== "string" ||
+		typeof per !== "string" ||
+		typeof fpm !== "string"
+	) {
+		return { granted: [], confident: true };
+	}
+	const orgFeatures: string[] = [];
+	for (const rawEntry of fea.split(",")) {
+		const entry = rawEntry.trim();
+		const at = entry.indexOf(":");
+		if (at < 0) {
+			// Malformed feature list: the reference isn't sure how Clerk would
+			// treat it, so only the "no over-grant" half is asserted.
+			return { granted: [], confident: false };
+		}
+		if (REF_ORG_SCOPES.has(entry.slice(0, at))) {
+			orgFeatures.push(entry.slice(at + 1));
+		}
+	}
+	const names = per.split(",").map((name) => name.trim());
+	const masks = fpm.split(",").map((mask) => mask.trim());
+	let confident = true;
+	const granted: string[] = [];
+	orgFeatures.forEach((feature, featureIndex) => {
+		const mask = masks[featureIndex];
+		if (feature === "" || mask === undefined || !refIsDecimal(mask)) return;
+		const value = BigInt(mask);
+		if (value >= 2n ** 32n) confident = false;
+		names.forEach((name, bit) => {
+			if (name !== "" && (value / 2n ** BigInt(bit)) % 2n === 1n) {
+				granted.push(`org:${feature}:${name}`);
+			}
+		});
+	});
+	return { granted, confident };
+}
+
+function referenceDecode(claims: Record<string, unknown>): Reference {
+	const subject = refText(claims.sub);
+	const roles = new Set<string>();
+	const permissions = new Set<string>();
+	let organizationId: string | undefined;
+	let confident = true;
+	if (claims.v === 2) {
+		const org =
+			typeof claims.o === "object" &&
+			claims.o !== null &&
+			!Array.isArray(claims.o)
+				? (claims.o as Record<string, unknown>)
+				: {};
+		organizationId = refText(org.id);
+		const rol = refText(org.rol);
+		if (rol !== undefined) roles.add(`org:${rol}`);
+		const compact = refCompactPermissions(claims.fea, org.per, org.fpm);
+		confident = compact.confident;
+		for (const granted of compact.granted) permissions.add(granted);
+	} else {
+		organizationId = refText(claims.org_id);
+		const role = refText(claims.org_role);
+		if (role !== undefined) roles.add(role);
+		for (const p of refTextList(claims.org_permissions)) permissions.add(p);
+	}
+	for (const role of refTextList(claims.roles)) roles.add(role);
+	for (const p of refTextList(claims.permissions)) permissions.add(p);
+	return { subject, organizationId, roles, permissions, confident };
+}
+
+function referenceAuthorizes(
+	ref: Reference,
+	config: {
+		allowedSubjects?: string[];
+		allowedOrganizationIds?: string[];
+		allowedRoles?: string[];
+		requiredPermissions?: string[];
+	},
+): boolean {
+	if (ref.subject === undefined) return false;
+	if (config.allowedSubjects && !config.allowedSubjects.includes(ref.subject)) {
+		return false;
+	}
+	if (config.allowedOrganizationIds) {
+		if (
+			ref.organizationId === undefined ||
+			!config.allowedOrganizationIds.includes(ref.organizationId)
+		) {
+			return false;
+		}
+	}
+	if (config.allowedRoles) {
+		if (!config.allowedRoles.some((role) => ref.roles.has(role))) return false;
+	}
+	if (config.requiredPermissions) {
+		if (!config.requiredPermissions.every((p) => ref.permissions.has(p))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+const CORPUS_FEATURES = [
+	"billing",
+	"team",
+	"reports",
+	"",
+	"  spaced ",
+	"billing",
+];
+const CORPUS_PERMS = ["read", "write", "manage", "", " pad ", "read"];
+const CORPUS_SCOPES = ["o", "u", "ou", "uo", "", "x", "O", "oo", " o"];
+const CORPUS_MASKS = [
+	"-1",
+	"1.5",
+	"abc",
+	"",
+	"0x1",
+	"+1",
+	"1e3",
+	"4294967296",
+	"1099511627776",
+	"18446744073709551616",
+	"4294967295",
+	"007",
+	" 3 ",
+	"٣",
+];
+const CORPUS_JUNK: unknown[] = [
+	0,
+	7,
+	true,
+	null,
+	[],
+	["o:billing"],
+	{},
+	{ a: 1 },
+	"",
+	"   ",
+];
+
+function junkOr(rng: Rng, value: unknown, junkRate: number): unknown {
+	return rng.chance(junkRate) ? rng.pick(CORPUS_JUNK) : value;
+}
+
+function genOrgFeatureCount(entries: string[]): number {
+	return entries.filter((entry) => {
+		const scope = entry.trim().split(":")[0] ?? "";
+		return scope === "o" || scope === "ou" || scope === "uo";
+	}).length;
+}
+
+function genFlatList(rng: Rng): unknown {
+	if (rng.chance(0.4)) return undefined;
+	if (rng.chance(0.1)) return rng.pick(CORPUS_JUNK);
+	const out: unknown[] = [];
+	for (let i = rng.int(4); i > 0; i--) {
+		out.push(
+			rng.pick([
+				"org:billing:read",
+				"org:team:write",
+				"org:admin",
+				" org:billing:read ",
+				"",
+				"  ",
+				7,
+				null,
+				["org:billing:read"],
+			]),
+		);
+	}
+	return out;
+}
+
+function genClaims(rng: Rng): Record<string, unknown> {
+	const claims: Record<string, unknown> = {};
+	if (!rng.chance(0.03)) {
+		claims.sub = junkOr(rng, rng.pick(["user_a", "user_b", " user_a "]), 0.04);
+	}
+	const v = rng.pick([2, 2, 2, 2, 2, 1, 1, undefined, "2", 3, null]);
+	if (v !== undefined) claims.v = v;
+
+	const entries: string[] = [];
+	for (let i = rng.int(5); i > 0; i--) {
+		const scope = rng.pick(CORPUS_SCOPES);
+		const name = rng.pick(CORPUS_FEATURES);
+		entries.push(
+			rng.chance(0.04)
+				? name
+				: `${scope}:${name}`.replace(/^/, rng.chance(0.1) ? " " : ""),
+		);
+	}
+	const orgCount = genOrgFeatureCount(entries);
+
+	const permNames: string[] = [];
+	for (let i = rng.int(6); i > 0; i--) permNames.push(rng.pick(CORPUS_PERMS));
+
+	let maskCount = orgCount;
+	if (rng.chance(0.2))
+		maskCount = Math.max(0, maskCount + rng.pick([-2, -1, 1, 2]));
+	const masks: string[] = [];
+	for (let i = 0; i < maskCount; i++) {
+		masks.push(
+			rng.chance(0.15)
+				? rng.pick(CORPUS_MASKS)
+				: String(rng.int(2 ** Math.max(1, permNames.length))),
+		);
+	}
+
+	const joiner = (items: string[]) => items.join(rng.chance(0.1) ? " , " : ",");
+	const org: Record<string, unknown> = {};
+	if (!rng.chance(0.1))
+		org.id = junkOr(rng, rng.pick(["org_a", "org_b", " org_a "]), 0.08);
+	if (!rng.chance(0.2))
+		org.rol = junkOr(rng, rng.pick(["admin", "member", " admin "]), 0.1);
+	if (rng.chance(0.5)) org.slg = rng.pick(["acme", "org_zzz", 5]);
+	if (!rng.chance(0.06)) org.per = junkOr(rng, joiner(permNames), 0.06);
+	if (!rng.chance(0.08)) org.fpm = junkOr(rng, joiner(masks), 0.06);
+	claims.o = rng.chance(0.05) ? rng.pick(CORPUS_JUNK) : org;
+	if (!rng.chance(0.05)) claims.fea = junkOr(rng, joiner(entries), 0.06);
+
+	if (rng.chance(0.35)) claims.org_id = rng.pick(["org_a", "org_b", 5]);
+	if (rng.chance(0.35))
+		claims.org_role = rng.pick(["org:admin", "org:member", 5]);
+	const flatPerms = genFlatList(rng);
+	if (flatPerms !== undefined) claims.org_permissions = flatPerms;
+	const roles = genFlatList(rng);
+	if (roles !== undefined) claims.roles = roles;
+	const permissions = genFlatList(rng);
+	if (permissions !== undefined) claims.permissions = permissions;
+	return claims;
+}
+
+function genPolicyList(
+	rng: Rng,
+	pool: readonly string[],
+): string[] | undefined {
+	if (rng.chance(0.45)) return undefined;
+	if (rng.chance(0.08)) return [];
+	const out: string[] = [];
+	for (let i = 1 + rng.int(2); i > 0; i--) out.push(rng.pick(pool));
+	return out;
+}
+
+const CORPUS_ISSUER = "https://clerk.example.com";
+const CLAIM_CORPUS_SIZE = 4000;
+const POLICY_CORPUS_SIZE = 4000;
+
+describe("seeded corpus: clerk claim decoding against the reference", () => {
+	it("never grants a permission, role or organization the reference doesn't", () => {
+		const rng = new Rng(0xc1e4f25);
+		const policy = { mode: "clerk" as const, issuer: CORPUS_ISSUER };
+		let granting = 0;
+		let compactGrants = 0;
+		let confident = 0;
+		let rejected = 0;
+		for (let i = 0; i < CLAIM_CORPUS_SIZE; i++) {
+			const claims = genClaims(rng);
+			const label = `#${i} ${JSON.stringify(claims)}`;
+			const ref = referenceDecode(claims);
+			let principal: ReturnType<typeof authorizeClerkClaims>;
+			try {
+				principal = authorizeClerkClaims(claims, policy);
+			} catch {
+				rejected++;
+				assert.equal(
+					ref.subject,
+					undefined,
+					`rejected with a subject ${label}`,
+				);
+				continue;
+			}
+			assert.notEqual(
+				ref.subject,
+				undefined,
+				`accepted without subject ${label}`,
+			);
+			assert.equal(principal.subject, ref.subject, label);
+			if (principal.organizationId !== undefined) {
+				assert.equal(principal.organizationId, ref.organizationId, label);
+			}
+			for (const role of principal.roles) {
+				assert.ok(ref.roles.has(role), `over-granted role ${role} ${label}`);
+			}
+			for (const permission of principal.permissions) {
+				assert.ok(
+					ref.permissions.has(permission),
+					`over-granted permission ${permission} ${label}`,
+				);
+			}
+			if (ref.confident) {
+				confident++;
+				assert.equal(principal.organizationId, ref.organizationId, label);
+				assert.deepEqual(
+					[...principal.roles].sort(),
+					[...ref.roles].sort(),
+					label,
+				);
+				assert.deepEqual(
+					[...principal.permissions].sort(),
+					[...ref.permissions].sort(),
+					label,
+				);
+			}
+			if (principal.permissions.length > 0) granting++;
+			if (principal.permissions.some((p) => p.split(":").length === 3)) {
+				compactGrants++;
+			}
+		}
+		// Guard against a vacuous corpus.
+		assert.ok(
+			rejected > 20 && rejected < CLAIM_CORPUS_SIZE / 4,
+			`rejected ${rejected}`,
+		);
+		assert.ok(granting > 1000, `granting ${granting}`);
+		assert.ok(compactGrants > 800, `compactGrants ${compactGrants}`);
+		assert.ok(confident > 2500, `confident ${confident}`);
+	});
+
+	it("never authorizes a principal the reference would reject", () => {
+		const rng = new Rng(0x5eed0a7);
+		let authorized = 0;
+		let denied = 0;
+		for (let i = 0; i < POLICY_CORPUS_SIZE; i++) {
+			const claims = genClaims(rng);
+			const config = {
+				mode: "clerk" as const,
+				issuer: CORPUS_ISSUER,
+				allowedSubjects: genPolicyList(rng, ["user_a", "user_b"]),
+				allowedOrganizationIds: genPolicyList(rng, ["org_a", "org_b"]),
+				allowedRoles: genPolicyList(rng, ["org:admin", "org:member", "admin"]),
+				requiredPermissions: genPolicyList(rng, [
+					"org:billing:read",
+					"org:billing:write",
+					"org:team:read",
+					"org:team:manage",
+					"org:reports:read",
+				]),
+			};
+			const label = `#${i} ${JSON.stringify({ claims, config })}`;
+			const ref = referenceDecode(claims);
+			const expected = referenceAuthorizes(ref, config);
+			let actual = true;
+			try {
+				authorizeClerkClaims(claims, config);
+			} catch {
+				actual = false;
+			}
+			if (actual) {
+				assert.ok(expected, `authorized what the reference rejects ${label}`);
+				authorized++;
+			} else {
+				denied++;
+			}
+			if (ref.confident) {
+				assert.equal(actual, expected, label);
+			}
+		}
+		assert.ok(authorized > 200, `authorized ${authorized}`);
+		assert.ok(denied > 200, `denied ${denied}`);
+	});
+});
+
+const CORPUS_SECRET = "expected-secret-token";
+const HEADER_CORPUS_SIZE = 4000;
+const REF_WS =
+	"[ \\t\\n\\v\\f\\r\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]";
+const REF_HEADER = new RegExp(
+	`^${REF_WS}*([^ \\t\\n\\v\\f\\r\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+)${REF_WS}+([^ \\t\\n\\v\\f\\r\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+)${REF_WS}*$`,
+);
+
+// A header may reach next() only when it is exactly two whitespace separated
+// words: the scheme "bearer" in any case, then the configured secret verbatim.
+function referenceAcceptsHeader(header: unknown): boolean {
+	if (typeof header !== "string") return false;
+	const match = REF_HEADER.exec(header);
+	return (
+		match !== null &&
+		match[1]?.toLowerCase() === "bearer" &&
+		match[2] === CORPUS_SECRET
+	);
+}
+
+function genHeader(rng: Rng): unknown {
+	const shape = rng.int(20);
+	if (shape === 0)
+		return rng.pick([undefined, "", " ", "\t", "\u0000", 5, null, {}]);
+	const scheme = rng.pick([
+		"Bearer",
+		"Bearer",
+		"bearer",
+		"BEARER",
+		"bEaReR",
+		"Basic",
+		"Token",
+		"Digest",
+		"Bearer:",
+		"Bearerx",
+		"xBearer",
+		"Bear er",
+		"",
+	]);
+	const sep = rng.pick([
+		" ",
+		" ",
+		"  ",
+		"\t",
+		" \t ",
+		"",
+		" ",
+		" ",
+		"\v",
+		"\f",
+		"\r\n",
+		",",
+		"=",
+	]);
+	const token = rng.pick([
+		CORPUS_SECRET,
+		CORPUS_SECRET,
+		CORPUS_SECRET,
+		CORPUS_SECRET.toUpperCase(),
+		`${CORPUS_SECRET}x`,
+		CORPUS_SECRET.slice(1),
+		"",
+		`${CORPUS_SECRET} ${CORPUS_SECRET}`,
+		`${CORPUS_SECRET},`,
+		`"${CORPUS_SECRET}"`,
+		`${CORPUS_SECRET}\u0000`,
+		`\u0000${CORPUS_SECRET}`,
+		`${CORPUS_SECRET}\u007f`,
+		`${CORPUS_SECRET} `,
+		"A".repeat(100_000),
+		CORPUS_SECRET.repeat(300),
+		`${CORPUS_SECRET}\r\nX-Evil: 1`,
+		`${CORPUS_SECRET}​`,
+	]);
+	const extra = rng.chance(0.2)
+		? rng.pick([" extra", `\t${CORPUS_SECRET}`, " ", ",", " Bearer x"])
+		: "";
+	const lead = rng.chance(0.2) ? rng.pick([" ", "\t", "\n", "  "]) : "";
+	const trail = rng.chance(0.2) ? rng.pick([" ", "\t", "\n", " "]) : "";
+	const header = `${lead}${scheme}${sep}${token}${extra}${trail}`;
+	if (rng.chance(0.08)) return [header];
+	if (rng.chance(0.08)) return [header, header];
+	if (rng.chance(0.04)) return [];
+	return header;
+}
+
+describe("seeded corpus: bearer Authorization header parsing", () => {
+	it("never reaches next() for a malformed header", async () => {
+		process.env.MCP_AUTH_MODE = "bearer";
+		process.env.MCP_AUTH_TOKEN = CORPUS_SECRET;
+		resetHttpAuthStateForTest();
+		// Every rejection logs a warning; keep thousands of lines out of the run.
+		mock.method(process.stderr, "write", () => true);
+		try {
+			const rng = new Rng(0xbea4e45);
+			let accepted = 0;
+			let rejected = 0;
+			for (let i = 0; i < HEADER_CORPUS_SIZE; i++) {
+				const header = genHeader(rng);
+				const label = `#${i} ${JSON.stringify(header)?.slice(0, 120)}`;
+				const state: { nextCalled: boolean; statusCode?: number } = {
+					nextCalled: false,
+				};
+				const res = {
+					locals: {} as Record<string, unknown>,
+					status(code: number) {
+						state.statusCode = code;
+						return res;
+					},
+					json() {
+						return res;
+					},
+				};
+				const req = {
+					path: "/mcp",
+					method: "POST",
+					headers: header === undefined ? {} : { authorization: header },
+				};
+				try {
+					await mcpAuthMiddleware(req as never, res as never, () => {
+						state.nextCalled = true;
+					});
+				} catch {
+					// A rejected promise (a header Node itself never delivers) still
+					// must not have admitted the request.
+				}
+				if (state.nextCalled) {
+					accepted++;
+					assert.ok(referenceAcceptsHeader(header), `admitted ${label}`);
+				} else {
+					rejected++;
+					assert.equal(res.locals.authPrincipal, undefined, label);
+				}
+				if (referenceAcceptsHeader(header)) {
+					assert.equal(
+						state.nextCalled,
+						true,
+						`refused a valid header ${label}`,
+					);
+				}
+			}
+			assert.ok(accepted > 100, `accepted ${accepted}`);
+			assert.ok(rejected > 2000, `rejected ${rejected}`);
+		} finally {
+			mock.restoreAll();
+			resetEnv();
+			resetHttpAuthStateForTest();
+		}
+	});
+});
