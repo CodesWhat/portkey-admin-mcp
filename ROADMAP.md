@@ -43,12 +43,29 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next unreleased version
 
-- 0.16.10 is the published release. Work for the next version lands on
+- 0.16.11 is the published release. Work for the next version lands on
   `dev/0.16` and is recorded under the CHANGELOG's Unreleased section.
 - 0.17.0, on or after 2027-01-31: remove Clerk auth mode (deprecated in 0.16.10).
 - Carried over from 0.16.6 and already shipped: dependency updates (#207), the
   fail-closed security test module-loading fix (#226), and the prompt promotion
   fix that preserves `ai_model_id` and `finetune_id` (#227).
+
+## Completed 2026-12-12 (0.16.11)
+
+- Published 0.16.11: annotated tag `v0.16.11` at
+  `2094fccd41e060aed951d2451cdc7471ce137233` (`main`, promotion #270, merged
+  after prep #269 merged origin/main into dev, and CodeQL on the PR ref showed 0
+  high or error alerts and two non-author approvals), GitHub Release marked
+  Latest, npm with SLSA provenance and dist-tag `latest`, and the MCP Registry
+  entry at 0.16.11 (`isLatest`). Release workflow 48906912406 succeeded.
+- LobeHub was updated to 0.16.11 (226 tools). The Vercel production deploy
+  serves `2094fccd`, and https://portkey.codeswhat.com/ shows "226 tools · 23
+  domains".
+- Docker catalog #5026 now pins `2094fccd` (fork commit `f16712da`). Upstream
+  review and catalog publication remain pending.
+- Glama was intentionally not synced for 0.16.11 and stays at 0.16.9. Policy
+  (maintainer decision 2026-11-27): Glama is synced only on the last release of
+  a run, next at 0.17.0. See `docs/DISTRIBUTION.md`.
 
 ## Completed 2026-11-27 (0.16.10)
 
@@ -412,8 +429,8 @@ for the side-by-side model).
 
 - Docker MCP Catalog: submitted as
   [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
-  refreshed to the 0.16.10 release commit `9054f62a` (fork commit `2616d15e`,
-  2026-11-27). Upstream maintainer review and catalog publication remain
+  refreshed to the 0.16.11 release commit `2094fccd` (fork commit `f16712da`,
+  2026-12-12). Upstream maintainer review and catalog publication remain
   pending.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
   merged on 2026-09-13.
