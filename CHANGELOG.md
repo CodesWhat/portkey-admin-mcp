@@ -15,6 +15,10 @@ release until that reference and the release notes say so.
 
 - API keys: `allowed_ips` (IP/CIDR allowlist, `null` clears it) on create, update and get, and `reveal` on `get_api_key`, which asks Portkey for the raw key. Portkey only reveals to signed-in users, so API-key callers still get the masked value (Portkey spec 46af672f).
 - Organisation settings and enforcement tools (10): org settings plus data-plane, log-export, metadata-schema and user-API-key enforcement policies, in a new `organisation` tool domain (Portkey spec 46af672f).
+- Organisation security settings tools (6): data-plane security (`blockInlineConfig`), KMS encryption settings and role permissions with partial updates and workspace overrides (Portkey spec 46af672f).
+- Organisation auth settings tools (4): sign-in, SSO and JWT verification settings (Portkey spec 46af672f).
+- Organisation login domain tools (5): list, add, update, delete and verify email domains (Portkey spec 46af672f).
+- Organisation SCIM tools (6): SCIM settings and SCIM group mappings with update support. The `/scim/workspaces` tool descriptions now say how they differ (Portkey spec 46af672f).
 
 ## [0.16.10] - 2026-11-27
 

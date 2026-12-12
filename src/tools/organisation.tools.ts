@@ -1,15 +1,60 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import {
+	AT_LEAST_ONE_FIELD,
+	CreateAuthDomainRequestSchema,
+	CreateScimGroupMappingRequestSchema,
+	ListScimGroupMappingsRequestSchema,
+	requireOneField,
+	UPDATE_AUTH_DOMAIN_SHAPE,
+	UPDATE_SCIM_GROUP_MAPPING_SHAPE,
 	UpdateDataPlaneEnforcementsRequestSchema,
+	UpdateDataPlaneSecuritySettingsRequestSchema,
+	UpdateEncryptionSettingsRequestSchema,
+	UpdateJwtAuthSettingsRequestSchema,
 	UpdateLogExportEnforcementsRequestSchema,
 	UpdateMetadataSchemaEnforcementsRequestSchema,
+	UpdateOrganisationAuthSettingsRequestSchema,
 	UpdateOrganisationSettingsRequestSchema,
+	UpdateScimSettingsRequestSchema,
+	UpdateSecurityPermissionsRequestSchema,
 	UpdateUserApiKeyEnforcementsRequestSchema,
+	VERIFY_AUTH_DOMAIN_MESSAGE,
+	VERIFY_AUTH_DOMAIN_SHAPE,
 } from "../schemas/contracts/organisation.contract.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
 const EMPTY_INPUT = {};
+const AUTH_DOMAIN_ID = z
+	.string()
+	.uuid()
+	.describe("Login domain UUID from list_auth_domains or create_auth_domain");
+// The id is required but must not count towards "at least one field".
+const AUTH_DOMAIN_LOOKUP = { id: AUTH_DOMAIN_ID };
+const UPDATE_AUTH_DOMAIN_INPUT = z
+	.object({ id: AUTH_DOMAIN_ID, ...UPDATE_AUTH_DOMAIN_SHAPE })
+	.refine(
+		({ id: _id, ...fields }) => requireOneField(fields),
+		AT_LEAST_ONE_FIELD,
+	);
+const VERIFY_AUTH_DOMAIN_INPUT = z
+	.object({ id: AUTH_DOMAIN_ID, ...VERIFY_AUTH_DOMAIN_SHAPE })
+	.refine(
+		({ id: _id, ...fields }) => requireOneField(fields),
+		VERIFY_AUTH_DOMAIN_MESSAGE,
+	);
+const SCIM_MAPPING_ID = z
+	.string()
+	.uuid()
+	.describe(
+		"SCIM group mapping UUID from list_scim_group_mappings or create_scim_group_mapping",
+	);
+const SCIM_MAPPING_LOOKUP = { id: SCIM_MAPPING_ID };
+const UPDATE_SCIM_GROUP_MAPPING_INPUT = z.object({
+	...SCIM_MAPPING_LOOKUP,
+	...UPDATE_SCIM_GROUP_MAPPING_SHAPE,
+});
 const POLICY_WRITE_ANNOTATIONS = {
 	readOnlyHint: false,
 	destructiveHint: true,
@@ -132,5 +177,233 @@ export function registerOrganisationTools(
 			jsonResult(
 				await service.organisation.updateUserApiKeyEnforcement(params),
 			),
+	);
+
+	server.registerTool(
+		"get_data_plane_security_settings",
+		{
+			description:
+				"Read the security settings enforced on gateway requests. Currently blockInlineConfig, which is null until it has been written. This is separate from get_data_plane_enforcement (cache TTL, debug logging, gateway lockout). Inspect this before update_data_plane_security_settings. Requires an organisation API key with the organisation_security.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () =>
+			jsonResult(await service.organisation.getDataPlaneSecuritySettings()),
+	);
+	server.registerTool(
+		"update_data_plane_security_settings",
+		{
+			description:
+				"Change the security settings enforced on gateway requests. blockInlineConfig true rejects every gateway request that passes a config inline instead of a saved config ID, which changes the organisation-wide security posture and can break callers that send inline configs. Only supplied fields change and at least one is required. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			inputSchema: UpdateDataPlaneSecuritySettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(
+				await service.organisation.updateDataPlaneSecuritySettings(params),
+			),
+	);
+
+	server.registerTool(
+		"get_encryption_settings",
+		{
+			description:
+				"Read the organisation's KMS envelope-encryption configuration: type, provider, region, key ARN and whether the key is multi-region. Every field is null when encryption has not been configured. Inspect this before update_encryption_settings. Requires an organisation API key with the organisation_security.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getEncryptionSettings()),
+	);
+	server.registerTool(
+		"update_encryption_settings",
+		{
+			description:
+				"Set or clear the organisation's KMS envelope-encryption configuration (Enterprise plans). This changes the organisation-wide security posture: pointing at the wrong or an inaccessible key can make stored data unreadable. The configuration is replaced as a whole, so region and key_arn are both required, and encryption_settings null clears it. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_security.update scope.",
+			inputSchema: UpdateEncryptionSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateEncryptionSettings(params)),
+	);
+
+	server.registerTool(
+		"get_security_permissions",
+		{
+			description:
+				"Read the role-based permission flags for workspace members, managers and organisation admins, plus workspace_overrides, which say which permission groups workspaces may manage themselves. A setting that has never been written is null. Inspect this before update_security_permissions. Requires an organisation API key with the organisation_security.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getSecurityPermissions()),
+	);
+	server.registerTool(
+		"update_security_permissions",
+		{
+			description:
+				"Change role-based permission flags (who can view or write API keys, virtual keys, logs, configs, guardrails, prompts and more) and delegate permission groups to workspaces. This changes the organisation-wide security posture and also applies to existing workspaces, except groups delegated through workspace_overrides. Partial update: only the flags you send change, at least one is required, and workspace_overrides needs at least one group (true lets workspaces manage it, false keeps the organisation authoritative). Repeating the same values is safe. Returns the full resulting permissions. Requires an organisation API key with the organisation_security.update scope.",
+			inputSchema: UpdateSecurityPermissionsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateSecurityPermissions(params)),
+	);
+
+	server.registerTool(
+		"get_organisation_auth_settings",
+		{
+			description:
+				"Read the organisation's sign-in settings: email, social and SSO switches (integers 0 or 1), auto-provisioning, OAuth group pattern, session settings and the SSO provider configuration. The SSO client secret is masked (check client_secret_configured) and the SCIM token is never returned. SCIM has its own tools, get_scim_settings. Inspect this before update_organisation_auth_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () =>
+			jsonResult(await service.organisation.getOrganisationAuthSettings()),
+	);
+	server.registerTool(
+		"update_organisation_auth_settings",
+		{
+			description:
+				"Change the organisation's sign-in settings: email, social and SSO sign-in, auto-provisioning, OAuth group pattern, session settings and the SSO provider (OIDC or SAML) configuration. This changes org-wide sign-in and security posture for every user, and a wrong SSO configuration or disabling the wrong method can lock users out. Switches are booleans on write and integers 0 or 1 on read. Only supplied fields change and at least one is required; sso_settings is the current name and oidc_settings a deprecated alias, send only one. The SSO client_secret is write-only. Repeating the same values is safe. Returns the resulting settings without sso_settings. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UpdateOrganisationAuthSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(
+				await service.organisation.updateOrganisationAuthSettings(params),
+			),
+	);
+
+	server.registerTool(
+		"get_jwt_auth_settings",
+		{
+			description:
+				"Read the JWKS URL and inline JWKS the organisation uses to verify JWT bearer tokens. Either can be null. Inspect this before update_jwt_auth_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getJwtAuthSettings()),
+	);
+	server.registerTool(
+		"update_jwt_auth_settings",
+		{
+			description:
+				"Change how JWT bearer tokens are verified, using a remote HTTPS JWKS URL or an inline public JWKS (public keys only, at least one RS256 key). This changes org-wide authentication and security posture: a wrong key set rejects valid tokens, and a hostile one would accept forged tokens. At least one of jwks_url or jwks is required, and null clears a field. Available on plans that include JWT authentication. Repeating the same values is safe. Returns the resulting settings. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UpdateJwtAuthSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateJwtAuthSettings(params)),
+	);
+
+	server.registerTool(
+		"list_auth_domains",
+		{
+			description:
+				"List the organisation's login (email) domains with their verification state, auto sign-in, default and subdomain flags. These control which email domains can sign in to the organisation; they are not SCIM or egress domains. Use it to get a domain id before update_auth_domain, verify_auth_domain or delete_auth_domain. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.listAuthDomains()),
+	);
+	server.registerTool(
+		"create_auth_domain",
+		{
+			description:
+				"Add an email domain to the organisation's login domains, for example @example.com. This changes org-wide sign-in: users on the domain become eligible to sign in, and the first domain added becomes the default. Public mail provider domains are rejected. A new domain is unverified; run verify_auth_domain next. Not idempotent, adding a duplicate may fail. Returns the new domain id. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: CreateAuthDomainRequestSchema,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.createAuthDomain(params)),
+	);
+	server.registerTool(
+		"update_auth_domain",
+		{
+			description:
+				"Change auto sign-in or subdomain handling for a login domain. With is_auto_signin true, anyone with an email on the domain is signed in automatically, which changes org-wide sign-in and security posture. Only supplied fields change and at least one is required. Ownership is proven separately with verify_auth_domain. Repeating the same values is safe. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UPDATE_AUTH_DOMAIN_INPUT,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async ({ id, ...params }) =>
+			jsonResult(await service.organisation.updateAuthDomain(id, params)),
+	);
+	server.registerTool(
+		"delete_auth_domain",
+		{
+			description:
+				"Delete a login domain, so users on it can no longer sign in through the domain. This changes org-wide sign-in and cannot be undone by this tool. The organisation's default domain cannot be deleted. Inspect list_auth_domains first. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: AUTH_DOMAIN_LOOKUP,
+		},
+		async ({ id }) =>
+			jsonResult(await service.organisation.deleteAuthDomain(id)),
+	);
+	server.registerTool(
+		"verify_auth_domain",
+		{
+			description:
+				"Prove ownership of a login domain with a one-time code, which completes domain verification for org-wide sign-in. It takes two calls: first send email (an address on the domain) to have a code mailed, with resend requests rate limited, then send verification_code to confirm it before the code expires. Not idempotent, each call sends mail or consumes a code. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: VERIFY_AUTH_DOMAIN_INPUT,
+		},
+		async ({ id, ...params }) =>
+			jsonResult(await service.organisation.verifyAuthDomain(id, params)),
+	);
+
+	server.registerTool(
+		"get_scim_settings",
+		{
+			description:
+				"Read the organisation's SCIM provisioning configuration: whether SCIM is enabled, the workspace prefix and role separator used to map SCIM groups onto workspaces, and the SCIM-only sign-in restrictions. The SCIM token is never returned. Inspect this before update_scim_settings. Requires an organisation API key with the organisation_auth.read scope.",
+			inputSchema: EMPTY_INPUT,
+		},
+		async () => jsonResult(await service.organisation.getScimSettings()),
+	);
+	server.registerTool(
+		"update_scim_settings",
+		{
+			description:
+				"Enable or disable SCIM provisioning, configure how SCIM groups map onto workspaces, and restrict sign-in to SCIM-provisioned users. This changes org-wide sign-in and security posture: use_only_scim can lock out users who were not provisioned by the identity provider, and disabling SCIM revokes its token and clears the SCIM-only restrictions. Enabling SCIM returns the new SCIM token once in this response, so store it securely. Only supplied fields change and at least one is required. Available on plans that include SCIM. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UpdateScimSettingsRequestSchema,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.updateScimSettings(params)),
+	);
+
+	server.registerTool(
+		"list_scim_group_mappings",
+		{
+			description:
+				"List SCIM group to workspace role mappings through the organisation auth settings API, with page, page_size and workspace, group and role filters. Use this with an organisation API key that has the organisation_auth.read scope. list_scim_workspace_mappings lists SCIM group to workspace mappings through the older /scim/workspaces route instead. Use this one when you also need to change a mapping's role with update_scim_group_mapping, which the /scim/workspaces tools cannot do; mapping ids are not interchangeable between the two sets of tools. Returns total_count and the current page.",
+			inputSchema: ListScimGroupMappingsRequestSchema.shape,
+		},
+		async (params) =>
+			jsonResult(await service.organisation.listScimGroupMappings(params)),
+	);
+	server.registerTool(
+		"create_scim_group_mapping",
+		{
+			description:
+				"Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
+			inputSchema: CreateScimGroupMappingRequestSchema,
+			annotations: { idempotentHint: true },
+		},
+		async (params) =>
+			jsonResult(await service.organisation.createScimGroupMapping(params)),
+	);
+	server.registerTool(
+		"update_scim_group_mapping",
+		{
+			description:
+				"Change the role an existing SCIM group mapping grants, which changes workspace access for every member of that group. Only the role changes; the workspace and group stay as they are. Inspect list_scim_group_mappings first. There is no equivalent in the /scim/workspaces tools, which can only create and delete. Repeating the same role is safe. Returns the mapping. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: UPDATE_SCIM_GROUP_MAPPING_INPUT,
+			annotations: POLICY_WRITE_ANNOTATIONS,
+		},
+		async ({ id, role }) =>
+			jsonResult(
+				await service.organisation.updateScimGroupMapping(id, { role }),
+			),
+	);
+	server.registerTool(
+		"delete_scim_group_mapping",
+		{
+			description:
+				"Delete a SCIM group mapping by id through the organisation auth settings API, so the group stops granting that workspace role. Other mappings for the same SCIM group are not affected, and the SCIM group and workspace are not deleted. Inspect list_scim_group_mappings first. delete_scim_workspace_mapping does the same through the older /scim/workspaces route using a mapping_id from list_scim_workspace_mappings; use the tool that matches where the id came from. Requires an organisation API key with the organisation_auth.update scope.",
+			inputSchema: SCIM_MAPPING_LOOKUP,
+		},
+		async ({ id }) =>
+			jsonResult(await service.organisation.deleteScimGroupMapping(id)),
 	);
 }

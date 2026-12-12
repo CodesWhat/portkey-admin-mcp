@@ -4,7 +4,7 @@
 
 <h1>Portkey Admin MCP Server</h1>
 
-**The [Portkey](https://portkey.ai/) Admin API as an MCP server — 205 tools across prompts, configs, keys, analytics, governance, deployments, and more.**
+**The [Portkey](https://portkey.ai/) Admin API as an MCP server — 226 tools across prompts, configs, keys, analytics, governance, deployments, and more.**
 
 Website: [portkey.codeswhat.com](https://portkey.codeswhat.com/). Docs: [portkey.codeswhat.com/docs](https://portkey.codeswhat.com/docs/).
 
@@ -130,7 +130,7 @@ VS Code's `.vscode/mcp.json` uses a top-level `servers` key and needs a `type`:
 }
 ```
 
-VS Code caps a single chat request at 128 enabled tools, and this server exposes 205.
+VS Code caps a single chat request at 128 enabled tools, and this server exposes 226.
 Set `PORTKEY_TOOL_DOMAINS` in the server's `env` (for example `"PORTKEY_TOOL_DOMAINS": "prompts,analytics"`) to narrow the set below that limit.
 
 ### Run directly
@@ -149,7 +149,7 @@ npx -y portkey-admin-mcp
 
 Scoping domains is also the biggest lever on context cost, not just access. `tools/list`
 returns every tool in a single response with no `nextCursor`, and the complete
-205-tool catalog is roughly 500 KB of JSON. Narrowing to the domains a client
+226-tool catalog is roughly 500 KB of JSON. Narrowing to the domains a client
 actually needs cuts that roughly proportionally.
 
 <details>
@@ -183,34 +183,34 @@ Then use this config:
 
 <h2 align="center" id="what-you-can-do">What You Can Do</h2>
 
-| Category               | Tools | Examples                                                                                                                              |
-| ---------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| **Prompts**            | 14    | Create, version, render, execute, migrate, promote prompts                                                                            |
-| **Prompt Partials**    | 7     | Reusable prompt fragments with versioning                                                                                             |
-| **Prompt Labels**      | 5     | Organize prompt versions (production, staging, dev)                                                                                   |
-| **Configs**            | 6     | Gateway routing, caching, retry, loadbalancing                                                                                        |
-| **Deployments**        | 6     | Register, inspect, update, archive, and ping self-hosted Gateways                                                                     |
-| **API Keys**           | 6     | Create, rotate, and manage scoped API keys                                                                                            |
-| **Secret References**  | 5     | Manage AWS, Azure, and HashiCorp external-secret references                                                                           |
-| **Virtual Keys**       | 5     | Manage provider access keys                                                                                                           |
-| **Collections**        | 5     | Group prompts by app or project                                                                                                       |
-| **Providers**          | 5     | Manage AI provider configurations                                                                                                     |
-| **Integrations**       | 11    | Provider integrations, model pricing, models, workspace access                                                                        |
-| **MCP Integrations**   | 10    | External MCP tool integrations                                                                                                        |
-| **MCP Servers**        | 12    | MCP server registry, capabilities, and live connections                                                                               |
-| **Guardrails**         | 14    | LLM and MCP-tool policies, server mappings, organisation defaults, workspace exclusions                                               |
-| **Access Policies**    | 5     | Allow/deny users, groups, and agents access to MCP tools and provider models                                                          |
-| **Egress Allowlist**   | 5     | Organisation trust for custom outbound hosts                                                                                          |
-| **Organisation**       | 10    | Organisation settings and data-plane, log-export, metadata-schema and user-API-key enforcement policies                               |
-| **Usage Limits**       | 7     | Cost and token consumption limits                                                                                                     |
-| **Rate Limits**        | 5     | Request frequency controls                                                                                                            |
-| **Analytics**          | 25    | Cost, latency, errors, tokens, cache, feedback, provider, MCP, A2A, and workspace groups; organisation scope and workspace exclusions |
-| **Logging**            | 10    | Log retrieval, ingestion, export, and field restrictions                                                                              |
-| **Tracing**            | 2     | Feedback creation and updates on traces                                                                                               |
-| **Users & Workspaces** | 24    | User management, invites, workspace members, SCIM group mappings                                                                      |
-| **Audit**              | 1     | Audit log access                                                                                                                      |
+| Category               | Tools | Examples                                                                                                                                             |
+| ---------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Prompts**            | 14    | Create, version, render, execute, migrate, promote prompts                                                                                           |
+| **Prompt Partials**    | 7     | Reusable prompt fragments with versioning                                                                                                            |
+| **Prompt Labels**      | 5     | Organize prompt versions (production, staging, dev)                                                                                                  |
+| **Configs**            | 6     | Gateway routing, caching, retry, loadbalancing                                                                                                       |
+| **Deployments**        | 6     | Register, inspect, update, archive, and ping self-hosted Gateways                                                                                    |
+| **API Keys**           | 6     | Create, rotate, and manage scoped API keys                                                                                                           |
+| **Secret References**  | 5     | Manage AWS, Azure, and HashiCorp external-secret references                                                                                          |
+| **Virtual Keys**       | 5     | Manage provider access keys                                                                                                                          |
+| **Collections**        | 5     | Group prompts by app or project                                                                                                                      |
+| **Providers**          | 5     | Manage AI provider configurations                                                                                                                    |
+| **Integrations**       | 11    | Provider integrations, model pricing, models, workspace access                                                                                       |
+| **MCP Integrations**   | 10    | External MCP tool integrations                                                                                                                       |
+| **MCP Servers**        | 12    | MCP server registry, capabilities, and live connections                                                                                              |
+| **Guardrails**         | 14    | LLM and MCP-tool policies, server mappings, organisation defaults, workspace exclusions                                                              |
+| **Access Policies**    | 5     | Allow/deny users, groups, and agents access to MCP tools and provider models                                                                         |
+| **Egress Allowlist**   | 5     | Organisation trust for custom outbound hosts                                                                                                         |
+| **Organisation**       | 31    | Organisation settings, enforcement policies, security and encryption settings, sign-in and SSO, JWT, login domains, SCIM settings and group mappings |
+| **Usage Limits**       | 7     | Cost and token consumption limits                                                                                                                    |
+| **Rate Limits**        | 5     | Request frequency controls                                                                                                                           |
+| **Analytics**          | 25    | Cost, latency, errors, tokens, cache, feedback, provider, MCP, A2A, and workspace groups; organisation scope and workspace exclusions                |
+| **Logging**            | 10    | Log retrieval, ingestion, export, and field restrictions                                                                                             |
+| **Tracing**            | 2     | Feedback creation and updates on traces                                                                                                              |
+| **Users & Workspaces** | 24    | User management, invites, workspace members, SCIM group mappings                                                                                     |
+| **Audit**              | 1     | Audit log access                                                                                                                                     |
 
-**205 tools total across 23 tool domains.** See [ENDPOINTS.md](./ENDPOINTS.md) for the full list with descriptions.
+**226 tools total across 23 tool domains.** See [ENDPOINTS.md](./ENDPOINTS.md) for the full list with descriptions.
 
 Portkey's newer product language increasingly presents provider credentials as
 Providers, while the current Admin API still exposes both `/virtual-keys` and

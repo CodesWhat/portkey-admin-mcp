@@ -1,0 +1,15 @@
+{
+	"object": "organisation_scim_mapping_list",
+	"mappings": [
+		{
+			"id": "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
+			"workspace_id": "ws-example",
+			"scim_group": "engineering",
+			"role": "member",
+			"scim_group_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+		}
+	],
+	"total_count": 1,
+	"page": 0,
+	"page_size": 50
+}

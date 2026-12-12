@@ -124,6 +124,46 @@ const ENDPOINTS: Endpoint[] = [
 		path: "/admin/organisation/enforcements/user-api-key",
 		version: "v2",
 	},
+	{
+		name: "organisation-data-plane-security-get",
+		path: "/admin/organisation/security-settings/data-plane",
+		version: "v2",
+	},
+	{
+		name: "organisation-encryption-settings-get",
+		path: "/admin/organisation/security-settings/encryption",
+		version: "v2",
+	},
+	{
+		name: "organisation-security-permissions-get",
+		path: "/admin/organisation/security-settings/permissions",
+		version: "v2",
+	},
+	{
+		name: "organisation-auth-settings-get",
+		path: "/admin/organisation/auth-settings",
+		version: "v2",
+	},
+	{
+		name: "organisation-jwt-settings-get",
+		path: "/admin/organisation/auth-settings/jwt",
+		version: "v2",
+	},
+	{
+		name: "organisation-auth-domains-list",
+		path: "/admin/organisation/auth-settings/domains",
+		version: "v2",
+	},
+	{
+		name: "organisation-scim-settings-get",
+		path: "/admin/organisation/auth-settings/scim",
+		version: "v2",
+	},
+	{
+		name: "organisation-scim-mappings-list",
+		path: "/admin/organisation/auth-settings/scim/mappings",
+		version: "v2",
+	},
 	{ name: "configs-list", path: "/configs" },
 	{ name: "prompts-list", path: "/prompts" },
 	{ name: "virtual-keys-list", path: "/virtual-keys" },
