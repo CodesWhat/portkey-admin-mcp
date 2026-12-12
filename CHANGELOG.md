@@ -11,6 +11,18 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.14] - 2026-12-12
+
+Tightens the private-host guard on `PORTKEY_BASE_URL`.
+
+### Fixed
+
+- The base URL guard now rejects a few loopback and private forms it used to let through. WHATWG URL keeps trailing dots, so `https://localhost.` and `https://a.localhost.` passed the localhost check. On the IPv6 side, `[::127.0.0.1]` (IPv4-compatible), `[64:ff9b::7f00:1]` (NAT64) and `[fec0::1]` (deprecated site-local) were treated as public. Trailing dots are now stripped before the name check, fec0::/10 is blocked, and the IPv4 embedded in ::/96, 64:ff9b::/96 and ::ffff:0:0/96 goes through the existing IPv4 check. `PORTKEY_ALLOW_PRIVATE_BASE_URL` still opts out for self-hosted gateways.
+
+### Tests
+
+- A seeded private-host corpus checked against a `node:net` BlockList oracle, plus hand guard-mutation suites for the security and auth middleware.
+
 ## [0.16.13] - 2026-12-12
 
 Two fixes found by the new generated-input and hand-mutation test passes.
@@ -1205,7 +1217,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.13...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.14...HEAD
+[0.16.14]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.13...v0.16.14
 [0.16.13]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.12...v0.16.13
 [0.16.12]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.11...v0.16.12
 [0.16.11]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.10...v0.16.11
