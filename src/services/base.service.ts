@@ -120,7 +120,8 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
 	const host = hostname
 		.trim()
 		.toLowerCase()
-		.replace(/^\[|\]$/g, "");
+		.replace(/^\[|\]$/g, "")
+		.replace(/\.$/, "");
 	if (host === "localhost" || host.endsWith(".localhost")) {
 		return true;
 	}
@@ -140,16 +141,29 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
 	if (ipv6.slice(0, 7).every((part) => part === 0) && ipv6[7] === 1) {
 		return true;
 	}
-	if ((ipv6[0] & 0xfe00) === 0xfc00 || (ipv6[0] & 0xffc0) === 0xfe80) {
+	if (
+		(ipv6[0] & 0xfe00) === 0xfc00 ||
+		(ipv6[0] & 0xffc0) === 0xfe80 ||
+		(ipv6[0] & 0xffc0) === 0xfec0
+	) {
 		return true;
 	}
-	if (ipv6.slice(0, 5).every((part) => part === 0) && ipv6[5] === 0xffff) {
-		return isPrivateIpv4([
-			ipv6[6] >> 8,
-			ipv6[6] & 0xff,
-			ipv6[7] >> 8,
-			ipv6[7] & 0xff,
-		]);
+	const embeddedIpv4 = [
+		ipv6[6] >> 8,
+		ipv6[6] & 0xff,
+		ipv6[7] >> 8,
+		ipv6[7] & 0xff,
+	];
+	const zeroPrefix = ipv6.slice(0, 4).every((part) => part === 0);
+	// ::ffff:0:0/96 (mapped), ::/96 (IPv4-compatible) and 64:ff9b::/96 (NAT64)
+	// all carry a v4 address in the last 32 bits.
+	if (
+		(zeroPrefix && ipv6[4] === 0 && (ipv6[5] === 0xffff || ipv6[5] === 0)) ||
+		(ipv6[0] === 0x64 &&
+			ipv6[1] === 0xff9b &&
+			ipv6.slice(2, 6).every((part) => part === 0))
+	) {
+		return isPrivateIpv4(embeddedIpv4);
 	}
 	return false;
 }
