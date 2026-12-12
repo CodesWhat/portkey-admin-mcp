@@ -688,7 +688,10 @@ describe("Contract: fixtures manifest", () => {
 			liveCaptureStatus?: string;
 		};
 		const derived = manifest.documentationDerivedFixtures ?? [];
-		assert.equal(manifest.liveCaptureStatus, buildLiveCaptureStatus(derived));
+		assert.equal(
+			manifest.liveCaptureStatus,
+			derived.length === 0 ? undefined : buildLiveCaptureStatus(derived),
+		);
 
 		const withoutJwt = buildLiveCaptureStatus([
 			"organisation-auth-settings-get",
