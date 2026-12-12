@@ -1,60 +1,60 @@
 {
-  "commit": "7210277d45894a1a290b207ddcb286e82ae0a993",
-  "tag": "v0.16.12",
+  "commit": "5feec623b7d06e5b16327e6642a3e0859a49d759",
+  "tag": "v0.16.13",
   "pages": [
     {
       "source": "README.md",
       "route": "/docs/manual",
-      "sourceSha256": "af832b7c17dd4a228725d060b718953d4d85413522f35127ab3bf846749fcdbf",
-      "generatedSha256": "1e243a5ca12d173008d2dbde67ff1e20bd489f1bb2ba44c1e1b5b5202ac85447"
+      "sourceSha256": "682af4a20e9165b86dd0c8cc639dec2424576da6be20847d0d416a693c928ba6",
+      "generatedSha256": "45ea9dc97b79eced46d9383c6348426d2ba5c71123c84763847bfcf8365692b2"
     },
     {
       "source": "ENDPOINTS.md",
       "route": "/docs/tools",
       "sourceSha256": "50791d9f03b8f4d2db852771365fc8577cd9843c0347ba7ff91479418a7d54af",
-      "generatedSha256": "0801f633886637f7b201e537cf117f6423767cf22ca952f6bd6a8ae1375352cb"
+      "generatedSha256": "83e37b3e6a5ba07aec4202f59c2228d02c2eba8e7a6b84c422d843d5b7167ed3"
     },
     {
       "source": "COMPATIBILITY.md",
       "route": "/docs/compatibility",
-      "sourceSha256": "16b05fcf0c65e13f0a3e8f2bee9d2143c6a741fba7864f13961e54ca5ef33730",
-      "generatedSha256": "8a5f11a89963bd5161728c82a214e2e08dcc0dbfdf4fcf71ef953097fe34ee61"
+      "sourceSha256": "7beedc36ce94519a9ded249ab3a576341d437052caf6d17c22b989e7ab2191ec",
+      "generatedSha256": "d104347399bbfa0bc9b74292a7e6f8c683a0af1b8697c72c12d92d48937a1376"
     },
     {
       "source": "docs/ARCHITECTURE.md",
       "route": "/docs/architecture",
       "sourceSha256": "bca4a4eeed4bacafa22393760ae00633670b92fea372826c748940e39a0c91fd",
-      "generatedSha256": "b472109dd168f13cc1e9c878daeb941398909e7f31db8e8d613df0d1f46960dd"
+      "generatedSha256": "73fe933a46c46a86c05692164a88bb20fab955eb851932890ca59748a4ca3e2e"
     },
     {
       "source": "docs/VERCEL_DEPLOYMENT.md",
       "route": "/docs/http-deployment",
       "sourceSha256": "77c3bbbb5769434ae5261af40a2fb52797bfa32e6cc4d96d5e4504f62837b766",
-      "generatedSha256": "47202e2ddf9e42eac28363ddf7b0c26a22593109da004b991b471613fedf91ee"
+      "generatedSha256": "0d0e523a6c48df13e31740a1d9ef7b89a249db45d0b94771e276accbc205d4a3"
     },
     {
       "source": "SECURITY-ASSURANCE.md",
       "route": "/docs/security",
       "sourceSha256": "a5a6d20e132705140fd1dd02359d6ce01b7eecb45af4900c0e31848cf6524c0a",
-      "generatedSha256": "0ac805dd1362a444307467cb6e598c33d040143ed6260505dfdb61c7b56853e5"
+      "generatedSha256": "203f8ba87cc32333485fb88debc2c04e34ee53243621d246e2e979df111d0081"
     },
     {
       "source": "docs/PRISMA_AIRS_INTEROPERABILITY.md",
       "route": "/docs/prisma-airs",
       "sourceSha256": "00a88d74933e7972e9f067792182ea459accd90ede0d80c424b03944a9747621",
-      "generatedSha256": "60bdd28c6f9faa5b16e48fb6db6606155f17f6b2659115240b239c7a94f5c78f"
+      "generatedSha256": "e4081606ea026fdee63d5b6d30d5bcccbc66b9a9c0274d85096dc4cdff5e0041"
     },
     {
       "source": "docs/DISTRIBUTION.md",
       "route": "/docs/distribution",
-      "sourceSha256": "e04fe8418e38b9c801a443a61033004d7e8ec6a955050ca9d6ff4e37c62abee3",
-      "generatedSha256": "c54b96dcc8e587f07440c975b999b250e2376872d7679c43ea46bce1f4e3498e"
+      "sourceSha256": "bc99432409b8682304f08713fe083f2d3b3dcf4e7db7e23202113f11c8d1a3c6",
+      "generatedSha256": "db57a5526ee2b9b1f108a260431ec8f8d02c1b45e2444cd0e36180b545493e19"
     },
     {
       "source": "docs/VERIFY_RELEASE.md",
       "route": "/docs/verify-release",
       "sourceSha256": "64646e8da91c13f5a0b7e76951282da90624bef44f4f3a714831eabc1977d069",
-      "generatedSha256": "625e8f02db1163249427f5c249bd727ad38ddd456fa62975e12830c469bb95b1"
+      "generatedSha256": "593b153c2a7a196cd178e3382dde55c897628f765fedc4585d19ffda6ed46208"
     }
   ]
 }
