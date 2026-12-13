@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { Logger } from "../src/lib/logger.js";
 import { PathIdSchema } from "../src/lib/schemas.js";
 import { AuditService } from "../src/services/audit.service.js";
 import {
@@ -7,6 +8,7 @@ import {
 	isNoContent,
 	isPrivateOrLocalHost,
 	MISSING_API_KEY_PLACEHOLDER,
+	NO_CONTENT,
 	type NoContent,
 	validateUrl,
 } from "../src/services/base.service.js";
@@ -59,6 +61,14 @@ class TestBaseService extends BaseService {
 
 	get exposedTimeout(): number {
 		return this.timeout;
+	}
+
+	get exposedV2BaseUrl(): string {
+		return this.v2BaseUrl;
+	}
+
+	removeV2(path: string, params?: object): Promise<unknown | NoContent> {
+		return this.deleteV2(path, params);
 	}
 
 	encode(value: string): string {
@@ -493,6 +503,273 @@ describe("PortkeyService lifecycle", () => {
 			/PORTKEY_API_KEY is not configured\. Set the PORTKEY_API_KEY environment variable to a valid Portkey Admin API key\./,
 		);
 		assert.equal(capturedFetches.length, 0);
+	});
+});
+
+describe("BaseService guard mutants", () => {
+	interface LoggedCall {
+		extra: Record<string, unknown>;
+		message: string;
+	}
+
+	function captureLogs(): {
+		calls: Record<"debug" | "info" | "error", LoggedCall[]>;
+		restore: () => void;
+	} {
+		const originals = {
+			debug: Logger.debug,
+			info: Logger.info,
+			error: Logger.error,
+		};
+		const calls: Record<"debug" | "info" | "error", LoggedCall[]> = {
+			debug: [],
+			info: [],
+			error: [],
+		};
+		for (const level of ["debug", "info", "error"] as const) {
+			Logger[level] = ((message: string, extra?: Record<string, unknown>) => {
+				calls[level].push({ message, extra: extra ?? {} });
+			}) as typeof Logger.debug;
+		}
+		return {
+			calls,
+			restore: () => {
+				Logger.debug = originals.debug;
+				Logger.info = originals.info;
+				Logger.error = originals.error;
+			},
+		};
+	}
+
+	it("accepts a hash fragment in the built path without refusing the request", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		await svc.read("/things#frag");
+		assert.equal(capturedFetches.length, 1);
+		assert.equal(capturedUrl(0).pathname, "/v1/things");
+	});
+
+	it("sends no body for falsy body values", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		for (const body of [null, 0, false, ""]) {
+			await svc.create("/resources", body);
+		}
+		assert.equal(capturedFetches.length, 4);
+		for (const captured of capturedFetches) {
+			assert.equal(captured.init?.body, undefined);
+		}
+	});
+
+	it("passes the instance timeout to the abort signal", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		const originalTimeout = AbortSignal.timeout;
+		const seen: number[] = [];
+		AbortSignal.timeout = ((ms: number) => {
+			seen.push(ms);
+			return originalTimeout.call(AbortSignal, ms);
+		}) as typeof AbortSignal.timeout;
+		try {
+			await svc.read("/resources");
+		} finally {
+			AbortSignal.timeout = originalTimeout;
+		}
+		assert.deepEqual(seen, [30000]);
+	});
+
+	it("treats only HTTP 204 as no content for deletes", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		enqueue({ partial: true }, 206);
+		assert.deepEqual(await svc.remove("/resources/one"), { partial: true });
+	});
+
+	it("names the configured byte limit in the oversize error", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		const originalLimit = process.env.PORTKEY_MAX_UPSTREAM_BODY_BYTES;
+		process.env.PORTKEY_MAX_UPSTREAM_BODY_BYTES = "100";
+		enqueue({ padding: "x".repeat(200) });
+		try {
+			await assert.rejects(
+				svc.read("/big"),
+				(error: unknown) =>
+					error instanceof Error &&
+					error.message ===
+						"Portkey GET /big returned a response larger than 100 bytes (PORTKEY_MAX_UPSTREAM_BODY_BYTES). Narrow the request with filters or a smaller page_size, or raise the limit.",
+			);
+		} finally {
+			restoreEnv("PORTKEY_MAX_UPSTREAM_BODY_BYTES", originalLimit);
+		}
+	});
+
+	it("rejects a no-content result from a request that did not allow it", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL) as unknown as {
+			executeRequest: () => Promise<unknown>;
+			read: (path: string) => Promise<unknown>;
+			create: (path: string) => Promise<unknown>;
+		};
+		svc.executeRequest = async () => NO_CONTENT;
+		await assert.rejects(svc.read("/resources"), /Unexpected HTTP 204/);
+		await assert.rejects(svc.create("/resources"), /Unexpected HTTP 204/);
+	});
+
+	it("derives the v2 base only from a trailing /v1 segment", () => {
+		const cases: Array<[string, string]> = [
+			["https://gw.example.com/v1", "https://gw.example.com/v2"],
+			["https://gw.example.com/v1/", "https://gw.example.com/v2"],
+			["https://gw.example.com/api/v1///", "https://gw.example.com/api/v2"],
+			["https://gw.example.com/v1/proxy", "https://gw.example.com/v1/proxy"],
+		];
+		for (const [input, expected] of cases) {
+			assert.equal(
+				new TestBaseService("test-key", input).exposedV2BaseUrl,
+				expected,
+				input,
+			);
+		}
+	});
+
+	it("deleteV2 targets the v2 base, forwards params and allows no content", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		enqueue(undefined, 204);
+		assert.equal(
+			isNoContent(await svc.removeV2("/deployments/d1", { force: true })),
+			true,
+		);
+		assert.equal(capturedUrl(0).pathname, "/v2/deployments/d1");
+		assert.equal(capturedUrl(0).searchParams.get("force"), "true");
+		assert.equal(capturedFetches[0]?.init?.method, "DELETE");
+	});
+
+	it("prefers explicit constructor arguments over the environment", () => {
+		process.env.PORTKEY_API_KEY = "environment-key";
+		process.env.PORTKEY_BASE_URL = "https://environment.example.com/v1";
+		const svc = new TestBaseService(
+			"override-key",
+			"https://override.example.com/v1",
+		);
+		assert.equal(svc.exposedApiKey, "override-key");
+		assert.equal(svc.exposedBaseUrl, "https://override.example.com/v1");
+	});
+
+	it("does not fall back to the environment key for an empty override", () => {
+		delete process.env.PORTKEY_API_KEY;
+		assert.throws(
+			() => new TestBaseService("", BASE_URL),
+			/PORTKEY_API_KEY environment variable is not set/,
+		);
+		process.env.PORTKEY_API_KEY = "environment-key";
+		assert.throws(
+			() => new TestBaseService("", BASE_URL),
+			/PORTKEY_API_KEY environment variable is not set/,
+		);
+		process.env.PORTKEY_API_KEY = "";
+		assert.throws(
+			() => new TestBaseService(undefined, BASE_URL),
+			/PORTKEY_API_KEY environment variable is not set/,
+		);
+	});
+
+	it("logs a distinct request id, keys only, status and duration per request", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		enqueue({}, 200);
+		enqueue({}, 201);
+		const logs = captureLogs();
+		const originalNow = Date.now;
+		let clock = 1000;
+		Date.now = () => {
+			clock += 5;
+			return clock;
+		};
+		try {
+			await svc.read("/resources", { secret_filter: "private-value", page: 2 });
+			await svc.read("/other");
+		} finally {
+			Date.now = originalNow;
+			logs.restore();
+		}
+
+		assert.equal(logs.calls.debug.length, 2);
+		assert.equal(logs.calls.info.length, 2);
+		const [firstDebug, secondDebug] = logs.calls.debug;
+		const [firstInfo, secondInfo] = logs.calls.info;
+		const uuid =
+			/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+		assert.match(String(firstDebug?.extra.requestId), uuid);
+		assert.notEqual(firstDebug?.extra.requestId, secondDebug?.extra.requestId);
+		assert.equal(firstInfo?.extra.requestId, firstDebug?.extra.requestId);
+		assert.equal(secondInfo?.extra.requestId, secondDebug?.extra.requestId);
+
+		assert.equal(firstDebug?.message, "HTTP request started");
+		assert.equal(firstDebug?.extra.method, "GET");
+		assert.equal(firstDebug?.extra.path, "/resources");
+		assert.deepEqual(firstDebug?.extra.metadata, {
+			paramKeys: ["secret_filter", "page"],
+		});
+		assert.deepEqual(secondDebug?.extra.metadata, { paramKeys: [] });
+
+		assert.equal(firstInfo?.message, "HTTP request completed");
+		assert.equal(firstInfo?.extra.method, "GET");
+		assert.equal(firstInfo?.extra.path, "/resources");
+		assert.equal(firstInfo?.extra.statusCode, 200);
+		assert.equal(firstInfo?.extra.duration_ms, 5);
+		assert.equal(secondInfo?.extra.statusCode, 201);
+	});
+
+	it("logs the upstream status, message and duration for HTTP failures", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		enqueue({ error: { message: "Slow down" } }, 429);
+		const logs = captureLogs();
+		const originalNow = Date.now;
+		let clock = 2000;
+		Date.now = () => {
+			clock += 7;
+			return clock;
+		};
+		try {
+			await assert.rejects(svc.remove("/resources/one"), /Slow down/);
+		} finally {
+			Date.now = originalNow;
+			logs.restore();
+		}
+		assert.equal(logs.calls.error.length, 1);
+		const [failure] = logs.calls.error;
+		assert.equal(failure?.message, "HTTP request failed");
+		assert.equal(failure?.extra.method, "DELETE");
+		assert.equal(failure?.extra.path, "/resources/one");
+		assert.equal(failure?.extra.statusCode, 429);
+		assert.equal(failure?.extra.error, "Slow down");
+		assert.equal(failure?.extra.duration_ms, 7);
+		assert.equal(
+			failure?.extra.requestId,
+			logs.calls.debug[0]?.extra.requestId,
+		);
+	});
+
+	it("logs network failures with their message, or the stringified value", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		enqueueError(new TypeError("fetch failed"));
+		enqueueError("socket closed");
+		const logs = captureLogs();
+		const originalNow = Date.now;
+		let clock = 3000;
+		Date.now = () => {
+			clock += 9;
+			return clock;
+		};
+		try {
+			await assert.rejects(svc.read("/one"), /fetch failed/);
+			await assert.rejects(svc.read("/two"));
+		} finally {
+			Date.now = originalNow;
+			logs.restore();
+		}
+		assert.equal(logs.calls.error.length, 2);
+		const [first, second] = logs.calls.error;
+		assert.equal(first?.message, "HTTP request error");
+		assert.equal(first?.extra.error, "fetch failed");
+		assert.equal(first?.extra.path, "/one");
+		assert.equal(first?.extra.method, "GET");
+		assert.equal(first?.extra.duration_ms, 9);
+		assert.equal(second?.extra.error, "socket closed");
+		assert.equal(second?.extra.path, "/two");
 	});
 });
 
