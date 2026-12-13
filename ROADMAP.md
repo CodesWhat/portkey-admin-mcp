@@ -43,12 +43,37 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next unreleased version
 
-- 0.16.15 is the published release. Work for the next version lands on
+- 0.16.16 is the published release. Work for the next version lands on
   `dev/0.16` and is recorded under the CHANGELOG's Unreleased section.
 - 0.17.0, on or after 2027-01-31: remove Clerk auth mode (deprecated in 0.16.10).
 - Carried over from 0.16.6 and already shipped: dependency updates (#207), the
   fail-closed security test module-loading fix (#226), and the prompt promotion
   fix that preserves `ai_model_id` and `finetune_id` (#227).
+
+## Completed 2026-12-13 (0.16.16)
+
+- Fixed the rate-limit environment parser (#299). `parsePositiveIntegerEnv` in
+  `src/lib/security.ts` now rejects values past `Number.MAX_SAFE_INTEGER`
+  instead of accepting an integer that has already lost precision. A seeded
+  corpus of rate-limit and env integer inputs covers it.
+- Added test suites for the guard and corpus paths: the combined guard and
+  corpus suite (#296), the keys tools guards (#297), and the integrations tools
+  guards plus the rate-limit env corpus (#298, #299).
+- Published 0.16.16: annotated tag `v0.16.16` at
+  `42d727823fa7207856c3411cda5dbabe9a7eb43f` (`main`, promotion #301, prep #300,
+  and CodeQL on the PR ref showed 0 high or error alerts and two non-author
+  approvals), GitHub Release marked Latest, npm with SLSA provenance and
+  dist-tag `latest`, and the MCP Registry entry at 0.16.16 (`isLatest`). Release
+  workflow 49164334117 needed two attempts. Attempt 1 was cancelled when its
+  release-ref job hung at checkout until the 10-minute job timeout, and nothing
+  was published. Attempt 2 succeeded on every job.
+- LobeHub was updated to 0.16.16. The Vercel production deploy serves
+  `42d72782`, and https://portkey.codeswhat.com/ shows "226 tools · 23
+  domains".
+- Docker catalog #5026 now pins `42d72782` (fork commit `2240667e`). Upstream
+  review and catalog publication remain pending.
+- Glama was intentionally not synced for 0.16.16 and stays at 0.16.9. Next sync
+  is at 0.17.0. See `docs/DISTRIBUTION.md`.
 
 ## Completed 2026-12-12 (0.16.15)
 
@@ -510,8 +535,8 @@ for the side-by-side model).
 
 - Docker MCP Catalog: submitted as
   [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
-  refreshed to the 0.16.15 release commit `28ab4e14` (fork commit `0119ed14`,
-  2026-12-12). Upstream maintainer review and catalog publication remain
+  refreshed to the 0.16.16 release commit `42d72782` (fork commit `2240667e`,
+  2026-12-13). Upstream maintainer review and catalog publication remain
   pending.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
   merged on 2026-09-13.

@@ -1,7 +1,7 @@
 {
   "repo": "CodesWhat/portkey-admin-mcp",
-  "tag": "v0.16.15",
-  "commit": "28ab4e14b52e955a2433a6c9804a9337e6bebf3b",
+  "tag": "v0.16.16",
+  "commit": "42d727823fa7207856c3411cda5dbabe9a7eb43f",
   "starters": [
     "overview",
     "getting-started",
