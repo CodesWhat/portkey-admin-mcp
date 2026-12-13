@@ -11,6 +11,19 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.16] - 2026-12-13
+
+Rate-limit settings now reject integers too large to represent exactly. More generated and mutation tests.
+
+### Fixed
+
+- `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`, `RATE_LIMIT_REFILL` and `RATE_LIMIT_MAX_BUCKETS` accepted digit strings past `Number.MAX_SAFE_INTEGER` and used the rounded value. They now fall back to the default with a warning, like any other invalid value, and match the strict parser `PORT` and the session settings already used.
+
+### Tests
+
+- Seeded corpus tests for the Clerk claim decoder and bearer header parsing, the usage-limit merge, the in-memory rate limiter (checked against an independent token-bucket model) and the integer env parsers.
+- Hand guard-mutation suites for the tool registry, prompts, base service, API key and integration tools.
+
 ## [0.16.15] - 2026-12-12
 
 Closes gaps in how credentials are masked in tool output.
@@ -1229,7 +1242,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.15...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...HEAD
+[0.16.16]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.15...v0.16.16
 [0.16.15]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.14...v0.16.15
 [0.16.14]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.13...v0.16.14
 [0.16.13]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.12...v0.16.13
