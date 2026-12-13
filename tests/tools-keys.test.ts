@@ -1695,3 +1695,222 @@ describe("api key allowed_ips and reveal", () => {
 		}
 	});
 });
+
+// ---------------------------------------------------------------------------
+// MT7: guards that hand mutation testing found unpinned
+// ---------------------------------------------------------------------------
+
+describe("keys tools mutation-testing guards", () => {
+	const KEY_ID = "550e8400-e29b-41d4-a716-446655440000";
+
+	function setup(keys: Record<string, unknown>) {
+		return registerToolCallbacks((server) => {
+			registerKeysTools(server as never, { keys } as never);
+		});
+	}
+
+	function text(result: unknown): Record<string, unknown> {
+		const content = (result as { content: Array<{ text: string }> }).content;
+		return JSON.parse(content[0]?.text ?? "{}") as Record<string, unknown>;
+	}
+
+	describe("create_virtual_key secret_mappings key requirement", () => {
+		const keyless = {
+			name: "n",
+			provider: "openai",
+		};
+
+		it("rejects a model_config-only mapping when key is omitted", async () => {
+			const callbacks = setup({
+				createVirtualKey: async () => {
+					throw new Error("should not be called");
+				},
+			});
+			await assert.rejects(
+				() =>
+					callbacks.get("create_virtual_key")?.({
+						...keyless,
+						secret_mappings: [
+							{
+								target_field: "model_config.api_key",
+								secret_reference_id: "s1",
+							},
+						],
+					}) as Promise<unknown>,
+				(error: Error) => {
+					assert.doesNotMatch(error.message, /should not be called/);
+					assert.match(error.message, /key or a secret_mappings entry/);
+					return true;
+				},
+			);
+		});
+
+		it("accepts a key mapping alongside a model_config mapping", async () => {
+			const callbacks = setup({
+				createVirtualKey: async () => ({ success: true, data: { slug: "s" } }),
+			});
+			const result = await callbacks.get("create_virtual_key")?.({
+				...keyless,
+				secret_mappings: [
+					{ target_field: "model_config.region", secret_reference_id: "s0" },
+					{ target_field: "key", secret_reference_id: "s1" },
+				],
+			});
+			assert.equal(text(result).slug, "s");
+		});
+
+		it("rejects a target_field that only shares the model_config prefix", async () => {
+			const callbacks = setup({
+				createVirtualKey: async () => {
+					throw new Error("should not be called");
+				},
+			});
+			await assert.rejects(
+				() =>
+					callbacks.get("create_virtual_key")?.({
+						...keyless,
+						key: "sk-test",
+						secret_mappings: [
+							{ target_field: "model_configX", secret_reference_id: "s1" },
+						],
+					}) as Promise<unknown>,
+				(error: Error) => {
+					assert.doesNotMatch(error.message, /should not be called/);
+					assert.match(error.message, /target_field/);
+					return true;
+				},
+			);
+		});
+	});
+
+	it("create_virtual_key prefers data.slug over a top-level slug", async () => {
+		const callbacks = setup({
+			createVirtualKey: async () => ({
+				success: true,
+				data: { slug: "nested" },
+				slug: "top",
+			}),
+		});
+		const result = await callbacks.get("create_virtual_key")?.({
+			name: "n",
+			provider: "openai",
+			key: "sk-test",
+		});
+		assert.equal(text(result).slug, "nested");
+	});
+
+	it("update_api_key rejects both reset cadences before reading or writing", async () => {
+		const callbacks = setup({
+			getApiKey: async () => {
+				throw new Error("should not read");
+			},
+			updateApiKey: async () => {
+				throw new Error("should not write");
+			},
+		});
+		await assert.rejects(
+			() =>
+				callbacks.get("update_api_key")?.({
+					id: KEY_ID,
+					periodic_reset: "weekly",
+					periodic_reset_days: 3,
+				}) as Promise<unknown>,
+			/mutually exclusive/,
+		);
+	});
+
+	describe("update_api_key payload", () => {
+		function capture() {
+			const state: { payload?: Record<string, unknown> } = {};
+			const callbacks = setup({
+				getApiKey: async () => ({ usage_limits: null }),
+				updateApiKey: async (_id: string, payload: Record<string, unknown>) => {
+					state.payload = payload;
+					return { success: true };
+				},
+			});
+			return { state, callbacks };
+		}
+
+		it("forwards reset_usage=false", async () => {
+			const { state, callbacks } = capture();
+			await callbacks.get("update_api_key")?.({
+				id: KEY_ID,
+				reset_usage: false,
+			});
+			assert.equal("reset_usage" in (state.payload ?? {}), true);
+			assert.equal(state.payload?.reset_usage, false);
+		});
+
+		it("builds defaults from default_metadata alone", async () => {
+			const { state, callbacks } = capture();
+			await callbacks.get("update_api_key")?.({
+				id: KEY_ID,
+				default_metadata: { team: "a" },
+			});
+			assert.deepEqual(state.payload?.defaults, {
+				config_id: undefined,
+				metadata: { team: "a" },
+			});
+		});
+
+		it("builds defaults from default_allow_config_override alone, including false", async () => {
+			const { state, callbacks } = capture();
+			await callbacks.get("update_api_key")?.({
+				id: KEY_ID,
+				default_allow_config_override: false,
+			});
+			assert.deepEqual(state.payload?.defaults, {
+				config_id: undefined,
+				metadata: undefined,
+				allow_config_override: false,
+			});
+		});
+
+		it("leaves defaults undefined when no default_* field is given", async () => {
+			const { state, callbacks } = capture();
+			await callbacks.get("update_api_key")?.({ id: KEY_ID, name: "n" });
+			assert.equal(state.payload?.defaults, undefined);
+		});
+
+		it("forwards an explicit null rotation_policy and omits it when absent", async () => {
+			const { state, callbacks } = capture();
+			await callbacks.get("update_api_key")?.({
+				id: KEY_ID,
+				rotation_policy: null,
+			});
+			assert.equal("rotation_policy" in (state.payload ?? {}), true);
+			assert.equal(state.payload?.rotation_policy, null);
+
+			await callbacks.get("update_api_key")?.({ id: KEY_ID, name: "n" });
+			assert.equal("rotation_policy" in (state.payload ?? {}), false);
+		});
+	});
+
+	it("rotate_api_key forwards key_transition_period_ms and returns the expiry", async () => {
+		let captured: unknown[] = [];
+		const callbacks = setup({
+			rotateApiKey: async (...args: unknown[]) => {
+				captured = args;
+				return {
+					id: KEY_ID,
+					key: "new-secret",
+					key_transition_expires_at: "2026-12-12T01:00:00.000Z",
+				};
+			},
+		});
+		const payload = text(
+			await callbacks.get("rotate_api_key")?.({
+				id: KEY_ID,
+				key_transition_period_ms: 3_600_000,
+			}),
+		);
+		assert.deepEqual(captured, [
+			KEY_ID,
+			{ key_transition_period_ms: 3_600_000 },
+		]);
+		assert.equal(payload.id, KEY_ID);
+		assert.equal(payload.key, "new-secret");
+		assert.equal(payload.key_transition_expires_at, "2026-12-12T01:00:00.000Z");
+	});
+});
