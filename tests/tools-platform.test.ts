@@ -2797,9 +2797,13 @@ describe("workspaces tools guards", () => {
 	});
 
 	it("create_scim_workspace_mapping rejects an empty selector next to a real one", async () => {
+		let serviceCalls = 0;
 		const callbacks = workspaceCallbacks({
+			// Resolve rather than throw, so a call that slips past validation
+			// can't satisfy assert.rejects on its own.
 			createScimWorkspaceMapping: async () => {
-				assert.fail("an empty SCIM selector must not reach Portkey");
+				serviceCalls += 1;
+				return {};
 			},
 		});
 		const create = callbacks.get("create_scim_workspace_mapping");
@@ -2819,6 +2823,11 @@ describe("workspaces tools guards", () => {
 				scim_group_id: "group-1",
 				scim_group_name: "",
 			}),
+		);
+		assert.equal(
+			serviceCalls,
+			0,
+			"an empty SCIM selector must not reach Portkey",
 		);
 	});
 
