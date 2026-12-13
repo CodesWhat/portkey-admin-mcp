@@ -339,6 +339,7 @@ describe("response cap", () => {
 
 	it("allows a result exactly at the limit and rejects one byte over", async () => {
 		const tool = egressEntry({ id: "boundary" });
+		delete process.env[LIMIT_ENV];
 		const free = await tool.handler({ id: "e" }, {});
 		const text = (free.content[0] as { text: string }).text;
 		const bytes =
