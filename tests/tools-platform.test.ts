@@ -2693,3 +2693,556 @@ describe("MCP response fields survive the tool output", () => {
 		}
 	});
 });
+
+// ---------------------------------------------------------------------------
+// workspaces tools — guard, forwarding and projection coverage
+// ---------------------------------------------------------------------------
+
+describe("workspaces tools guards", () => {
+	const UUID = "123e4567-e89b-42d3-a456-426614174000";
+	const parse = (result: unknown) =>
+		JSON.parse(
+			(result as { content: Array<{ text: string }> }).content[0]?.text ?? "{}",
+		) as Record<string, unknown>;
+
+	function workspaceCallbacks(workspaces: Record<string, unknown>) {
+		return registerToolCallbacks((server) => {
+			registerWorkspacesTools(server as never, { workspaces } as never);
+		});
+	}
+
+	function workspaceSchemas() {
+		return registerToolSchemas((server) =>
+			registerWorkspacesTools(server as never, {} as never),
+		);
+	}
+
+	function accepts(
+		schemas: ReturnType<typeof workspaceSchemas>,
+		tool: string,
+		field: string,
+		value: unknown,
+	): boolean {
+		const schema = schemas.get(tool)?.[field];
+		assert.ok(schema, `${tool}.${field} should exist`);
+		return schema.safeParse(value).success;
+	}
+
+	const RAW_WORKSPACE = {
+		id: "ws-1",
+		name: "Eng",
+		slug: "eng-slug",
+		description: "Engineering team",
+		created_at: "2026-01-01T00:00:00.000Z",
+		last_updated_at: "2026-02-02T00:00:00.000Z",
+		is_default: 1,
+		defaults: {
+			is_default: 0,
+			metadata: { team: "eng" },
+			object: "workspace" as const,
+		},
+		usage_limits: [{ type: "cost", credit_limit: 10 }],
+		rate_limits: [{ type: "requests", unit: "rpm", value: 5 }],
+		object: "workspace" as const,
+	};
+	const PROJECTED_WORKSPACE = {
+		id: "ws-1",
+		name: "Eng",
+		slug: "eng-slug",
+		description: "Engineering team",
+		created_at: "2026-01-01T00:00:00.000Z",
+		last_updated_at: "2026-02-02T00:00:00.000Z",
+		is_default: 1,
+		defaults: { is_default: 0, metadata: { team: "eng" } },
+		usage_limits: [{ type: "cost", credit_limit: 10 }],
+		rate_limits: [{ type: "requests", unit: "rpm", value: 5 }],
+	};
+	const RAW_MEMBER = {
+		object: "workspace-user" as const,
+		id: "user-1",
+		first_name: "Ada",
+		last_name: "Lovelace",
+		org_role: "admin" as const,
+		role: "manager" as const,
+		status: "active" as const,
+		created_at: "2026-01-01T00:00:00.000Z",
+		last_updated_at: "2026-01-02T00:00:00.000Z",
+	};
+	const PROJECTED_MEMBER = {
+		id: "user-1",
+		name: "Ada Lovelace",
+		organization_role: "admin",
+		workspace_role: "manager",
+		status: "active",
+		created_at: "2026-01-01T00:00:00.000Z",
+		last_updated_at: "2026-01-02T00:00:00.000Z",
+	};
+
+	it("create_scim_workspace_mapping forwards the group id branch", async () => {
+		const requests: unknown[] = [];
+		const callbacks = workspaceCallbacks({
+			createScimWorkspaceMapping: async (request: unknown) => {
+				requests.push(request);
+				return { id: "map-1" };
+			},
+		});
+		await callbacks.get("create_scim_workspace_mapping")?.({
+			workspace_id: "ws-1",
+			role: "admin",
+			scim_group_id: "group-1",
+		});
+		assert.deepEqual(requests, [
+			{ workspace_id: "ws-1", role: "admin", scim_group_id: "group-1" },
+		]);
+	});
+
+	it("create_scim_workspace_mapping rejects an empty selector next to a real one", async () => {
+		let serviceCalls = 0;
+		const callbacks = workspaceCallbacks({
+			// Resolve rather than throw, so a call that slips past validation
+			// can't satisfy assert.rejects on its own.
+			createScimWorkspaceMapping: async () => {
+				serviceCalls += 1;
+				return {};
+			},
+		});
+		const create = callbacks.get("create_scim_workspace_mapping");
+		assert.ok(create);
+		await assert.rejects(() =>
+			create({
+				workspace_id: "ws-1",
+				role: "member",
+				scim_group_id: "",
+				scim_group_name: "Engineering",
+			}),
+		);
+		await assert.rejects(() =>
+			create({
+				workspace_id: "ws-1",
+				role: "member",
+				scim_group_id: "group-1",
+				scim_group_name: "",
+			}),
+		);
+		assert.equal(
+			serviceCalls,
+			0,
+			"an empty SCIM selector must not reach Portkey",
+		);
+	});
+
+	it("delete_scim_workspace_mapping returns the message and the service result", async () => {
+		const ids: string[] = [];
+		const callbacks = workspaceCallbacks({
+			deleteScimWorkspaceMapping: async (id: string) => {
+				ids.push(id);
+				return { success: true, detail: "gone" };
+			},
+		});
+		const payload = parse(
+			await callbacks.get("delete_scim_workspace_mapping")?.({
+				mapping_id: "map-1",
+			}),
+		);
+		assert.deepEqual(ids, ["map-1"]);
+		assert.deepEqual(payload, {
+			message: 'Deleted SCIM workspace mapping "map-1"',
+			success: true,
+			detail: "gone",
+		});
+	});
+
+	it("create_workspace builds defaults from either field alone", async () => {
+		const payloads: Array<Record<string, unknown>> = [];
+		const callbacks = workspaceCallbacks({
+			createWorkspace: async (payload: Record<string, unknown>) => {
+				payloads.push(payload);
+				return { ...RAW_WORKSPACE };
+			},
+		});
+		const create = callbacks.get("create_workspace");
+		assert.ok(create);
+		await create({ name: "Eng", is_default: 0 });
+		await create({ name: "Eng", metadata: { team: "eng" } });
+		assert.deepEqual(payloads[0]?.defaults, {
+			is_default: 0,
+			metadata: undefined,
+		});
+		assert.deepEqual(payloads[1]?.defaults, {
+			is_default: undefined,
+			metadata: { team: "eng" },
+		});
+	});
+
+	it("create_workspace forwards empty users and limit arrays", async () => {
+		const payloads: unknown[] = [];
+		const callbacks = workspaceCallbacks({
+			createWorkspace: async (payload: unknown) => {
+				payloads.push(payload);
+				return { ...RAW_WORKSPACE };
+			},
+		});
+		await callbacks.get("create_workspace")?.({
+			name: "Eng",
+			users: [],
+			usage_limits: [],
+			rate_limits: [],
+		});
+		assert.deepEqual(payloads, [
+			{
+				name: "Eng",
+				slug: undefined,
+				description: undefined,
+				defaults: undefined,
+				users: [],
+				usage_limits: [],
+				rate_limits: [],
+			},
+		]);
+	});
+
+	it("create_workspace returns the message and the projected workspace", async () => {
+		const callbacks = workspaceCallbacks({
+			createWorkspace: async () => ({ ...RAW_WORKSPACE }),
+		});
+		const payload = parse(
+			await callbacks.get("create_workspace")?.({ name: "Eng" }),
+		);
+		assert.deepEqual(payload, {
+			message: 'Successfully created workspace "Eng"',
+			workspace: PROJECTED_WORKSPACE,
+		});
+	});
+
+	it("update_workspace keeps falsy and single-key defaults", async () => {
+		const updates: unknown[] = [];
+		const callbacks = workspaceCallbacks({
+			updateWorkspace: async (id: string, params: unknown) => {
+				updates.push([id, params]);
+				return { success: true };
+			},
+		});
+		const update = callbacks.get("update_workspace");
+		assert.ok(update);
+		await update({ workspace_id: "ws-1", user_api_key_config: null });
+		await update({ workspace_id: "ws-1", metadata: {} });
+		await update({ workspace_id: "ws-1", input_guardrails: [] });
+		await update({ workspace_id: "ws-1", output_guardrails: [] });
+		await update({ workspace_id: "ws-1", is_default: 1 });
+		assert.deepEqual(updates, [
+			["ws-1", { defaults: { user_api_key_config: null } }],
+			["ws-1", { defaults: { metadata: {} } }],
+			["ws-1", { defaults: { input_guardrails: [] } }],
+			["ws-1", { defaults: { output_guardrails: [] } }],
+			["ws-1", { defaults: { is_default: 1 } }],
+		]);
+	});
+
+	it("update_workspace reports the service outcome for the requested workspace", async () => {
+		const results = [{ success: true }, { success: false }];
+		const callbacks = workspaceCallbacks({
+			updateWorkspace: async () => results.shift(),
+		});
+		const update = callbacks.get("update_workspace");
+		assert.ok(update);
+		assert.deepEqual(parse(await update({ workspace_id: "ws-1" })), {
+			message: "Successfully updated workspace",
+			success: true,
+			workspace_id: "ws-1",
+		});
+		assert.deepEqual(parse(await update({ workspace_id: "ws-2" })), {
+			message: "Successfully updated workspace",
+			success: false,
+			workspace_id: "ws-2",
+		});
+	});
+
+	it("delete_workspace names the deleted workspace", async () => {
+		const ids: string[] = [];
+		const callbacks = workspaceCallbacks({
+			deleteWorkspace: async (id: string) => {
+				ids.push(id);
+			},
+		});
+		const payload = parse(
+			await callbacks.get("delete_workspace")?.({ workspace_id: "ws-9" }),
+		);
+		assert.deepEqual(ids, ["ws-9"]);
+		assert.deepEqual(payload, {
+			message: "Successfully deleted workspace ws-9",
+			success: true,
+		});
+	});
+
+	it("add_workspace_member reports what the service returned", async () => {
+		const callbacks = workspaceCallbacks({
+			addWorkspaceMember: async () => ({
+				success: false,
+				workspace_id: "ws-from-service",
+				user_id: "user-from-service",
+				role: "member",
+			}),
+		});
+		const payload = parse(
+			await callbacks.get("add_workspace_member")?.({
+				workspace_id: "ws-1",
+				user_id: UUID,
+				role: "admin",
+			}),
+		);
+		assert.deepEqual(payload, {
+			message: "Successfully added user to workspace as admin",
+			success: false,
+			workspace_id: "ws-from-service",
+			user_id: "user-from-service",
+			role: "member",
+		});
+	});
+
+	it("update_workspace_member forwards ids and projects the member", async () => {
+		const calls: unknown[] = [];
+		const callbacks = workspaceCallbacks({
+			updateWorkspaceMember: async (...args: unknown[]) => {
+				calls.push(args);
+				return { ...RAW_MEMBER };
+			},
+		});
+		const payload = parse(
+			await callbacks.get("update_workspace_member")?.({
+				workspace_id: "ws-1",
+				user_id: "user-1",
+				role: "manager",
+			}),
+		);
+		assert.deepEqual(calls, [["ws-1", "user-1", { role: "manager" }]]);
+		assert.deepEqual(payload, {
+			message: "Successfully updated member role to manager",
+			member: PROJECTED_MEMBER,
+		});
+	});
+
+	it("list_workspace_members forwards the workspace id and filters separately", async () => {
+		const calls: unknown[] = [];
+		const callbacks = workspaceCallbacks({
+			listWorkspaceMembers: async (...args: unknown[]) => {
+				calls.push(args);
+				return { total: 1, object: "list", data: [{ ...RAW_MEMBER }] };
+			},
+		});
+		const payload = parse(
+			await callbacks.get("list_workspace_members")?.({
+				workspace_id: "ws-1",
+				current_page: 2,
+				page_size: 10,
+				role: "manager",
+				email: "ada@example.com",
+			}),
+		);
+		assert.deepEqual(calls, [
+			[
+				"ws-1",
+				{
+					current_page: 2,
+					page_size: 10,
+					role: "manager",
+					email: "ada@example.com",
+				},
+			],
+		]);
+		assert.deepEqual(payload, { total: 1, members: [PROJECTED_MEMBER] });
+	});
+
+	it("list_workspaces forwards filters and projects every field", async () => {
+		const calls: unknown[] = [];
+		const callbacks = workspaceCallbacks({
+			listWorkspaces: async (params: unknown) => {
+				calls.push(params);
+				return { total: 7, object: "list", data: [{ ...RAW_WORKSPACE }] };
+			},
+		});
+		const params = {
+			page_size: 5,
+			current_page: 1,
+			name: "Eng",
+			exact_name: "Eng",
+			status: "archived",
+		};
+		const payload = parse(await callbacks.get("list_workspaces")?.(params));
+		assert.deepEqual(calls, [params]);
+		assert.deepEqual(payload, { total: 7, workspaces: [PROJECTED_WORKSPACE] });
+	});
+
+	it("get_workspace requests the id and projects every field", async () => {
+		const ids: string[] = [];
+		const callbacks = workspaceCallbacks({
+			getWorkspace: async (id: string) => {
+				ids.push(id);
+				return { ...RAW_WORKSPACE, users: [{ ...RAW_MEMBER }] };
+			},
+		});
+		const payload = parse(
+			await callbacks.get("get_workspace")?.({ workspace_id: "ws-7" }),
+		);
+		assert.deepEqual(ids, ["ws-7"]);
+		assert.deepEqual(payload, {
+			...PROJECTED_WORKSPACE,
+			users: [PROJECTED_MEMBER],
+		});
+	});
+
+	it("get_workspace_member and remove_workspace_member forward both ids", async () => {
+		const calls: unknown[] = [];
+		const callbacks = workspaceCallbacks({
+			getWorkspaceMember: async (...args: unknown[]) => {
+				calls.push(["get", ...args]);
+				return { ...RAW_MEMBER };
+			},
+			removeWorkspaceMember: async (...args: unknown[]) => {
+				calls.push(["remove", ...args]);
+			},
+		});
+		const removed = parse(
+			await callbacks.get("remove_workspace_member")?.({
+				workspace_id: "ws-1",
+				user_id: "user-1",
+			}),
+		);
+		await callbacks.get("get_workspace_member")?.({
+			workspace_id: "ws-1",
+			user_id: "user-1",
+		});
+		assert.deepEqual(calls, [
+			["remove", "ws-1", "user-1"],
+			["get", "ws-1", "user-1"],
+		]);
+		assert.deepEqual(removed, {
+			message: "Successfully removed user from workspace",
+			success: true,
+		});
+	});
+
+	it("enforces the usage and rate limit schema bounds on create and update", () => {
+		const schemas = workspaceSchemas();
+		for (const tool of ["create_workspace", "update_workspace"]) {
+			const usage = (item: unknown) =>
+				accepts(schemas, tool, "usage_limits", [item]);
+			const rate = (item: unknown) =>
+				accepts(schemas, tool, "rate_limits", [item]);
+
+			assert.equal(usage({ credit_limit: 1 }), true, tool);
+			assert.equal(usage({ credit_limit: 0 }), false, tool);
+			assert.equal(usage({ alert_threshold: 0.5 }), true, tool);
+			assert.equal(usage({ alert_threshold: 0 }), false, tool);
+			assert.equal(usage({ type: "tokens" }), true, tool);
+			assert.equal(usage({ type: "requests" }), false, tool);
+			assert.equal(usage({ periodic_reset: "weekly" }), true, tool);
+			assert.equal(usage({ periodic_reset: null }), true, tool);
+			assert.equal(usage({ periodic_reset: "daily" }), false, tool);
+			assert.equal(usage({ periodic_reset_days: 1 }), true, tool);
+			assert.equal(usage({ periodic_reset_days: 365 }), true, tool);
+			assert.equal(usage({ periodic_reset_days: null }), true, tool);
+			assert.equal(usage({ periodic_reset_days: 0 }), false, tool);
+			assert.equal(usage({ periodic_reset_days: 366 }), false, tool);
+			assert.equal(usage({ periodic_reset_days: 1.5 }), false, tool);
+			assert.equal(
+				usage({ next_usage_reset_at: "2026-12-01T00:00:00+05:30" }),
+				true,
+				tool,
+			);
+			assert.equal(usage({ next_usage_reset_at: null }), true, tool);
+			assert.equal(usage({ next_usage_reset_at: "next week" }), false, tool);
+
+			assert.equal(rate({ value: 0 }), true, tool);
+			assert.equal(rate({ value: 100 }), true, tool);
+			assert.equal(rate({ value: -1 }), false, tool);
+			assert.equal(rate({ value: 1.5 }), false, tool);
+			assert.equal(rate({ type: "tokens" }), true, tool);
+			assert.equal(rate({ type: "cost" }), false, tool);
+			assert.equal(rate({ unit: "rpd" }), true, tool);
+			assert.equal(rate({ unit: "rps" }), false, tool);
+		}
+	});
+
+	it("enforces the workspace field schemas on create and update", () => {
+		const schemas = workspaceSchemas();
+		for (const tool of ["create_workspace", "update_workspace"]) {
+			assert.equal(accepts(schemas, tool, "is_default", "1"), true, tool);
+			assert.equal(accepts(schemas, tool, "metadata", { a: "b" }), true, tool);
+			assert.equal(accepts(schemas, tool, "metadata", { a: 1 }), false, tool);
+		}
+		assert.equal(
+			accepts(schemas, "update_workspace", "user_api_key_config", null),
+			true,
+		);
+	});
+
+	it("enforces role, uuid and filter schemas on membership and list tools", () => {
+		const schemas = workspaceSchemas();
+		for (const tool of ["add_workspace_member", "update_workspace_member"]) {
+			assert.equal(accepts(schemas, tool, "role", "manager"), true, tool);
+			assert.equal(accepts(schemas, tool, "role", "owner"), false, tool);
+		}
+		for (const tool of [
+			"add_workspace_member",
+			"get_workspace_member",
+			"update_workspace_member",
+			"remove_workspace_member",
+		]) {
+			assert.equal(accepts(schemas, tool, "user_id", UUID), true, tool);
+			assert.equal(accepts(schemas, tool, "user_id", "ada@x.io"), false, tool);
+		}
+		assert.equal(
+			accepts(schemas, "list_workspace_members", "role", "manager"),
+			true,
+		);
+		assert.equal(
+			accepts(schemas, "list_workspace_members", "role", "owner"),
+			false,
+		);
+		assert.equal(
+			accepts(schemas, "list_workspace_members", "email", "ada@example.com"),
+			true,
+		);
+		assert.equal(
+			accepts(schemas, "list_workspace_members", "email", "not-an-email"),
+			false,
+		);
+		assert.equal(
+			accepts(schemas, "list_workspaces", "status", "archived"),
+			true,
+		);
+		assert.equal(
+			accepts(schemas, "list_workspaces", "status", "deleted"),
+			false,
+		);
+	});
+
+	it("enforces the SCIM selector and page schemas", () => {
+		const schemas = workspaceSchemas();
+		assert.equal(
+			accepts(schemas, "create_scim_workspace_mapping", "role", "manager"),
+			true,
+		);
+		assert.equal(
+			accepts(schemas, "create_scim_workspace_mapping", "role", "owner"),
+			false,
+		);
+		for (const field of ["scim_group_id", "scim_group_name"]) {
+			assert.equal(
+				accepts(schemas, "create_scim_workspace_mapping", field, "x"),
+				true,
+				field,
+			);
+			assert.equal(
+				accepts(schemas, "create_scim_workspace_mapping", field, ""),
+				false,
+				field,
+			);
+		}
+		for (const tool of ["list_scim_workspace_mappings", "list_scim_groups"]) {
+			assert.equal(accepts(schemas, tool, "page", 0), true, tool);
+			assert.equal(accepts(schemas, tool, "page", -1), false, tool);
+			assert.equal(accepts(schemas, tool, "page", 1.5), false, tool);
+		}
+	});
+});
