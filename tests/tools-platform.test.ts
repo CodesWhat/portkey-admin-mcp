@@ -1007,6 +1007,630 @@ describe("secret references domain", () => {
 			/raw-system-token-must-not-leak/,
 		);
 	});
+
+	const AUTH_CONFIGS = {
+		aws_sm: { aws_auth_type: "serviceRole", aws_region: "us-east-1" },
+		azure_kv: {
+			azure_auth_mode: "default",
+			azure_vault_url: "https://example.vault.azure.net",
+		},
+		hashicorp_vault: {
+			vault_auth_type: "kubernetes",
+			vault_addr: "https://vault.example.com",
+			vault_role: "role",
+		},
+	} as const;
+	const MANAGERS = Object.keys(AUTH_CONFIGS) as Array<
+		keyof typeof AUTH_CONFIGS
+	>;
+	const CREATE_BASE = {
+		name: "prod-openai",
+		manager_type: "aws_sm",
+		auth_config: AUTH_CONFIGS.aws_sm,
+		secret_path: "prod/openai",
+	};
+
+	function secretReferenceCallbacks(service: Record<string, unknown>) {
+		return registerToolCallbacks((server) => {
+			registerSecretReferencesTools(
+				server as never,
+				{ secretReferences: service } as never,
+			);
+		});
+	}
+
+	it("accepts only the authentication family that matches manager_type", async () => {
+		const calls: unknown[] = [];
+		const create = secretReferenceCallbacks({
+			createSecretReference: async (params: unknown) => {
+				calls.push(params);
+				return { id: "id-1", slug: "slug-1" };
+			},
+		}).get("create_secret_reference");
+		assert.ok(create);
+
+		for (const manager of MANAGERS) {
+			for (const family of MANAGERS) {
+				const before = calls.length;
+				const request = {
+					...CREATE_BASE,
+					manager_type: manager,
+					auth_config: AUTH_CONFIGS[family],
+				};
+				if (manager === family) {
+					await create(request);
+					assert.equal(calls.length, before + 1, `${manager} accepts itself`);
+				} else {
+					await assert.rejects(
+						() => create(request),
+						new RegExp(`does not match manager_type ${manager}`),
+					);
+					assert.equal(
+						calls.length,
+						before,
+						`${manager} with ${family} auth never reaches the service`,
+					);
+				}
+			}
+		}
+	});
+
+	it("rejects allow_all_workspaces=true with allowed_workspaces on create and update", async () => {
+		const calls: unknown[] = [];
+		const callbacks = secretReferenceCallbacks({
+			createSecretReference: async (params: unknown) => {
+				calls.push(["create", params]);
+				return { id: "id-1", slug: "slug-1" };
+			},
+			updateSecretReference: async (id: string, params: unknown) => {
+				calls.push(["update", id, params]);
+				return {};
+			},
+		});
+		const create = callbacks.get("create_secret_reference");
+		const update = callbacks.get("update_secret_reference");
+		assert.ok(create && update);
+
+		await assert.rejects(
+			() =>
+				create({
+					...CREATE_BASE,
+					allow_all_workspaces: true,
+					allowed_workspaces: ["workspace-1"],
+				}),
+			/allow_all_workspaces=true is mutually exclusive with allowed_workspaces/,
+		);
+		await assert.rejects(
+			() =>
+				update({
+					id: "prod-openai",
+					allow_all_workspaces: true,
+					allowed_workspaces: ["workspace-1"],
+				}),
+			/allow_all_workspaces=true is mutually exclusive with allowed_workspaces/,
+		);
+		assert.equal(
+			calls.length,
+			0,
+			"a conflicting request never reaches the service",
+		);
+
+		for (const scope of [
+			{ allow_all_workspaces: true },
+			{ allowed_workspaces: ["workspace-1"] },
+			{ allow_all_workspaces: false, allowed_workspaces: ["workspace-1"] },
+		]) {
+			await create({ ...CREATE_BASE, ...scope });
+			await update({ id: "prod-openai", ...scope });
+		}
+		assert.equal(calls.length, 6, "every non-conflicting scope is accepted");
+	});
+
+	it("validates update auth_config families and lets updates without auth_config through", async () => {
+		const calls: unknown[] = [];
+		const update = secretReferenceCallbacks({
+			updateSecretReference: async (id: string, params: unknown) => {
+				calls.push([id, params]);
+				return {};
+			},
+		}).get("update_secret_reference");
+		assert.ok(update);
+
+		await update({ id: "prod-openai", description: "only a description" });
+		assert.deepEqual(calls, [
+			["prod-openai", { description: "only a description" }],
+		]);
+
+		for (const auth_config of [
+			{ aws_region: "us-east-1", aws_role_arn: "arn:aws:iam::1:role/r" },
+			{
+				azure_auth_mode: "managed",
+				azure_vault_url: "https://example.vault.azure.net",
+			},
+			{ vault_addr: "https://vault.example.com", vault_token: "t" },
+		]) {
+			const callsBefore: number = calls.length;
+			await update({ id: "prod-openai", auth_config });
+			assert.equal(calls.length, callsBefore + 1);
+		}
+
+		const rejected = [
+			{ aws_region: "us-east-1", azure_vault_url: "https://a.example.com" },
+			{ aws_region: "us-east-1", vault_addr: "https://v.example.com" },
+			{ azure_vault_url: "https://a.example.com", vault_addr: "https://v" },
+			{ aws_region: "us-east-1", extra_field: "x" },
+			{ azure_vault_url: "https://a.example.com", extra_field: "x" },
+			{ vault_addr: "https://v.example.com", extra_field: "x" },
+		];
+		const before = calls.length;
+		for (const auth_config of rejected) {
+			await assert.rejects(
+				() => update({ id: "prod-openai", auth_config }),
+				/exactly one secret-manager family/,
+			);
+		}
+		assert.equal(
+			calls.length,
+			before,
+			"mixed families never reach the service",
+		);
+	});
+
+	it("reports the real total, curated fields and an untouched tags filter on list", async () => {
+		let received: Record<string, unknown> | undefined;
+		const list = secretReferenceCallbacks({
+			listSecretReferences: async (params: Record<string, unknown>) => {
+				received = params;
+				return {
+					object: "list",
+					total: 7,
+					data: [
+						{
+							id: "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+							name: "prod-openai",
+							slug: "prod-openai",
+							manager_type: "aws_sm",
+							status: "ACTIVE",
+							created_at: "2026-07-14T00:00:00.000Z",
+							last_updated_at: "2026-07-15T00:00:00.000Z",
+							secret_path: "prod/openai",
+							auth_config: { aws_secret_access_key: "must-not-leak" },
+						},
+					],
+				};
+			},
+		}).get("list_secret_references");
+		assert.ok(list);
+
+		const payload = parseToolResult(await list({ search: "prod" }));
+		assert.equal(received?.search, "prod");
+		assert.ok(received && "tags" in received && received.tags === undefined);
+		assert.equal(payload.total, 7);
+		assert.deepEqual(payload.secret_references, [
+			{
+				id: "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+				name: "prod-openai",
+				slug: "prod-openai",
+				manager_type: "aws_sm",
+				status: "ACTIVE",
+				created_at: "2026-07-14T00:00:00.000Z",
+				last_updated_at: "2026-07-15T00:00:00.000Z",
+			},
+		]);
+	});
+
+	it("looks up the requested id on get and keeps the reference metadata", async () => {
+		const ids: string[] = [];
+		const get = secretReferenceCallbacks({
+			getSecretReference: async (id: string) => {
+				ids.push(id);
+				return {
+					id: "3c90c3cc-0d44-4b50-8888-8dd25736052a",
+					name: "prod-vault",
+					secret_path: "prod/openai",
+					auth_config: { vault_token: "raw", vault_addr: "https://v" },
+				};
+			},
+		}).get("get_secret_reference");
+		assert.ok(get);
+
+		const payload = parseToolResult(await get({ id: "prod-vault" }));
+		assert.deepEqual(ids, ["prod-vault"]);
+		assert.equal(payload.secret_path, "prod/openai");
+		assert.equal(payload.name, "prod-vault");
+		assert.deepEqual(payload.auth_config, {
+			vault_token: "[REDACTED]",
+			vault_addr: "https://v",
+		});
+	});
+
+	it("names the reference in the write results and passes the delete outcome through", async () => {
+		const callbacks = secretReferenceCallbacks({
+			createSecretReference: async () => ({ id: "id-1", slug: "made-slug" }),
+			updateSecretReference: async () => ({}),
+			deleteSecretReference: async () => ({ success: false }),
+		});
+		const create = callbacks.get("create_secret_reference");
+		const update = callbacks.get("update_secret_reference");
+		const remove = callbacks.get("delete_secret_reference");
+		assert.ok(create && update && remove);
+
+		const created = parseToolResult(await create(CREATE_BASE));
+		assert.equal(
+			created.message,
+			'Successfully created Secret Reference "made-slug"',
+		);
+		const updated = parseToolResult(
+			await update({ id: "ref-1", name: "renamed" }),
+		);
+		assert.equal(
+			updated.message,
+			'Successfully updated Secret Reference "ref-1"',
+		);
+		const removed = parseToolResult(await remove({ id: "ref-2" }));
+		assert.equal(
+			removed.message,
+			'Successfully deleted Secret Reference "ref-2"',
+		);
+		assert.equal(removed.success, false);
+	});
+
+	describe("input schema bounds", () => {
+		const schemas = registerToolSchemas((server) => {
+			registerSecretReferencesTools(
+				server as never,
+				{ secretReferences: {} } as never,
+			);
+		});
+		const field = (tool: string, name: string) => {
+			const schema = schemas.get(tool)?.[name];
+			assert.ok(schema, `${tool}.${name} has a schema`);
+			return schema;
+		};
+		const ok = (tool: string, name: string, value: unknown) =>
+			field(tool, name).safeParse(value).success;
+
+		it("bounds create scalars at their documented limits", () => {
+			const UUID = "3c90c3cc-0d44-4b50-8888-8dd25736052a";
+			assert.equal(
+				ok("create_secret_reference", "name", "a".repeat(255)),
+				true,
+			);
+			assert.equal(
+				ok("create_secret_reference", "name", "a".repeat(256)),
+				false,
+			);
+			assert.equal(ok("create_secret_reference", "name", ""), false);
+			assert.equal(
+				ok("create_secret_reference", "secret_path", "a".repeat(1024)),
+				true,
+			);
+			assert.equal(
+				ok("create_secret_reference", "secret_path", "a".repeat(1025)),
+				false,
+			);
+			assert.equal(
+				ok("create_secret_reference", "organisation_id", UUID),
+				true,
+			);
+			assert.equal(
+				ok("create_secret_reference", "organisation_id", "org-1"),
+				false,
+			);
+			assert.equal(
+				ok("create_secret_reference", "slug", "Prod_openai-1"),
+				true,
+			);
+			assert.equal(
+				ok("create_secret_reference", "slug", "a".repeat(255)),
+				true,
+			);
+			assert.equal(
+				ok("create_secret_reference", "slug", "a".repeat(256)),
+				false,
+			);
+			assert.equal(ok("create_secret_reference", "slug", "has space"), false);
+			assert.equal(ok("create_secret_reference", "slug", "has.dot"), false);
+			assert.equal(ok("create_secret_reference", "slug", ""), false);
+			assert.equal(
+				ok("create_secret_reference", "description", "a".repeat(1024)),
+				true,
+			);
+			assert.equal(
+				ok("create_secret_reference", "description", "a".repeat(1025)),
+				false,
+			);
+			assert.equal(ok("create_secret_reference", "description", null), true);
+			assert.equal(
+				ok("create_secret_reference", "secret_key", "a".repeat(255)),
+				true,
+			);
+			assert.equal(
+				ok("create_secret_reference", "secret_key", "a".repeat(256)),
+				false,
+			);
+			assert.equal(ok("create_secret_reference", "secret_key", null), true);
+			assert.equal(
+				ok("create_secret_reference", "allowed_workspaces", []),
+				false,
+			);
+			assert.equal(
+				ok("create_secret_reference", "allowed_workspaces", ["w"]),
+				true,
+			);
+			assert.equal(ok("create_secret_reference", "tags", null), true);
+			assert.equal(ok("create_secret_reference", "tags", { team: "a" }), true);
+			assert.equal(ok("create_secret_reference", "tags", { team: 1 }), false);
+			for (const manager of MANAGERS) {
+				assert.equal(
+					ok("create_secret_reference", "manager_type", manager),
+					true,
+				);
+			}
+			assert.equal(
+				ok("create_secret_reference", "manager_type", "gcp_sm"),
+				false,
+			);
+		});
+
+		it("bounds update, list, get and delete inputs", () => {
+			assert.equal(ok("update_secret_reference", "id", ""), false);
+			assert.equal(
+				ok("update_secret_reference", "name", "a".repeat(255)),
+				true,
+			);
+			assert.equal(
+				ok("update_secret_reference", "name", "a".repeat(256)),
+				false,
+			);
+			assert.equal(ok("update_secret_reference", "name", ""), false);
+			assert.equal(
+				ok("update_secret_reference", "description", "a".repeat(1025)),
+				false,
+			);
+			assert.equal(ok("update_secret_reference", "description", null), true);
+			assert.equal(
+				ok("update_secret_reference", "secret_path", "a".repeat(1024)),
+				true,
+			);
+			assert.equal(
+				ok("update_secret_reference", "secret_path", "a".repeat(1025)),
+				false,
+			);
+			assert.equal(
+				ok("update_secret_reference", "secret_key", "a".repeat(255)),
+				true,
+			);
+			assert.equal(
+				ok("update_secret_reference", "secret_key", "a".repeat(256)),
+				false,
+			);
+			assert.equal(ok("update_secret_reference", "secret_key", null), true);
+			assert.equal(
+				ok("update_secret_reference", "allowed_workspaces", []),
+				false,
+			);
+			assert.equal(
+				ok("update_secret_reference", "allowed_workspaces", ["w"]),
+				true,
+			);
+			assert.equal(ok("update_secret_reference", "tags", null), true);
+			assert.equal(ok("update_secret_reference", "tags", { team: 1 }), false);
+			assert.equal(
+				ok("list_secret_references", "search", "a".repeat(255)),
+				true,
+			);
+			assert.equal(
+				ok("list_secret_references", "search", "a".repeat(256)),
+				false,
+			);
+			assert.equal(ok("list_secret_references", "search", ""), false);
+			for (const manager of MANAGERS) {
+				assert.equal(
+					ok("list_secret_references", "manager_type", manager),
+					true,
+				);
+			}
+			assert.equal(
+				ok("list_secret_references", "manager_type", "gcp_sm"),
+				false,
+			);
+			assert.equal(ok("list_secret_references", "tags", { team: "a" }), true);
+			assert.equal(ok("list_secret_references", "tags", { team: 1 }), false);
+			assert.equal(ok("get_secret_reference", "id", ""), false);
+			assert.equal(ok("get_secret_reference", "id", "prod-openai"), true);
+			assert.equal(ok("delete_secret_reference", "id", ""), false);
+			assert.equal(ok("delete_secret_reference", "id", "prod-openai"), true);
+		});
+
+		const AZURE_URL = "https://example.vault.azure.net";
+		const VAULT_URL = "https://vault.example.com";
+		const CREATE_VARIANTS: Array<{
+			required: Record<string, unknown>;
+			optional?: Record<string, unknown>;
+		}> = [
+			{
+				required: {
+					aws_auth_type: "accessKey",
+					aws_access_key_id: "AKIA",
+					aws_secret_access_key: "secret",
+					aws_region: "us-east-1",
+				},
+			},
+			{
+				required: {
+					aws_auth_type: "assumedRole",
+					aws_role_arn: "arn:aws:iam::1:role/r",
+					aws_region: "us-east-1",
+				},
+				optional: { aws_external_id: "external" },
+			},
+			{
+				required: { aws_auth_type: "serviceRole" },
+				optional: { aws_region: "us-east-1" },
+			},
+			{
+				required: {
+					azure_auth_mode: "entra",
+					azure_entra_tenant_id: "tenant",
+					azure_entra_client_id: "client",
+					azure_entra_client_secret: "secret",
+					azure_vault_url: AZURE_URL,
+				},
+			},
+			{
+				required: { azure_auth_mode: "managed", azure_vault_url: AZURE_URL },
+				optional: { azure_managed_client_id: "client" },
+			},
+			{
+				required: { azure_auth_mode: "default", azure_vault_url: AZURE_URL },
+			},
+			{
+				required: {
+					vault_auth_type: "token",
+					vault_addr: VAULT_URL,
+					vault_token: "secret",
+				},
+				optional: { vault_namespace: "ns" },
+			},
+			{
+				required: {
+					vault_auth_type: "approle",
+					vault_addr: VAULT_URL,
+					vault_role_id: "role",
+					vault_secret_id: "secret",
+				},
+				optional: { vault_namespace: "ns" },
+			},
+			{
+				required: {
+					vault_auth_type: "kubernetes",
+					vault_addr: VAULT_URL,
+					vault_role: "role",
+				},
+				optional: { vault_namespace: "ns" },
+			},
+		];
+
+		it("holds every create auth variant to its required, optional and strict fields", () => {
+			const parse = (value: unknown) =>
+				field("create_secret_reference", "auth_config").safeParse(value)
+					.success;
+			for (const { required, optional = {} } of CREATE_VARIANTS) {
+				const label = JSON.stringify(required);
+				assert.equal(parse(required), true, `accepts ${label}`);
+				assert.equal(
+					parse({ ...required, ...optional }),
+					true,
+					`accepts optional ${label}`,
+				);
+				assert.equal(
+					parse({ ...required, extra_field: "x" }),
+					false,
+					`strict ${label}`,
+				);
+				assert.equal(
+					parse({ ...required, ...optional, extra_field: "x" }),
+					false,
+					`strict with optionals ${label}`,
+				);
+				for (const key of Object.keys(required)) {
+					const { [key]: _omitted, ...rest } = required;
+					assert.equal(parse(rest), false, `requires ${key} in ${label}`);
+				}
+				for (const key of Object.keys(required)) {
+					if (typeof required[key] === "string" && key !== "aws_auth_type") {
+						assert.equal(
+							parse({ ...required, [key]: "" }),
+							false,
+							`rejects empty ${key} in ${label}`,
+						);
+					}
+				}
+				for (const key of Object.keys(optional)) {
+					const { [key]: _omitted, ...rest } = { ...required, ...optional };
+					assert.equal(parse(rest), true, `${key} is optional in ${label}`);
+				}
+			}
+			assert.equal(
+				parse({
+					aws_auth_type: "assumedRole",
+					aws_role_arn: "arn:aws:iam::1:role/r",
+					aws_region: "us-east-1",
+					aws_external_id: null,
+				}),
+				true,
+				"aws_external_id may be null",
+			);
+			assert.equal(
+				parse({ azure_auth_mode: "default", azure_vault_url: "vault" }),
+				false,
+			);
+			assert.equal(
+				parse({
+					vault_auth_type: "token",
+					vault_addr: "vault",
+					vault_token: "t",
+				}),
+				false,
+			);
+			assert.equal(parse({ aws_auth_type: "other", aws_region: "r" }), false);
+		});
+
+		it("holds each update auth family to its own fields", () => {
+			const parse = (value: unknown) =>
+				field("update_secret_reference", "auth_config").safeParse(value)
+					.success;
+			for (const accepted of [
+				{ aws_auth_type: "serviceRole" },
+				{
+					aws_auth_type: "accessKey",
+					aws_access_key_id: "k",
+					aws_secret_access_key: "s",
+				},
+				{ aws_region: "us-east-1", aws_role_arn: "arn", aws_external_id: null },
+				{ azure_auth_mode: "managed", azure_managed_client_id: "" },
+				{
+					azure_auth_mode: "entra",
+					azure_entra_tenant_id: "t",
+					azure_entra_client_id: "c",
+					azure_entra_client_secret: "s",
+				},
+				{ azure_vault_url: AZURE_URL },
+				{
+					vault_auth_type: "approle",
+					vault_role_id: "r",
+					vault_secret_id: "s",
+				},
+				{
+					vault_auth_type: "token",
+					vault_addr: VAULT_URL,
+					vault_token: "t",
+					vault_namespace: "",
+				},
+				{ vault_role: "role" },
+			]) {
+				assert.equal(parse(accepted), true, JSON.stringify(accepted));
+			}
+			for (const rejected of [
+				{ aws_region: "us-east-1", extra_field: "x" },
+				{ azure_vault_url: AZURE_URL, extra_field: "x" },
+				{ vault_addr: VAULT_URL, extra_field: "x" },
+				{ aws_auth_type: "bogus" },
+				{ azure_auth_mode: "bogus" },
+				{ vault_auth_type: "bogus" },
+				{ aws_access_key_id: "" },
+				{ aws_secret_access_key: "" },
+				{ azure_entra_client_secret: "" },
+				{ azure_vault_url: "vault" },
+				{ vault_addr: "vault" },
+				{ vault_token: "" },
+				{ vault_secret_id: "" },
+			]) {
+				assert.equal(parse(rejected), false, JSON.stringify(rejected));
+			}
+		});
+	});
 });
 
 // ---------------------------------------------------------------------------
