@@ -1197,3 +1197,451 @@ describe("credential masking corpus", () => {
 		assert.ok(sentinelCount > MASKING_CORPUS_SIZE, "corpus must carry secrets");
 	});
 });
+
+describe("integrations tool guard corpus", () => {
+	function integrationsWith(service: Record<string, unknown>) {
+		return callbacksForDomain("integrations", { integrations: service });
+	}
+
+	it("sends tags to list_integrations only when supplied", async () => {
+		const received: unknown[] = [];
+		const callback = integrationsWith({
+			listIntegrations: async (params: unknown) => {
+				received.push(params);
+				return { total: 0, data: [] };
+			},
+		}).get("list_integrations");
+		assert.ok(callback);
+
+		await callback({ current_page: 1, page_size: 10 });
+		await callback({ current_page: 1, page_size: 10, tags: { team: "ml" } });
+
+		assert.deepEqual(received, [
+			{
+				current_page: 1,
+				page_size: 10,
+				workspace_id: undefined,
+				type: undefined,
+			},
+			{
+				current_page: 1,
+				page_size: 10,
+				workspace_id: undefined,
+				type: undefined,
+				tags: { team: "ml" },
+			},
+		]);
+		assert.equal(Object.hasOwn(received[0] as object, "tags"), false);
+	});
+
+	it("maps every flat provider field into configurations on create and update", async () => {
+		const received: unknown[] = [];
+		const callbacks = integrationsWith({
+			createIntegration: async (params: unknown) => {
+				received.push(["create", params]);
+				return { id: "int-1", slug: "int-slug" };
+			},
+			updateIntegration: async (slug: string, params: unknown) => {
+				received.push(["update", slug, params]);
+				return { success: false };
+			},
+		});
+		const create = callbacks.get("create_integration");
+		const update = callbacks.get("update_integration");
+		assert.ok(create && update);
+
+		const flat = {
+			api_version: "2024-02-01",
+			resource_name: "res",
+			deployment_name: "dep",
+			aws_region: "us-east-1",
+			aws_access_key_id: "AKIA-ID",
+			aws_secret_access_key: "aws-secret-value",
+			vertex_project_id: "project-1",
+			vertex_region: "us-central1",
+			custom_host: "https://llm.example.com",
+		};
+		const created = parseEnvelope(
+			await create({ name: "Prod", ai_provider_id: "openai", ...flat }),
+		);
+		const updated = parseEnvelope(await update({ slug: "prod", ...flat }));
+
+		assert.equal(created.id, "int-1");
+		assert.equal(created.slug, "int-slug");
+		assert.equal(created.message, 'Successfully created integration "Prod"');
+		assert.equal(updated.success, false);
+		assert.equal(updated.message, 'Successfully updated integration "prod"');
+		const [createCall, updateCall] = received as [
+			[string, { configurations: unknown }],
+			[string, string, { configurations: unknown }],
+		];
+		assert.deepEqual(createCall[1].configurations, flat);
+		assert.deepEqual(updateCall[2].configurations, flat);
+	});
+
+	it("reports the delete result and slug from delete_integration", async () => {
+		const callback = integrationsWith({
+			deleteIntegration: async () => ({ success: false }),
+		}).get("delete_integration");
+		assert.ok(callback);
+
+		const payload = parseEnvelope(await callback({ slug: "old-openai" }));
+
+		assert.equal(payload.success, false);
+		assert.equal(
+			payload.message,
+			'Successfully deleted integration "old-openai"',
+		);
+	});
+
+	it("falls back to legacy model fields when the current ones are absent", async () => {
+		const callback = integrationsWith({
+			listIntegrationModels: async () => ({
+				total: 2,
+				data: [
+					{
+						id: "m1",
+						model_id: "legacy-id",
+						model_name: "Legacy",
+						custom: true,
+					},
+					{
+						id: "m2",
+						slug: "new",
+						name: "New",
+						is_custom: false,
+						custom: true,
+					},
+				],
+			}),
+		}).get("list_integration_models");
+		assert.ok(callback);
+
+		const payload = parseEnvelope(
+			await callback({ slug: "openai", current_page: 0, page_size: 10 }),
+		);
+		const models = payload.models as Array<Record<string, unknown>>;
+
+		assert.equal(models[0]?.slug, "legacy-id");
+		assert.equal(models[0]?.name, "Legacy");
+		assert.equal(models[0]?.is_custom, true);
+		assert.equal(models[1]?.slug, "new");
+		assert.equal(models[1]?.name, "New");
+		assert.equal(models[1]?.is_custom, false);
+	});
+
+	it("requires global_workspace_access_enabled whenever a global limit is set", async () => {
+		let calls = 0;
+		const callback = integrationsWith({
+			updateIntegrationWorkspaces: async () => {
+				calls++;
+				return { success: true };
+			},
+		}).get("update_integration_workspaces");
+		assert.ok(callback);
+
+		for (const limit of [
+			{ global_credit_limit: 100 },
+			{ global_alert_threshold: 50 },
+			{ global_rate_limit_rpm: 10 },
+		]) {
+			const rejected = (await callback({
+				slug: "openai",
+				workspaces: [],
+				...limit,
+			})) as { isError?: boolean; content: Array<{ text: string }> };
+			assert.equal(rejected.isError, true);
+			assert.match(
+				rejected.content[0]?.text ?? "",
+				/global_workspace_access_enabled is required when setting global limits/,
+			);
+		}
+		assert.equal(calls, 0);
+
+		const accepted = parseEnvelope(
+			await callback({
+				slug: "openai",
+				workspaces: [],
+				global_workspace_access_enabled: false,
+				global_credit_limit: 100,
+			}),
+		);
+		assert.equal(accepted.success, true);
+		assert.equal(calls, 1);
+	});
+
+	it("builds global usage limits from either credit limit or alert threshold alone", async () => {
+		const received: Array<{ global_workspace_access?: unknown }> = [];
+		const callback = integrationsWith({
+			updateIntegrationWorkspaces: async (
+				_slug: string,
+				params: { global_workspace_access?: unknown },
+			) => {
+				received.push(params);
+				return { success: false };
+			},
+		}).get("update_integration_workspaces");
+		assert.ok(callback);
+
+		const base = {
+			slug: "openai",
+			global_workspace_access_enabled: false,
+			workspaces: [{ id: "ws-off", enabled: false }],
+		};
+		const creditOnly = parseEnvelope(
+			await callback({ ...base, global_credit_limit: 50 }),
+		);
+		await callback({ ...base, global_alert_threshold: 0 });
+		await callback({ ...base, global_rate_limit_rpm: 5 });
+
+		assert.equal(creditOnly.success, false);
+		assert.equal(
+			creditOnly.message,
+			'Successfully updated workspace access for integration "openai"',
+		);
+		assert.deepEqual(received[0]?.global_workspace_access, {
+			enabled: false,
+			usage_limits: [
+				{ type: "cost", credit_limit: 50, alert_threshold: undefined },
+			],
+			rate_limits: undefined,
+		});
+		assert.deepEqual(received[1]?.global_workspace_access, {
+			enabled: false,
+			usage_limits: [
+				{ type: "cost", credit_limit: undefined, alert_threshold: 0 },
+			],
+			rate_limits: undefined,
+		});
+		assert.deepEqual(received[2]?.global_workspace_access, {
+			enabled: false,
+			usage_limits: undefined,
+			rate_limits: [{ type: "requests", unit: "rpm", value: 5 }],
+		});
+		const sent = received[0] as unknown as {
+			workspaces: Array<{ id: string; enabled: boolean }>;
+		};
+		assert.equal(sent.workspaces[0]?.id, "ws-off");
+		assert.equal(sent.workspaces[0]?.enabled, false);
+	});
+
+	it("passes every curated field through the list and detail tools", async () => {
+		const callbacks = integrationsWith({
+			listIntegrations: async () => ({
+				total: 7,
+				data: [
+					{
+						id: "i1",
+						name: "Prod",
+						slug: "prod",
+						ai_provider_id: "openai",
+						status: "active",
+						description: "d",
+						organisation_id: "o1",
+						created_at: "c",
+						last_updated_at: "u",
+						masked_key: "must-not-appear",
+					},
+				],
+			}),
+			listIntegrationModels: async () => ({
+				total: 5,
+				data: [
+					{
+						id: "m1",
+						slug: "gpt",
+						name: "GPT",
+						enabled: true,
+						is_custom: true,
+						is_finetune: true,
+						base_model_slug: "base",
+						configurations: { custom_host: "https://h.example.com" },
+						pricing_config: { type: "static" },
+						created_at: "c",
+						last_updated_at: "u",
+					},
+				],
+			}),
+			listIntegrationWorkspaces: async () => ({
+				total: 4,
+				data: [
+					{
+						id: "w1",
+						workspace_id: "wid",
+						workspace_name: "WS",
+						enabled: false,
+						usage_limits: [{ credit_limit: 1 }],
+						rate_limits: [{ value: 2 }],
+						created_at: "c",
+						last_updated_at: "u",
+					},
+				],
+			}),
+			getIntegration: async () => ({
+				id: "i1",
+				name: "Prod",
+				slug: "prod",
+				ai_provider_id: "openai",
+				status: "active",
+				description: "d",
+				organisation_id: "o1",
+				masked_key: "sk-...abcd",
+				configurations: { aws_region: "us-east-1" },
+				global_workspace_access_settings: { enabled: true },
+				allow_all_models: false,
+				workspace_count: 9,
+				secret_mappings: [{ target_field: "key", secret_reference_id: "s1" }],
+				pricing_adjustments: { multiplier: { default: 0.8 } },
+				created_at: "c",
+				last_updated_at: "u",
+			}),
+		});
+		const call = async (name: string, params: Record<string, unknown>) => {
+			const callback = callbacks.get(name);
+			assert.ok(callback, name);
+			return parseEnvelope(await callback(params));
+		};
+
+		assert.deepEqual(
+			await call("list_integrations", { current_page: 0, page_size: 5 }),
+			{
+				total: 7,
+				integrations: [
+					{
+						id: "i1",
+						name: "Prod",
+						slug: "prod",
+						ai_provider_id: "openai",
+						status: "active",
+						description: "d",
+						organisation_id: "o1",
+						created_at: "c",
+						last_updated_at: "u",
+					},
+				],
+			},
+		);
+		assert.deepEqual(
+			await call("list_integration_models", {
+				slug: "prod",
+				current_page: 0,
+				page_size: 5,
+			}),
+			{
+				total: 5,
+				integration_slug: "prod",
+				models: [
+					{
+						id: "m1",
+						slug: "gpt",
+						name: "GPT",
+						enabled: true,
+						is_custom: true,
+						is_finetune: true,
+						base_model_slug: "base",
+						configurations: { custom_host: "https://h.example.com" },
+						pricing_config: { type: "static" },
+						created_at: "c",
+						last_updated_at: "u",
+					},
+				],
+			},
+		);
+		assert.deepEqual(
+			await call("list_integration_workspaces", {
+				slug: "prod",
+				current_page: 0,
+				page_size: 5,
+			}),
+			{
+				total: 4,
+				integration_slug: "prod",
+				workspaces: [
+					{
+						id: "w1",
+						workspace_id: "wid",
+						workspace_name: "WS",
+						enabled: false,
+						usage_limits: [{ credit_limit: 1 }],
+						rate_limits: [{ value: 2 }],
+						created_at: "c",
+						last_updated_at: "u",
+					},
+				],
+			},
+		);
+		assert.deepEqual(await call("get_integration", { slug: "prod" }), {
+			id: "i1",
+			name: "Prod",
+			slug: "prod",
+			ai_provider_id: "openai",
+			status: "active",
+			description: "d",
+			organisation_id: "o1",
+			masked_key: "sk-...abcd",
+			configurations: { aws_region: "us-east-1" },
+			global_workspace_access_settings: { enabled: true },
+			allow_all_models: false,
+			workspace_count: 9,
+			secret_mappings: [{ target_field: "key", secret_reference_id: "s1" }],
+			pricing_adjustments: { multiplier: { default: 0.8 } },
+			created_at: "c",
+			last_updated_at: "u",
+		});
+	});
+
+	it("reports success, count and slugs from the model mutation tools", async () => {
+		const calls: unknown[] = [];
+		const callbacks = integrationsWith({
+			updateIntegrationModels: async (slug: string, params: unknown) => {
+				calls.push(["update-models", slug, params]);
+				return { success: false };
+			},
+			deleteIntegrationModel: async (slug: string, modelSlug: string) => {
+				calls.push(["delete-model", slug, modelSlug]);
+				return { success: false };
+			},
+		});
+		const updateModels = callbacks.get("update_integration_models");
+		const deleteModel = callbacks.get("delete_integration_model");
+		assert.ok(updateModels && deleteModel);
+
+		const updated = parseEnvelope(
+			await updateModels({
+				slug: "prod",
+				allow_all_models: false,
+				models: [
+					{ slug: "a", enabled: true },
+					{ slug: "b", enabled: false },
+				],
+			}),
+		);
+		const deleted = parseEnvelope(
+			await deleteModel({ slug: "prod", model_slug: "custom-a" }),
+		);
+
+		assert.deepEqual(updated, {
+			message: 'Successfully updated models for integration "prod"',
+			success: false,
+			models_updated: 2,
+		});
+		assert.deepEqual(deleted, {
+			message: 'Successfully deleted model "custom-a" from integration "prod"',
+			success: false,
+		});
+		assert.deepEqual(calls, [
+			[
+				"update-models",
+				"prod",
+				{
+					models: [
+						{ slug: "a", enabled: true },
+						{ slug: "b", enabled: false },
+					],
+					allow_all_models: false,
+				},
+			],
+			["delete-model", "prod", "custom-a"],
+		]);
+	});
+});
