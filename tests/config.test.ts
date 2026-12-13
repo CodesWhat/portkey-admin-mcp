@@ -157,6 +157,169 @@ describe("getServerConfig", () => {
 	});
 });
 
+// FZ7 seeded corpus for parseStrictInteger, seen through PORT,
+// MCP_SHUTDOWN_TIMEOUT_MS and MCP_MAX_SESSIONS. Reference rule: surrounding JS
+// whitespace is ignored, then the whole string must be ASCII decimal digits
+// (no sign, exponent, radix prefix, separator, fraction or non-ASCII digit),
+// the value must be a safe integer, and positive (PORT: 1-65535). An empty
+// variable falls back to its default; a whitespace-only one is rejected.
+function mulberry32(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let t = state;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+type Rng = () => number;
+
+function pick<T>(rng: Rng, items: readonly T[]): T {
+	return items[Math.floor(rng() * items.length)] as T;
+}
+
+function between(rng: Rng, low: number, high: number): number {
+	return low + Math.floor(rng() * (high - low + 1));
+}
+
+const REFERENCE_WHITESPACE = new Set("\t\n\v\f\r                  　﻿");
+
+function referenceTrim(value: string): string {
+	let start = 0;
+	let end = value.length;
+	while (start < end && REFERENCE_WHITESPACE.has(value[start] as string)) {
+		start += 1;
+	}
+	while (end > start && REFERENCE_WHITESPACE.has(value[end - 1] as string)) {
+		end -= 1;
+	}
+	return value.slice(start, end);
+}
+
+function referenceParse(value: string, max: number): number | undefined {
+	const trimmed = referenceTrim(value);
+	if (trimmed.length === 0) return undefined;
+	for (const char of trimmed) {
+		if (char < "0" || char > "9") return undefined;
+	}
+	const exact = BigInt(trimmed);
+	if (exact <= 0n || exact > BigInt(max)) return undefined;
+	return Number(exact);
+}
+
+function generateEnvString(rng: Rng): string {
+	const digits = (length: number) =>
+		Array.from({ length }, () => String(between(rng, 0, 9))).join("");
+	const body = pick(rng, [
+		() => String(between(rng, 1, 9999)),
+		() => digits(between(rng, 1, 5)),
+		() => `${"0".repeat(between(rng, 1, 4))}${between(rng, 1, 999)}`,
+		() => pick(rng, ["0", "00", "1", "01", "65535", "65536", "65537", "99999"]),
+		() =>
+			pick(rng, [
+				"9007199254740990",
+				"9007199254740991",
+				"9007199254740992",
+				"9007199254740993",
+				"18014398509481984",
+			]),
+		() => digits(between(rng, 17, 40)),
+		() => `${between(rng, 0, 99)}.${between(rng, 0, 99)}`,
+		() => pick(rng, ["1.0", "5.", ".5", "1.5e1", "10.00"]),
+		() =>
+			`${between(rng, 1, 9)}${pick(rng, ["e", "E", "e+", "e-"])}${between(rng, 0, 4)}`,
+		() => pick(rng, ["0x10", "0XFF", "0b11", "0o17", "0x", "1_000", "1,000"]),
+		() => pick(rng, ["NaN", "Infinity", "-Infinity", "null", "true", "abc"]),
+		() => pick(rng, ["１２３", "٣", "²", "١٢٣", "१२", "12３"]),
+		() =>
+			`${between(rng, 1, 999)}${pick(rng, ["abc", "px", "ms", " 5", "\n5", "-", "+"])}`,
+		() => pick(rng, ["", " ", "\t", "\n"]),
+	])();
+	const sign = pick(rng, ["", "", "", "", "", "+", "-", "−"]);
+	const pad = () =>
+		pick(rng, ["", "", "", " ", "  ", "\t", "\n", " ", "﻿", " "]);
+	return `${pad()}${sign}${body}${pad()}`;
+}
+
+describe("seeded env integer corpus (FZ7)", () => {
+	const SAMPLES = 3000;
+
+	afterEach(() => {
+		resetEnv();
+	});
+
+	it("getServerConfig never accepts an integer the reference rejects", () => {
+		const rng = mulberry32(0xf27_0004);
+		const targets = [
+			{ name: "PORT", key: "port", fallback: 3000, max: 65535 },
+			{
+				name: "MCP_SHUTDOWN_TIMEOUT_MS",
+				key: "shutdownTimeout",
+				fallback: 10_000,
+				max: Number.MAX_SAFE_INTEGER,
+			},
+			{
+				name: "MCP_MAX_SESSIONS",
+				key: "maxSessions",
+				fallback: 100,
+				max: Number.MAX_SAFE_INTEGER,
+			},
+		] as const;
+		let accepted = 0;
+		let rejected = 0;
+		let stricter = 0;
+
+		for (let i = 0; i < SAMPLES; i += 1) {
+			const target = pick(rng, targets);
+			const raw = generateEnvString(rng);
+			resetEnv();
+			delete process.env.PORT;
+			delete process.env.MCP_PORT;
+			delete process.env.MCP_SHUTDOWN_TIMEOUT_MS;
+			delete process.env.MCP_MAX_SESSIONS;
+			process.env[target.name] = raw;
+
+			// An unset-equivalent value takes the default. PORT treats a
+			// whitespace-only value as unset; the other two reject it.
+			const usesDefault =
+				raw === "" || (target.name === "PORT" && referenceTrim(raw) === "");
+			const reference = usesDefault
+				? target.fallback
+				: referenceParse(raw, target.max);
+
+			let actual: number | undefined;
+			try {
+				actual = getServerConfig()[target.key];
+			} catch (error) {
+				assert.match(
+					(error as Error).message,
+					new RegExp(`Invalid ${target.name} value`),
+					JSON.stringify(raw),
+				);
+			}
+
+			const label = `${target.name}=${JSON.stringify(raw)}`;
+			if (actual === undefined) {
+				rejected += 1;
+				if (reference !== undefined) stricter += 1;
+			} else {
+				accepted += 1;
+				assert.equal(
+					actual,
+					reference,
+					`accepted what the reference rejects: ${label}`,
+				);
+			}
+		}
+
+		assert.ok(accepted > 500, `accepted: ${accepted}`);
+		assert.ok(rejected > 500, `rejected: ${rejected}`);
+		assert.equal(stricter, 0, "implementation is stricter than the reference");
+	});
+});
+
 describe("Logger level filtering", () => {
 	afterEach(() => {
 		resetEnv();

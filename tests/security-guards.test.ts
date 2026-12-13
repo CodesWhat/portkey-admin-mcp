@@ -736,3 +736,388 @@ describe("Redis rate-limit store guards", () => {
 		await pending;
 	});
 });
+
+// ---------------------------------------------------------------------------
+// FZ7 seeded corpus. Dependency-free (mulberry32), deterministic, and judged
+// against small independent models instead of the implementation's own math.
+// ---------------------------------------------------------------------------
+
+function mulberry32(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let t = state;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+type Rng = () => number;
+
+function pick<T>(rng: Rng, items: readonly T[]): T {
+	return items[Math.floor(rng() * items.length)] as T;
+}
+
+function between(rng: Rng, low: number, high: number): number {
+	return low + Math.floor(rng() * (high - low + 1));
+}
+
+// Token-bucket model, from the documented semantics. A bucket starts full at
+// `maxTokens`. Elapsed time earns `refillRate` tokens per `windowMs`, only
+// whole tokens count, and the clock only moves forward when at least one whole
+// token was earned (so sub-token time is never lost). Tokens never exceed
+// `maxTokens`. A request spends one token or is rejected with 429 and
+// Retry-After = ceil(ceil(windowMs / refillRate) / 1000) seconds. The table
+// holds `maxBuckets` clients; a newcomer arriving at a full table first
+// evicts buckets idle for more than 2 * windowMs (strictly), and if the table
+// is still full it shares one overflow bucket, which is evicted on the same
+// rule. Integer arithmetic only, so float rounding can't hide a bug.
+interface ModelConfig {
+	maxTokens: number;
+	windowMs: number;
+	refillRate: number;
+	maxBuckets: number;
+}
+
+interface ModelBucket {
+	tokens: number;
+	lastRefill: number;
+}
+
+function ceilDiv(a: number, b: number): number {
+	return Math.floor((a + b - 1) / b);
+}
+
+class BucketModel {
+	readonly buckets = new Map<string, ModelBucket>();
+	overflow: ModelBucket | undefined;
+
+	constructor(private readonly config: ModelConfig) {}
+
+	request(key: string, now: number): { allowed: boolean; retryAfter?: string } {
+		const { maxTokens, windowMs, refillRate, maxBuckets } = this.config;
+		let bucket = this.buckets.get(key);
+		if (!bucket) {
+			if (this.buckets.size >= maxBuckets) {
+				for (const [id, candidate] of [...this.buckets]) {
+					if (now - candidate.lastRefill > 2 * windowMs) {
+						this.buckets.delete(id);
+					}
+				}
+				if (this.overflow && now - this.overflow.lastRefill > 2 * windowMs) {
+					this.overflow = undefined;
+				}
+			}
+			if (this.buckets.size >= maxBuckets) {
+				this.overflow ??= { tokens: maxTokens, lastRefill: now };
+				bucket = this.overflow;
+			} else {
+				bucket = { tokens: maxTokens, lastRefill: now };
+				this.buckets.set(key, bucket);
+			}
+		}
+
+		const elapsed = now - bucket.lastRefill;
+		if (elapsed > 0) {
+			const earned = (BigInt(elapsed) * BigInt(refillRate)) / BigInt(windowMs);
+			if (earned > 0n) {
+				const capped = earned > BigInt(maxTokens) ? maxTokens : Number(earned);
+				bucket.tokens = Math.min(maxTokens, bucket.tokens + capped);
+				bucket.lastRefill = now;
+			}
+		}
+
+		if (bucket.tokens > 0) {
+			bucket.tokens -= 1;
+			return { allowed: true };
+		}
+		return {
+			allowed: false,
+			retryAfter: String(ceilDiv(ceilDiv(windowMs, refillRate), 1000)),
+		};
+	}
+}
+
+async function silenced<T>(run: () => Promise<T>): Promise<T> {
+	const stderr = mock.method(process.stderr, "write", () => true);
+	try {
+		return await run();
+	} finally {
+		stderr.mock.restore();
+	}
+}
+
+describe("seeded rate-limit corpus (FZ7)", () => {
+	const SEQUENCES = 400;
+	const BURST_CONFIGS = 150;
+	const BASE_TIME = 1_700_000_000_000;
+
+	it("matches the independent bucket model across seeded request sequences", async () => {
+		const rng = mulberry32(0xf27_0001);
+		const clock = useClock(BASE_TIME);
+		const ips = Array.from({ length: 8 }, (_, i) => `192.0.2.${i + 1}`);
+		let steps = 0;
+		let denials = 0;
+		let evictions = 0;
+
+		await silenced(async () => {
+			for (let sequence = 0; sequence < SEQUENCES; sequence += 1) {
+				const config: ModelConfig = {
+					maxTokens: pick(rng, [1, 1, 2, 3, 5, 8]),
+					windowMs: pick(rng, [3, 1000, 1500, 6001, 60000]),
+					refillRate: pick(rng, [1, 2, 3, 7, 60, 1000]),
+					maxBuckets: pick(rng, [1, 2, 3, 5, 10000]),
+				};
+				await configure({
+					RATE_LIMIT_MAX: String(config.maxTokens),
+					RATE_LIMIT_WINDOW_MS: String(config.windowMs),
+					RATE_LIMIT_REFILL: String(config.refillRate),
+					RATE_LIMIT_MAX_BUCKETS: String(config.maxBuckets),
+				});
+				assert.deepEqual(
+					{
+						maxTokens: security.getRateLimitConfig().maxTokens,
+						windowMs: security.getRateLimitConfig().windowMs,
+						refillRate: security.getRateLimitConfig().refillRate,
+						maxBuckets: security.getRateLimitConfig().maxBuckets,
+					},
+					config,
+				);
+
+				const model = new BucketModel(config);
+				const unitMs = Math.max(
+					1,
+					Math.floor(config.windowMs / config.refillRate),
+				);
+				let now = BASE_TIME + between(rng, 0, 1000);
+				clock.set(now);
+
+				const stepCount = between(rng, 20, 60);
+				for (let step = 0; step < stepCount; step += 1) {
+					const advance = pick(rng, [
+						0,
+						0,
+						0,
+						1,
+						between(rng, 1, 50),
+						unitMs - 1,
+						unitMs,
+						unitMs + 1,
+						config.windowMs - 1,
+						config.windowMs,
+						config.windowMs + 1,
+						2 * config.windowMs,
+						2 * config.windowMs + 1,
+						between(rng, 1, 5 * config.windowMs),
+						1_000_000_000_000,
+					]);
+					now += Math.max(0, advance);
+					clock.set(now);
+
+					const ip = pick(rng, ips);
+					const scope = pick(rng, ["authentication", "principal"] as const);
+					const path = pick(rng, [
+						"/mcp",
+						"/mcp",
+						"/mcp",
+						"/status",
+						"/health",
+					]);
+					const middleware =
+						scope === "authentication"
+							? security.rateLimitMiddleware
+							: security.principalRateLimitMiddleware;
+
+					const { response, state } = createResponse();
+					let nextCalls = 0;
+					await middleware(
+						createRequest({ ip, path }) as never,
+						response as never,
+						() => {
+							nextCalls += 1;
+						},
+					);
+
+					const exempt =
+						path === "/health" ||
+						(scope === "authentication" && path !== "/mcp");
+					const sizeBefore = model.buckets.size;
+					const expected = exempt
+						? { allowed: true }
+						: model.request(`${scope}|${ip}`, now);
+					steps += 1;
+					if (!expected.allowed) denials += 1;
+					if (model.buckets.size < sizeBefore) evictions += 1;
+
+					const label = `seq ${sequence} step ${step} ${JSON.stringify(config)} ${scope} ${path} ${ip} t=${now}`;
+					assert.equal(nextCalls === 1, expected.allowed, `allow: ${label}`);
+					assert.equal(
+						state.statusCode,
+						expected.allowed ? undefined : 429,
+						`status: ${label}`,
+					);
+					assert.equal(
+						state.headers["Retry-After"],
+						expected.retryAfter,
+						`Retry-After: ${label}`,
+					);
+					assert.equal(
+						security.getRateLimitBucketCountForTest(),
+						model.buckets.size,
+						`bucket count: ${label}`,
+					);
+					assert.ok(
+						security.getRateLimitBucketCountForTest() <= config.maxBuckets,
+						`maxBuckets: ${label}`,
+					);
+				}
+			}
+		});
+
+		// The corpus has to actually exercise the interesting paths.
+		assert.ok(steps > 10_000, `steps: ${steps}`);
+		assert.ok(denials > 200, `denials: ${denials}`);
+		assert.ok(evictions > 20, `evictions: ${evictions}`);
+	});
+
+	it("never grants more than maxTokens in a zero-time burst", async () => {
+		const rng = mulberry32(0xf27_0002);
+		const clock = useClock(BASE_TIME);
+		await silenced(async () => {
+			for (let i = 0; i < BURST_CONFIGS; i += 1) {
+				const maxTokens = between(rng, 1, 12);
+				const refillRate = pick(rng, [1, 7, 60, 1000]);
+				await configure({
+					RATE_LIMIT_MAX: String(maxTokens),
+					RATE_LIMIT_WINDOW_MS: pick(rng, ["1000", "60000", "6001"]),
+					RATE_LIMIT_REFILL: String(refillRate),
+				});
+				clock.set(BASE_TIME + i);
+				let allowed = 0;
+				for (let n = 0; n < maxTokens + 5; n += 1) {
+					if ((await hit(security.rateLimitMiddleware)).allowed) allowed += 1;
+				}
+				assert.equal(allowed, maxTokens, `burst config ${i}`);
+			}
+		});
+	});
+});
+
+// Reference rule for the integer env parsers: surrounding JS whitespace is
+// ignored, then the whole string must be ASCII decimal digits (no sign, no
+// exponent, no radix prefix, no separators, no fraction, no non-ASCII digits),
+// the value must be a safe integer, and it must be greater than zero.
+const REFERENCE_WHITESPACE = new Set("\t\n\v\f\r                  　﻿");
+
+function referenceTrim(value: string): string {
+	let start = 0;
+	let end = value.length;
+	while (start < end && REFERENCE_WHITESPACE.has(value[start] as string)) {
+		start += 1;
+	}
+	while (end > start && REFERENCE_WHITESPACE.has(value[end - 1] as string)) {
+		end -= 1;
+	}
+	return value.slice(start, end);
+}
+
+function referenceParse(value: string): number | undefined {
+	const trimmed = referenceTrim(value);
+	if (trimmed.length === 0) return undefined;
+	for (const char of trimmed) {
+		if (char < "0" || char > "9") return undefined;
+	}
+	const exact = BigInt(trimmed);
+	if (exact <= 0n || exact > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+	return Number(exact);
+}
+
+function generateEnvString(rng: Rng): string {
+	const digits = (length: number) =>
+		Array.from({ length }, () => String(between(rng, 0, 9))).join("");
+	const body = pick(rng, [
+		() => String(between(rng, 1, 9999)),
+		() => digits(between(rng, 1, 5)),
+		() => `${"0".repeat(between(rng, 1, 4))}${between(rng, 1, 999)}`,
+		() => pick(rng, ["0", "00", "1", "01", "65535", "65536", "65537", "99999"]),
+		() =>
+			pick(rng, [
+				"9007199254740990",
+				"9007199254740991",
+				"9007199254740992",
+				"9007199254740993",
+				"18014398509481984",
+			]),
+		() => digits(between(rng, 17, 40)),
+		() => `${between(rng, 0, 99)}.${between(rng, 0, 99)}`,
+		() => pick(rng, ["1.0", "5.", ".5", "1.5e1", "10.00"]),
+		() =>
+			`${between(rng, 1, 9)}${pick(rng, ["e", "E", "e+", "e-"])}${between(rng, 0, 4)}`,
+		() => pick(rng, ["0x10", "0XFF", "0b11", "0o17", "0x", "1_000", "1,000"]),
+		() => pick(rng, ["NaN", "Infinity", "-Infinity", "null", "true", "abc"]),
+		() => pick(rng, ["１２３", "٣", "²", "١٢٣", "१२", "12３"]),
+		() =>
+			`${between(rng, 1, 999)}${pick(rng, ["abc", "px", "ms", " 5", "\n5", "-", "+"])}`,
+		() => pick(rng, ["", " ", "\t", "\n"]),
+	])();
+	const sign = pick(rng, ["", "", "", "", "", "+", "-", "−"]);
+	const pad = () =>
+		pick(rng, ["", "", "", " ", "  ", "\t", "\n", " ", "﻿", " "]);
+	return `${pad()}${sign}${body}${pad()}`;
+}
+
+describe("seeded env integer corpus (FZ7)", () => {
+	const SAMPLES = 3000;
+
+	it("parsePositiveIntegerEnv never accepts what the reference rejects", async () => {
+		const rng = mulberry32(0xf27_0003);
+		const fallback = {
+			maxTokens: 60,
+			windowMs: 60000,
+			refillRate: 60,
+			maxBuckets: 10000,
+		};
+		let accepted = 0;
+		let stricter = 0;
+		await silenced(async () => {
+			for (let i = 0; i < SAMPLES; i += 1) {
+				const raw = generateEnvString(rng);
+				await configure({
+					RATE_LIMIT_MAX: raw,
+					RATE_LIMIT_WINDOW_MS: raw,
+					RATE_LIMIT_REFILL: raw,
+					RATE_LIMIT_MAX_BUCKETS: raw,
+				});
+				const config = security.getRateLimitConfig();
+				const reference = referenceParse(raw);
+				const actual = [
+					config.maxTokens,
+					config.windowMs,
+					config.refillRate,
+					config.maxBuckets,
+				];
+				const fallbacks = [
+					fallback.maxTokens,
+					fallback.windowMs,
+					fallback.refillRate,
+					fallback.maxBuckets,
+				];
+				for (let field = 0; field < actual.length; field += 1) {
+					const label = `${JSON.stringify(raw)} field ${field}`;
+					if (reference === undefined) {
+						assert.equal(actual[field], fallbacks[field], `accepted: ${label}`);
+					} else if (actual[field] === reference) {
+						accepted += 1;
+					} else {
+						// Stricter than the reference is tolerated, anything else is not.
+						assert.equal(actual[field], fallbacks[field], `diverged: ${label}`);
+						stricter += 1;
+					}
+				}
+			}
+		});
+		assert.ok(accepted > 1_000, `accepted: ${accepted}`);
+		assert.equal(stricter, 0, "implementation is stricter than the reference");
+	});
+});

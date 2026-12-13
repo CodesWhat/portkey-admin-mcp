@@ -335,7 +335,7 @@ function parsePositiveIntegerEnv(name: string, fallback: number): number {
 
 	const normalized = raw.trim();
 	const parsed = /^\d+$/.test(normalized) ? Number(normalized) : Number.NaN;
-	if (Number.isFinite(parsed) && Number.isInteger(parsed) && parsed > 0) {
+	if (Number.isSafeInteger(parsed) && parsed > 0) {
 		return parsed;
 	}
 
