@@ -6,7 +6,7 @@
  * server so each assertion sees exactly what the wrapper produced.
  */
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Logger } from "../src/lib/logger.js";
@@ -66,6 +66,19 @@ function egressFailure(error: unknown) {
 }
 
 const TOOL = "get_egress_allowlist_entry";
+const LIMIT_ENV = "PORTKEY_MAX_TOOL_RESULT_BYTES";
+const inheritedLimit = process.env[LIMIT_ENV];
+
+// Every suite here measures result envelopes, so a cap inherited from the
+// shell would turn their payloads into oversized-result errors.
+before(() => {
+	delete process.env[LIMIT_ENV];
+});
+
+after(() => {
+	if (inheritedLimit === undefined) delete process.env[LIMIT_ENV];
+	else process.env[LIMIT_ENV] = inheritedLimit;
+});
 
 describe("domain selection", () => {
 	it("recognises only registered domain names", () => {
@@ -329,17 +342,12 @@ describe("error wrapping", () => {
 });
 
 describe("response cap", () => {
-	const LIMIT_ENV = "PORTKEY_MAX_TOOL_RESULT_BYTES";
-	const original = process.env[LIMIT_ENV];
-
 	afterEach(() => {
-		if (original === undefined) delete process.env[LIMIT_ENV];
-		else process.env[LIMIT_ENV] = original;
+		delete process.env[LIMIT_ENV];
 	});
 
 	it("allows a result exactly at the limit and rejects one byte over", async () => {
 		const tool = egressEntry({ id: "boundary" });
-		delete process.env[LIMIT_ENV];
 		const free = await tool.handler({ id: "e" }, {});
 		const text = (free.content[0] as { text: string }).text;
 		const bytes =
