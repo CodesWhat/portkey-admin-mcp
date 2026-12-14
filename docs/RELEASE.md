@@ -88,11 +88,11 @@ Everything after the merge is automatic:
     the workflow; only then does the job install with lifecycle scripts disabled,
     build without OIDC permission, install that exact tarball into a fresh prefix
     with lifecycle scripts disabled, verify both executable links, initialize
-    stdio, start the HTTP binary on loopback, and upload a one-day artifact.
+    stdio, start the HTTP binary on loopback, and upload a 14-day artifact.
     Existing-version backfills skip dependency execution and packaging entirely.
     After the smoke test it also writes a CycloneDX SBOM of the production
     dependency tree (`scripts/generate-sbom.mjs`, which wraps `npm sbom` and
-    drops dev-only packages) and uploads it as a separate one-day artifact.
+    drops dev-only packages) and uploads it as a separate 14-day artifact.
   - **`attest-release-assets`** runs beside `publish-npm`, after `package-npm`
     and `github-release`, and is skipped when the version is already on npm.
     It creates GitHub artifact attestations for the tarball (build provenance)
