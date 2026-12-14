@@ -17,6 +17,10 @@ release until that reference and the release notes say so.
 - `PORTKEY_TOOLS` (allowlist) and `PORTKEY_TOOLS_EXCLUDE` (denylist) take comma-separated exact tool names, in both stdio and HTTP. Spaces and empty entries are ignored, and unset or empty means the list is off. They combine with `PORTKEY_TOOL_DOMAINS`, `?tools=` and `PORTKEY_READ_ONLY` as an intersection: exclude wins over the allowlist, and read-only wins over both, so the allowlist can't re-add a write tool. Names are checked against the full catalog at startup: an unknown name stops startup with an error that lists it, and so does a combination that leaves no tools. A name outside the enabled domains, or a write tool under read-only mode, is just not registered. When a list is set the server instructions say only a subset of tools is enabled, and startup logs how many tools registered and which filters are on. The generator and tool-quality scripts strip both variables.
 - `get_log` takes an optional `include_bodies` boolean. It defaults to `true`, so existing calls return the same payload. Set it to `false` and the request and response bodies, plus the debug `finalUntransformedRequest`, `originalResponse` and `transformedRequest` bodies, come back as `{ omitted: true, bytes }`, where `bytes` is the UTF-8 length of the JSON body that was left out. Headers, metrics and every other field stay intact. Portkey's `GET /logs/{logId}` has no field selection, so the trim happens after the fetch and before the result size check, which lets a log with a multi-megabyte body fit under `PORTKEY_MAX_TOOL_RESULT_BYTES`. The oversized-result error for `get_log` now suggests `include_bodies: false`.
 
+### Tests
+
+- The weekly `Mutation` workflow now fails below an 85% mutation score. The first full Stryker run scored 88.82% over the core modules.
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.
