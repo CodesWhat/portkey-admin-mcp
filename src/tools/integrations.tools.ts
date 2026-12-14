@@ -762,7 +762,7 @@ export function registerIntegrationsTools(
 						model.is_custom !== undefined ? model.is_custom : model.custom,
 					is_finetune: model.is_finetune,
 					base_model_slug: model.base_model_slug,
-					configurations: model.configurations,
+					configurations: redactCredentials(model.configurations),
 					pricing_config: model.pricing_config,
 					created_at: model.created_at,
 					last_updated_at: model.last_updated_at,
@@ -787,6 +787,7 @@ export function registerIntegrationsTools(
 			},
 		},
 		async (params) => {
+			assertNoRedactedMarkers(params);
 			const result = await service.integrations.updateIntegrationModels(
 				params.slug,
 				{

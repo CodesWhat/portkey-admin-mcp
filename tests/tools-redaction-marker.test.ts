@@ -264,6 +264,40 @@ describe("config writes reject the redaction marker", () => {
 		);
 	});
 
+	it("rejects a marker under a target key the schema does not define", async () => {
+		const masked = [{ provider: "openai", api_key: REDACTED }];
+		for (const run of [
+			() => configTool("create_config")({ name: "New", targets: masked }),
+			() =>
+				configTool("update_config")({ slug: "production", targets: masked }),
+			() =>
+				configTool("update_config")({
+					slug: "production",
+					targets: masked,
+					dry_run: true,
+				}),
+		]) {
+			await assertRejectedBeforeNetwork(run, ["targets[0].api_key"]);
+		}
+	});
+
+	it("sends only provider and virtual_key for each target", async () => {
+		writeResponse = { id: "cfg-2", version_id: "v-1" };
+		await configTool("create_config")({
+			name: "New",
+			targets: [
+				{ provider: "openai", api_key: "real-key", weight: 1 },
+				{ virtual_key: "vk-1" },
+			],
+		});
+		const post = calls.find((call) => call.method === "POST");
+		assert.ok(post, "create_config should POST");
+		assert.deepEqual(
+			(post.body as { config: { targets: unknown } }).config.targets,
+			[{ provider: "openai" }, { virtual_key: "vk-1" }],
+		);
+	});
+
 	it("update_config writes the stored credentials back, never the marker", async () => {
 		getResponse = {
 			id: "cfg-1",
@@ -333,6 +367,50 @@ describe("integration writes reject the redaction marker", () => {
 				}),
 			["aws_secret_access_key"],
 		);
+	});
+
+	it("update_integration_models rejects a masked custom header", async () => {
+		await assertRejectedBeforeNetwork(
+			() =>
+				integrationTool("update_integration_models")({
+					slug: "openai",
+					models: [
+						{
+							slug: "gpt-4o",
+							enabled: true,
+							configurations: { custom_headers: { Authorization: REDACTED } },
+						},
+					],
+				}),
+			["models[0].configurations.custom_headers.Authorization"],
+		);
+	});
+
+	it("list_integration_models masks custom header credentials", async () => {
+		getResponse = {
+			object: "list",
+			total: 1,
+			data: [
+				{
+					id: "m-1",
+					slug: "gpt-4o",
+					enabled: true,
+					configurations: {
+						custom_host: "https://llm.example.com",
+						custom_headers: {
+							Authorization: "Bearer sk-live-model-1",
+							"X-Region": "us",
+						},
+					},
+				},
+			],
+		};
+		const result = JSON.stringify(
+			await integrationTool("list_integration_models")({ slug: "openai" }),
+		);
+		assert.ok(!result.includes("sk-live-model-1"));
+		assert.ok(result.includes("https://llm.example.com"));
+		assert.ok(result.includes(REDACTED));
 	});
 });
 
