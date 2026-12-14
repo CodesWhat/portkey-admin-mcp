@@ -3,6 +3,9 @@ import { once } from "node:events";
 import {
 	createServer as createHttpServer,
 	type Server as HttpServer,
+	request as httpRequest,
+	type IncomingMessage,
+	type ServerResponse,
 } from "node:http";
 import net from "node:net";
 import { describe, it, mock } from "node:test";
@@ -36,6 +39,8 @@ const MANAGED_ENV_KEYS = [
 	"PORTKEY_API_KEY",
 	"PORTKEY_READ_ONLY",
 	"PORTKEY_TOOL_DOMAINS",
+	"PORTKEY_TOOLS",
+	"PORTKEY_TOOLS_EXCLUDE",
 	"RATE_LIMIT_ENABLED",
 ] as const;
 
@@ -206,6 +211,63 @@ async function waitFor(
 	}
 }
 
+type AppInterceptor = (
+	req: IncomingMessage,
+	res: ServerResponse,
+	app: (req: IncomingMessage, res: ServerResponse) => void,
+) => void;
+
+/** Serves the app behind a hook that can tamper with the raw response. */
+async function withInterceptedApp(
+	intercept: AppInterceptor,
+	run: (baseUrl: string) => Promise<void>,
+): Promise<void> {
+	await withEnvironment({}, async () => {
+		const runtime = createHttpAppRuntime();
+		const server = createHttpServer((req, res) =>
+			intercept(req, res, runtime.app as never),
+		);
+		await new Promise<void>((resolveListen, reject) => {
+			server.once("error", reject);
+			server.listen(0, "127.0.0.1", resolveListen);
+		});
+		const address = server.address();
+		assert.ok(address && typeof address !== "string");
+		try {
+			await run(`http://127.0.0.1:${address.port}`);
+		} finally {
+			await runtime.closeHttpApp().catch(() => {});
+			await closeServer(server);
+		}
+	});
+}
+
+/** POST with a Host header that fetch() would refuse to send. */
+function postWithHost(
+	baseUrl: string,
+	host: string,
+	body: string,
+): Promise<{ status: number; body: string }> {
+	return new Promise((resolveRequest, reject) => {
+		const req = httpRequest(
+			`${baseUrl}/mcp`,
+			{ method: "POST", headers: mcpHeaders({ host }) },
+			(res) => {
+				let received = "";
+				res.setEncoding("utf8");
+				res.on("data", (chunk: string) => {
+					received += chunk;
+				});
+				res.on("end", () =>
+					resolveRequest({ status: res.statusCode ?? 0, body: received }),
+				);
+			},
+		);
+		req.once("error", reject);
+		req.end(body);
+	});
+}
+
 describe("http-app guard behavior", { concurrency: false }, () => {
 	it("treats a zero hop count as a numeric trust proxy setting", async () => {
 		const expectations: Array<[string, boolean | number | string]> = [
@@ -257,6 +319,108 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 			assert.equal(response.status, 405);
 			assert.equal(response.headers.get("allow"), "POST");
 		});
+	});
+
+	it("writes no JSON-RPC client error once the response headers are already sent", async () => {
+		await withInterceptedApp(
+			(req, res, app) => {
+				Object.defineProperty(res, "headersSent", { value: true });
+				app(req, res);
+				// Allow is set immediately before the 405 would be written, so once it
+				// is visible the guard has already decided.
+				void waitFor(
+					() => res.getHeader("allow") === "POST",
+					"the 405 branch to run",
+				).then(() => res.end());
+			},
+			async (baseUrl) => {
+				const response = await fetch(`${baseUrl}/mcp`, {
+					method: "GET",
+					headers: mcpHeaders(),
+				});
+				assert.equal(response.status, 200, "the status was never set to 405");
+				assert.equal(response.headers.get("allow"), "POST");
+				assert.equal(await response.text(), "", "no JSON-RPC body was written");
+			},
+		);
+	});
+
+	it("logs and answers 500 when the MCP adapter cannot build the web request", async () => {
+		await withListeningApp({}, async ({ baseUrl }) => {
+			const errors = mock.method(Logger, "error", () => {});
+			try {
+				const response = await postWithHost(
+					baseUrl,
+					"not a valid host",
+					INITIALIZE_BODY,
+				);
+				assert.equal(response.status, 500);
+				const body = JSON.parse(response.body) as {
+					error: { code: number };
+				};
+				assert.equal(body.error.code, -32603);
+				const logged = errors.mock.calls.find(
+					(call) => call.arguments[0] === "MCP HTTP adapter failed",
+				);
+				assert.ok(logged, "the adapter error should be logged");
+				assert.match(
+					String(
+						(logged.arguments[1] as { metadata?: { error?: string } }).metadata
+							?.error,
+					),
+					/failed to parse url/i,
+				);
+			} finally {
+				errors.mock.restore();
+			}
+		});
+	});
+
+	it("answers a JSON-RPC 500 when writing the adapter response throws", async () => {
+		await withInterceptedApp(
+			(req, res, app) => {
+				const originalWriteHead = res.writeHead.bind(res);
+				let failed = false;
+				res.writeHead = ((...args: unknown[]) => {
+					if (!failed) {
+						failed = true;
+						throw new Error("writeHead failed");
+					}
+					return (originalWriteHead as (...a: unknown[]) => ServerResponse)(
+						...args,
+					);
+				}) as typeof res.writeHead;
+				app(req, res);
+			},
+			async (baseUrl) => {
+				const errors = mock.method(Logger, "error", () => {});
+				try {
+					const response = await fetch(`${baseUrl}/mcp`, {
+						method: "POST",
+						headers: mcpHeaders(),
+						body: INITIALIZE_BODY,
+					});
+					assert.equal(response.status, 500);
+					assert.deepEqual(await response.json(), {
+						jsonrpc: "2.0",
+						error: {
+							code: -32603,
+							message: "Internal server error (POST /mcp)",
+						},
+						id: null,
+					});
+					const logged = errors.mock.calls.find(
+						(call) =>
+							call.arguments[0] === "MCP transport request handling failed",
+					);
+					assert.deepEqual(logged?.arguments[1], {
+						metadata: { context: "POST /mcp", error: "writeHead failed" },
+					});
+				} finally {
+					errors.mock.restore();
+				}
+			},
+		);
 	});
 
 	it("ignores empty entries in the tools query list", async () => {
@@ -359,6 +523,93 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 				/Invalid PORTKEY_READ_ONLY value: yes\. Must be 'true', 'false', '1' or '0'/,
 			);
 		});
+	});
+
+	it("applies PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE to HTTP tools/list on top of ?tools=", async () => {
+		const listTools = async (
+			baseUrl: string,
+			query = "",
+		): Promise<string[]> => {
+			const response = await fetch(`${baseUrl}/mcp${query}`, {
+				method: "POST",
+				headers: mcpHeaders(),
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/list",
+					params: {},
+				}),
+			});
+			assert.equal(response.status, 200, `tools/list${query}`);
+			const line = (await response.text())
+				.split("\n")
+				.find((entry) => entry.startsWith("data: "));
+			assert.ok(line, "no SSE data line in tools/list response");
+			return (
+				JSON.parse(line.slice("data: ".length)).result.tools as {
+					name: string;
+				}[]
+			)
+				.map((tool) => tool.name)
+				.sort();
+		};
+
+		const info = mock.method(Logger, "info", () => {});
+		try {
+			await withListeningApp(
+				{
+					PORTKEY_API_KEY: "test-dummy-key",
+					PORTKEY_TOOLS: " list_prompts, get_prompt ,list_workspaces,",
+					PORTKEY_TOOLS_EXCLUDE: "get_prompt",
+				},
+				async ({ baseUrl }) => {
+					assert.deepEqual(await listTools(baseUrl), [
+						"list_prompts",
+						"list_workspaces",
+					]);
+					// ?tools= still selects domains, and the lists apply on top of it.
+					assert.deepEqual(await listTools(baseUrl, "?tools=prompts"), [
+						"list_prompts",
+					]);
+					assert.deepEqual(await listTools(baseUrl, "?tools=keys"), []);
+
+					const startupLine = info.mock.calls
+						.map((call) => call.arguments)
+						.find(([message]) => /^Tool filter is on/.test(String(message)));
+					assert.ok(startupLine, "no tool filter startup log line");
+					assert.match(
+						String(startupLine[0]),
+						/\(PORTKEY_TOOLS, PORTKEY_TOOLS_EXCLUDE\): 2 tools registered/,
+					);
+				},
+			);
+		} finally {
+			info.mock.restore();
+		}
+	});
+
+	it("refuses to start the HTTP runtime on unknown tool names or lists that leave no tools", async () => {
+		await withEnvironment({ PORTKEY_TOOLS: "list_prompts,not_a_tool" }, () => {
+			assert.throws(
+				() => createHttpAppRuntime(),
+				/Unknown tool names in PORTKEY_TOOLS: not_a_tool/,
+			);
+		});
+		await withEnvironment({ PORTKEY_TOOLS_EXCLUDE: "not_a_tool" }, () => {
+			assert.throws(
+				() => createHttpAppRuntime(),
+				/Unknown tool names in PORTKEY_TOOLS_EXCLUDE: not_a_tool/,
+			);
+		});
+		await withEnvironment(
+			{ PORTKEY_TOOLS: "list_prompts", PORTKEY_TOOLS_EXCLUDE: "list_prompts" },
+			() => {
+				assert.throws(
+					() => createHttpAppRuntime(),
+					/PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE leave no tools registered/,
+				);
+			},
+		);
 	});
 
 	it("routes unhandled body-parser errors to a JSON-RPC 500 on /mcp only", async () => {
@@ -558,6 +809,52 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 			try {
 				process.emit("SIGTERM", "SIGTERM");
 				assert.equal(await exited, 1);
+			} finally {
+				console.error = originalConsoleError;
+				console.log = originalConsoleLog;
+				restoreExit();
+				server.close = originalClose;
+				await closeServer(server);
+				await runtime.closeHttpApp().catch(() => {});
+			}
+		});
+	});
+
+	it("reports a non-Error shutdown failure as a string and still exits non-zero", async () => {
+		const port = await getFreePort();
+		await withEnvironment({ PORT: String(port) }, async () => {
+			const runtime = createHttpAppRuntime();
+			const server = runtime.startHttpServer();
+			await waitUntilListening(server);
+			const originalClose = server.close;
+			server.close = ((callback?: (error?: unknown) => void) => {
+				callback?.("listener close failed");
+				return server;
+			}) as typeof server.close;
+			const originalConsoleError = console.error;
+			const originalConsoleLog = console.log;
+			const errorCalls: unknown[][] = [];
+			console.error = (...args: unknown[]) => {
+				errorCalls.push(args);
+			};
+			console.log = () => {};
+			let resolveExit: ((code: number) => void) | undefined;
+			const exited = new Promise<number>((resolve) => {
+				resolveExit = resolve;
+			});
+			const restoreExit = replaceProcessExit((code) => {
+				resolveExit?.(Number(code));
+				return undefined as never;
+			});
+			try {
+				process.emit("SIGTERM", "SIGTERM");
+				assert.equal(await exited, 1);
+				assert.deepEqual(errorCalls, [
+					[
+						"[MCP] Error while closing runtime resources:",
+						"listener close failed",
+					],
+				]);
 			} finally {
 				console.error = originalConsoleError;
 				console.log = originalConsoleLog;

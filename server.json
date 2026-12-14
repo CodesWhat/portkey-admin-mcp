@@ -38,6 +38,20 @@
 					"isSecret": false
 				},
 				{
+					"name": "PORTKEY_TOOLS",
+					"description": "Optional comma-separated allowlist of exact tool names, for example list_prompts,get_prompt. An unknown name stops startup",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
+					"name": "PORTKEY_TOOLS_EXCLUDE",
+					"description": "Optional comma-separated denylist of exact tool names. Wins over PORTKEY_TOOLS. An unknown name stops startup",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
 					"name": "PORTKEY_BASE_URL",
 					"description": "Portkey Admin API base URL. Defaults to https://api.portkey.ai/v1; a Prisma AIRS or Strata Cloud Manager URL is not compatible",
 					"isRequired": false,

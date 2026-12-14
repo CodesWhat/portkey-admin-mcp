@@ -51,6 +51,7 @@ interface FakeRedisClient {
 function createFakeRedisClient(options?: {
 	isOpen?: boolean;
 	connectDelayMs?: number;
+	connectError?: Error;
 	evalResult?: unknown;
 }): FakeRedisClient {
 	const client: FakeRedisClient = {
@@ -64,6 +65,9 @@ function createFakeRedisClient(options?: {
 				await new Promise((resolve) =>
 					setTimeout(resolve, options.connectDelayMs),
 				);
+			}
+			if (options?.connectError) {
+				throw options.connectError;
 			}
 			client.isOpen = true;
 		},
@@ -556,6 +560,50 @@ describe("in-memory bucket table limits", () => {
 		);
 	});
 
+	it("sweeps stale buckets from the unref'd five-minute cleanup timer", async () => {
+		await configure(tableEnv);
+		let sweep: (() => void) | undefined;
+		let intervalMs: number | undefined;
+		let unrefCalls = 0;
+		const interval = mock.method(globalThis, "setInterval", ((
+			callback: () => void,
+			ms: number,
+		) => {
+			sweep = callback;
+			intervalMs = ms;
+			return {
+				unref() {
+					unrefCalls += 1;
+				},
+			};
+		}) as never);
+		// A cache-busting query loads a second copy of the module, whose
+		// import-time timer is the one captured above.
+		const freshSpecifier = "../src/lib/security.js?periodic-cleanup";
+		const fresh = (await import(freshSpecifier)) as typeof security;
+		interval.mock.restore();
+
+		assert.equal(intervalMs, 5 * 60 * 1000);
+		assert.equal(unrefCalls, 1, "the timer must not hold the process open");
+		assert.ok(sweep, "the module registers a cleanup callback");
+
+		const clock = useClock(1_000_000);
+		assert.equal(
+			(await hit(fresh.rateLimitMiddleware, { ip: "192.0.2.10" })).allowed,
+			true,
+		);
+		assert.equal(fresh.getRateLimitBucketCountForTest(), 1);
+
+		// Exactly at the threshold the bucket survives the sweep.
+		clock.set(1_000_000 + 120_000);
+		sweep?.();
+		assert.equal(fresh.getRateLimitBucketCountForTest(), 1);
+
+		clock.set(1_000_000 + 120_001);
+		sweep?.();
+		assert.equal(fresh.getRateLimitBucketCountForTest(), 0);
+	});
+
 	it("reclaims stale buckets as soon as the table is exactly full", async () => {
 		await configure(tableEnv);
 		const clock = useClock(1_000_000);
@@ -734,6 +782,27 @@ describe("Redis rate-limit store guards", () => {
 		assert.equal(client.closeCalls, 1);
 		assert.equal(client.isOpen, false);
 		await pending;
+	});
+
+	it("swallows a failed in-flight connect while closing and leaves nothing to close", async () => {
+		await configure(redisEnv);
+		const client = createFakeRedisClient({
+			connectDelayMs: 30,
+			connectError: new Error("connect refused"),
+		});
+		redisFactory = () => client;
+		const pending = hit(security.rateLimitMiddleware);
+		const deadline = Date.now() + 2_000;
+		while (client.connectCalls === 0) {
+			if (Date.now() > deadline) {
+				assert.fail("the rate limiter never attempted to connect");
+			}
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		await security.closeRateLimitStore();
+		assert.equal(client.closeCalls, 0, "a never-opened client isn't closed");
+		assert.equal(client.isOpen, false);
+		assert.equal((await pending).status, 503, "the request fails closed");
 	});
 });
 

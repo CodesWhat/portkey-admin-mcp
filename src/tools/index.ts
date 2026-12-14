@@ -101,6 +101,14 @@ export interface RegisterAllToolsOptions {
 	 * A tool with a missing, non-boolean or false hint is left out.
 	 */
 	readOnly?: boolean;
+	/**
+	 * Register only tools with these exact names. Unset registers every tool the
+	 * other filters allow. It can only narrow: a name outside the selected
+	 * domains, or a write tool while `readOnly` is on, still isn't registered.
+	 */
+	allowTools?: readonly string[];
+	/** Never register tools with these exact names. Wins over `allowTools`. */
+	excludeTools?: readonly string[];
 }
 
 export const TOOL_DOMAIN_NAMES = TOOL_DOMAIN_REGISTRARS.map(
@@ -621,6 +629,17 @@ function measureToolResultBytes(result: CallToolResult): number {
 	return Buffer.byteLength(JSON.stringify(text)) + Buffer.byteLength(text);
 }
 
+/** Read tools that accept include_bodies, so their cap error can point at it. */
+const BODY_OMITTING_TOOLS: ReadonlySet<string> = new Set(["get_log"]);
+
+function hasBodiesOmitted(input: unknown): boolean {
+	return (
+		typeof input === "object" &&
+		input !== null &&
+		(input as { include_bodies?: unknown }).include_bodies === false
+	);
+}
+
 /**
  * Replace an oversized result with a small explicit error. A truncated JSON
  * payload would look valid and mislead the caller, so nothing is cut.
@@ -628,16 +647,22 @@ function measureToolResultBytes(result: CallToolResult): number {
 function enforceToolResultLimit(
 	toolName: string,
 	result: CallToolResult,
+	input?: unknown,
 ): CallToolResult {
 	const limit = getMaxToolResultBytes();
 	const bytes = measureToolResultBytes(result);
 	if (bytes <= limit) return result;
 
+	const bodyHint =
+		BODY_OMITTING_TOOLS.has(toolName) && !hasBodiesOmitted(input)
+			? " Retry with include_bodies: false to replace the request and response bodies with { omitted: true, bytes } markers."
+			: "";
+
 	return normalizeToolResult({
 		content: [
 			{
 				type: "text",
-				text: `Tool "${toolName}" produced a ${bytes}-byte result, over the ${limit}-byte limit (${MAX_TOOL_RESULT_BYTES_ENV}). Nothing was truncated. Narrow the request with filters, a smaller page_size or a shorter time range, or raise the limit.`,
+				text: `Tool "${toolName}" produced a ${bytes}-byte result, over the ${limit}-byte limit (${MAX_TOOL_RESULT_BYTES_ENV}). Nothing was truncated. Narrow the request with filters, a smaller page_size or a shorter time range, or raise the limit.${bodyHint}`,
 			},
 		],
 		isError: true,
@@ -653,6 +678,7 @@ function wrapToolCallback(
 			return enforceToolResultLimit(
 				toolName,
 				normalizeToolResult((await callback(...args)) as CallToolResult),
+				args[0],
 			);
 		} catch (error) {
 			const message = getToolErrorMessage(error);
@@ -674,6 +700,7 @@ function wrapToolCallback(
 					content: [{ type: "text", text }],
 					isError: true,
 				} satisfies CallToolResult),
+				args[0],
 			);
 		}
 	};
@@ -831,9 +858,15 @@ function getRegistrationOutputSchema(toolName: string): unknown {
 	return schema;
 }
 
+interface ToolRegistrationFilter {
+	readOnly: boolean;
+	allow?: ReadonlySet<string>;
+	exclude?: ReadonlySet<string>;
+}
+
 function createSafeToolServer(
 	server: McpServer,
-	readOnly: boolean,
+	filter: ToolRegistrationFilter,
 	registered: { count: number },
 ): McpServer {
 	const originalRegisterTool = server.registerTool.bind(server);
@@ -843,6 +876,15 @@ function createSafeToolServer(
 		config: Record<string, unknown>,
 		callback: ToolCallback,
 	) => {
+		// The name lists are checked first because they need no annotation
+		// resolution. Exclude wins over allow, and neither can re-add a tool the
+		// read-only check below drops.
+		if (filter.exclude?.has(name)) {
+			return undefined;
+		}
+		if (filter.allow && !filter.allow.has(name)) {
+			return undefined;
+		}
 		const annotations: Partial<ToolAnnotations> = {
 			...inferToolAnnotations(name),
 			...(isToolAnnotationsLike(config.annotations) ? config.annotations : {}),
@@ -850,7 +892,7 @@ function createSafeToolServer(
 		// Read-only mode filters on the same resolved annotations tools/list
 		// advertises. Anything that isn't exactly `true` is excluded, so a tool
 		// with a missing or malformed hint fails closed instead of open.
-		if (readOnly && annotations.readOnlyHint !== true) {
+		if (filter.readOnly && annotations.readOnlyHint !== true) {
 			return undefined;
 		}
 		const description = augmentToolDescription(
@@ -879,7 +921,8 @@ function createSafeToolServer(
  * Register all Admin API tools on the MCP server
  * @param server - The MCP server instance
  * @param service - The PortkeyService facade
- * @returns The number of tools registered after domain and read-only filtering
+ * @returns The number of tools registered after domain, name-list and
+ * read-only filtering
  */
 export function registerAllTools(
 	server: McpServer,
@@ -889,7 +932,11 @@ export function registerAllTools(
 	const registered = { count: 0 };
 	const safeServer = createSafeToolServer(
 		server,
-		options.readOnly === true,
+		{
+			readOnly: options.readOnly === true,
+			allow: options.allowTools ? new Set(options.allowTools) : undefined,
+			exclude: options.excludeTools ? new Set(options.excludeTools) : undefined,
+		},
 		registered,
 	);
 	const selectedDomains = options.domains
@@ -903,6 +950,30 @@ export function registerAllTools(
 	}
 
 	return registered.count;
+}
+
+let toolCatalog: ReadonlyMap<string, boolean> | undefined;
+
+/**
+ * Every tool in the full catalog (all domains, no filters) mapped to whether
+ * it's a read tool. PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE are validated
+ * against this, so a write tool named while read-only is on isn't an unknown
+ * name. Built once against a stub server, so it needs no Portkey credentials.
+ */
+export function getToolCatalog(): ReadonlyMap<string, boolean> {
+	if (!toolCatalog) {
+		const catalog = new Map<string, boolean>();
+		const stubServer = {
+			registerTool: (name: string, config: Record<string, unknown>) => {
+				const annotations = config.annotations as ToolAnnotations | undefined;
+				catalog.set(name, annotations?.readOnlyHint === true);
+				return undefined;
+			},
+		} as unknown as McpServer;
+		registerAllTools(stubServer, {} as PortkeyService);
+		toolCatalog = catalog;
+	}
+	return toolCatalog;
 }
 
 // Re-export individual registration functions for selective use

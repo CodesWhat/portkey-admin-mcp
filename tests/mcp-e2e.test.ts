@@ -168,6 +168,83 @@ describe("modern stdio protocol", () => {
 		assert.equal(result.code, 1);
 		assert.match(result.stderr, /Invalid PORTKEY_READ_ONLY value: yes/);
 	});
+
+	it("registers exactly the two tools named in PORTKEY_TOOLS over stdio", async () => {
+		const {
+			PORTKEY_TOOL_DOMAINS: _domains,
+			MCP_TOOL_DOMAINS: _legacyDomains,
+			PORTKEY_READ_ONLY: _readOnly,
+			PORTKEY_TOOLS_EXCLUDE: _exclude,
+			...cleanEnv
+		} = process.env;
+		const transport = new StdioClientTransport({
+			command: "node",
+			args: ["build/index.js"],
+			env: {
+				...cleanEnv,
+				PORTKEY_API_KEY: "x",
+				PORTKEY_TOOLS: " list_prompts , get_config ,",
+				LOG_LEVEL: "info",
+			},
+			stderr: "pipe",
+		});
+		const stderr: string[] = [];
+		transport.stderr?.on("data", (chunk: Buffer) => {
+			stderr.push(chunk.toString("utf-8"));
+		});
+		const client = new Client({
+			name: "tool-allowlist-stdio-test",
+			version: "1.0.0",
+		});
+		try {
+			await client.connect(transport);
+			const { tools } = await client.listTools();
+			assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+				"get_config",
+				"list_prompts",
+			]);
+			assert.match(client.getInstructions() ?? "", /Only a subset of tools/);
+			assert.match(
+				stderr.join(""),
+				/Tool filter is on \(PORTKEY_TOOLS\): 2 tools registered/,
+			);
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("exits non-zero on an unknown name in PORTKEY_TOOLS", async () => {
+		const result = await new Promise<{ code: number | null; stderr: string }>(
+			(resolve, reject) => {
+				const child = spawn("node", [BUILD_INDEX], {
+					env: {
+						...process.env,
+						PORTKEY_API_KEY: "x",
+						PORTKEY_TOOLS: "list_prompts,not_a_tool",
+					},
+					stdio: ["ignore", "ignore", "pipe"],
+				});
+				let stderr = "";
+				child.stderr.on("data", (chunk: Buffer) => {
+					stderr += chunk.toString("utf-8");
+				});
+				const timer = setTimeout(() => {
+					child.kill();
+					reject(new Error("server did not exit within 10s"));
+				}, 10_000);
+				child.on("error", reject);
+				child.on("close", (code) => {
+					clearTimeout(timer);
+					resolve({ code, stderr });
+				});
+			},
+		);
+		assert.equal(result.code, 1);
+		assert.match(
+			result.stderr,
+			/Unknown tool names in PORTKEY_TOOLS: not_a_tool/,
+		);
+	});
 });
 
 describe("raw stdio era selection", () => {
