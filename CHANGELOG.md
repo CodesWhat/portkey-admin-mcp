@@ -27,6 +27,8 @@ GitHub Releases now carry the npm tarball and an SBOM, both with build attestati
 
 ### Fixed
 
+- Pagination arguments (`current_page`, `page_size`) now reject booleans, empty or blank strings, arrays, and hex or exponent strings such as `"0x10"` and `"1e2"`, which `z.coerce` used to turn into numbers silently. JSON numbers and plain digit strings (surrounding whitespace trimmed) still work, and `null` still means "not set".
+- `buildQueryString` sent the literal strings `undefined` and `null` for an `undefined` or `null` item inside an array value. Those items are now dropped, the same as a top-level `undefined` or `null`.
 - `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.
 - `redactCredentials` left a `custom.headers` object unmasked, because the `custom_headers` check didn't strip dots the way the credential-key check does. Both now share one key normaliser.
@@ -35,6 +37,7 @@ GitHub Releases now carry the npm tarball and an SBOM, both with build attestati
 ### Tests
 
 - Property tests (fast-check, fixed seed) for the request path classifiers, `isAllowedHost`, `validateOrigin`, `parseErrorResponse` and `redactCredentials`, checked against WHATWG URL, `net.BlockList`, a reference pattern and metamorphic relations. They caught the empty-message bug above.
+- Property tests (fast-check, fixed seed) for `buildQueryString`, checked against `URLSearchParams`, and for the `current_page` and `page_size` schemas, checked against a reference for which inputs are page numbers. They caught the `null` array item bug above.
 - Stryker mutation testing over the auth, security, HTTP app, credential redaction, limits and request path modules plus the base service. A weekly `Mutation` workflow (also manual dispatch) publishes the score and an HTML/JSON report. It doesn't run on pull requests and has no failing threshold yet.
 - Hand guard-mutation suites for the limits, organisation, config and user tools, the prompts service, and the limits, config, fetch, credential redaction, health and logger modules.
 - Stryker now counts the HTTP server suite, which spawns the server as a child process, by collecting that child's coverage during the dry run.
