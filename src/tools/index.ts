@@ -96,6 +96,8 @@ export type ToolDomain = (typeof TOOL_DOMAIN_REGISTRARS)[number][0];
 
 export interface RegisterAllToolsOptions {
 	domains?: readonly ToolDomain[];
+	/** Exact strings (such as a caller's Portkey key) to scrub from tool results and error logs. */
+	redactValues?: readonly string[];
 }
 
 export const TOOL_DOMAIN_NAMES = TOOL_DOMAIN_REGISTRARS.map(
@@ -639,18 +641,71 @@ function enforceToolResultLimit(
 	} satisfies CallToolResult);
 }
 
+const REDACTED_VALUE = "[REDACTED]";
+
+function redactStringValues(text: string, values: readonly string[]): string {
+	let redacted = text;
+	for (const value of values) {
+		// The JSON-escaped spelling first: the envelope text is JSON inside a
+		// string, so a value holding a quote or backslash appears escaped there.
+		const escaped = JSON.stringify(value).slice(1, -1);
+		if (escaped !== value) {
+			redacted = redacted.split(escaped).join(REDACTED_VALUE);
+		}
+		redacted = redacted.split(value).join(REDACTED_VALUE);
+	}
+	return redacted;
+}
+
+function redactWalk(node: unknown, values: readonly string[]): unknown {
+	if (typeof node === "string") {
+		return redactStringValues(node, values);
+	}
+	if (Array.isArray(node)) {
+		return node.map((item) => redactWalk(item, values));
+	}
+	if (isRecord(node)) {
+		return Object.fromEntries(
+			Object.entries(node).map(([key, inner]) => [
+				key,
+				redactWalk(inner, values),
+			]),
+		);
+	}
+	return node;
+}
+
+/**
+ * Last line of defense for a per-caller Portkey key: remove it from anything a
+ * tool is about to return, whatever field or error text it landed in.
+ */
+function redactResultValues(
+	result: CallToolResult,
+	values: readonly string[],
+): CallToolResult {
+	if (values.length === 0) return result;
+	return redactWalk(result, values) as CallToolResult;
+}
+
 function wrapToolCallback(
 	toolName: string,
 	callback: ToolCallback,
+	redactValues: readonly string[] = [],
 ): ToolCallback {
 	return async (...args) => {
 		try {
-			return enforceToolResultLimit(
-				toolName,
-				normalizeToolResult((await callback(...args)) as CallToolResult),
+			return redactResultValues(
+				enforceToolResultLimit(
+					toolName,
+					normalizeToolResult((await callback(...args)) as CallToolResult),
+				),
+				redactValues,
 			);
 		} catch (error) {
-			const message = getToolErrorMessage(error);
+			const message = redactStringValues(
+				getToolErrorMessage(error),
+				redactValues,
+			);
 			// A validation failure is the caller's to fix, not a tool malfunction,
 			// so it gets a prefix that says which it is.
 			const isValidationError = error instanceof z.ZodError;
@@ -826,7 +881,10 @@ function getRegistrationOutputSchema(toolName: string): unknown {
 	return schema;
 }
 
-function createSafeToolServer(server: McpServer): McpServer {
+function createSafeToolServer(
+	server: McpServer,
+	redactValues: readonly string[] = [],
+): McpServer {
 	const originalRegisterTool = server.registerTool.bind(server);
 	const safeServer = Object.create(server) as McpServer;
 	safeServer.registerTool = ((
@@ -854,7 +912,7 @@ function createSafeToolServer(server: McpServer): McpServer {
 						: {}),
 				},
 			},
-			wrapToolCallback(name, callback),
+			wrapToolCallback(name, callback, redactValues),
 		]);
 	}) as McpServer["registerTool"];
 	return safeServer;
@@ -870,7 +928,7 @@ export function registerAllTools(
 	service: PortkeyService,
 	options: RegisterAllToolsOptions = {},
 ): void {
-	const safeServer = createSafeToolServer(server);
+	const safeServer = createSafeToolServer(server, options.redactValues);
 	const selectedDomains = options.domains
 		? new Set(normalizeToolDomains(options.domains))
 		: undefined;

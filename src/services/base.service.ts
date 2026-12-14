@@ -5,6 +5,7 @@ import {
 	fetchWithTimeout,
 	getMaxUpstreamBodyBytes,
 	MAX_UPSTREAM_BODY_BYTES_ENV,
+	type PortkeyApiError,
 	parseErrorResponse,
 	ResponseBodyTooLargeError,
 	readBoundedJson,
@@ -307,6 +308,34 @@ export class BaseService {
 		return body ? JSON.stringify(body) : undefined;
 	}
 
+	/**
+	 * Remove this service's API key from text headed for a log or an error.
+	 * An upstream 401 body can echo the key it rejected, and that text becomes
+	 * a FetchError message, a log line and a tool result.
+	 */
+	private redactApiKey(text: string): string {
+		if (this.apiKey === MISSING_API_KEY_PLACEHOLDER) {
+			return text;
+		}
+		return text.split(this.apiKey).join("[REDACTED]");
+	}
+
+	private redactApiError(apiError: PortkeyApiError): PortkeyApiError {
+		return {
+			...apiError,
+			message: this.redactApiKey(apiError.message),
+			...(apiError.slug === undefined
+				? {}
+				: { slug: this.redactApiKey(apiError.slug) }),
+			...(apiError.code === undefined
+				? {}
+				: { code: this.redactApiKey(apiError.code) }),
+			...(apiError.type === undefined
+				? {}
+				: { type: this.redactApiKey(apiError.type) }),
+		};
+	}
+
 	private async executeRequest<T>(
 		method: HttpMethod,
 		path: string,
@@ -357,7 +386,9 @@ export class BaseService {
 			const duration_ms = Date.now() - startTime;
 
 			if (!response.ok) {
-				const apiError = await parseErrorResponse(response, maxBodyBytes);
+				const apiError = this.redactApiError(
+					await parseErrorResponse(response, maxBodyBytes),
+				);
 				Logger.error("HTTP request failed", {
 					requestId,
 					method,
@@ -403,7 +434,9 @@ export class BaseService {
 					method,
 					path,
 					duration_ms,
-					error: error instanceof Error ? error.message : String(error),
+					error: this.redactApiKey(
+						error instanceof Error ? error.message : String(error),
+					),
 				});
 			}
 			throw error;

@@ -45,6 +45,14 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 The Portkey API key is used only by the service layer. Tool results, logs, MCP
 request metadata, and service-cache identifiers do not expose the raw key.
 
+With `PORTKEY_CALLER_KEYS=true` (HTTP only), `createMcpHandler`'s request
+handler reads `x-portkey-api-key`, validates it (`src/lib/caller-key.ts`), and
+passes it to `createMcpServer({ portkeyApiKey })`. That builds a `PortkeyService`
+for the key for that request only. It bypasses `getSharedPortkeyService`, so the
+key is never memoized, and the tool wrapper masks it in tool results and error
+text. With no header the request uses the shared service built from
+`PORTKEY_API_KEY`; with neither it gets a 401 JSON-RPC error.
+
 ## Transport boundaries
 
 The stdio entrypoint is intended for a local MCP client and relies on the
@@ -59,10 +67,12 @@ separate policy boundary:
 - readiness and graceful-shutdown handling.
 
 HTTP authentication is a server access gate, not Portkey tenant
-impersonation. All authenticated principals use the same configured
-`PORTKEY_API_KEY` and can invoke any enabled tool and scope that credential
-grants. Different trust levels require separate instances or deployments with
-separately scoped Portkey credentials and `PORTKEY_TOOL_DOMAINS` allowlists.
+impersonation. Unless `PORTKEY_CALLER_KEYS` is on, all authenticated principals
+use the same configured `PORTKEY_API_KEY` and can invoke any enabled tool and
+scope that credential grants. Different trust levels require separate instances
+or deployments with separately scoped Portkey credentials and
+`PORTKEY_TOOL_DOMAINS` allowlists, or per-caller Portkey keys. A caller key
+doesn't replace server auth; both apply.
 
 The upstream `PORTKEY_BASE_URL` must be HTTPS unless both development-only
 private-network opt-ins are set. Public model-pricing requests use Portkey's

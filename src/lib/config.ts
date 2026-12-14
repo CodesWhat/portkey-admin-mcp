@@ -20,6 +20,8 @@ export interface ServerConfig {
 	maxSessions: number;
 	/** Graceful shutdown timeout in milliseconds (default: 10000) */
 	shutdownTimeout: number;
+	/** Accept a per-caller Portkey key in the x-portkey-api-key header (HTTP only) */
+	callerKeys: boolean;
 	/** Optional native TLS config for HTTPS mode */
 	tls: {
 		enabled: boolean;
@@ -27,6 +29,44 @@ export interface ServerConfig {
 		certPath?: string;
 		caPath?: string;
 	};
+}
+
+/**
+ * Strict boolean parser for PORTKEY_CALLER_KEYS. Unset or blank is off; only
+ * true, false, 1 and 0 are accepted, so a typo stops startup instead of
+ * silently leaving per-caller keys off (or on).
+ */
+export function parseCallerKeysFlag(
+	raw: string | undefined = process.env.PORTKEY_CALLER_KEYS,
+): boolean {
+	const normalized = raw?.trim().toLowerCase();
+	if (!normalized) {
+		return false;
+	}
+	if (normalized === "true" || normalized === "1") {
+		return true;
+	}
+	if (normalized === "false" || normalized === "0") {
+		return false;
+	}
+	throw new Error(
+		"Invalid PORTKEY_CALLER_KEYS value. Must be true, false, 1 or 0",
+	);
+}
+
+/**
+ * Whether per-caller Portkey keys are in effect for a transport. They only
+ * apply to HTTP; stdio has no per-request header, so the flag is ignored there.
+ */
+export function resolveCallerKeys(transport: "stdio" | "http"): boolean {
+	const enabled = parseCallerKeysFlag();
+	if (enabled && transport !== "http") {
+		Logger.debug(
+			"PORTKEY_CALLER_KEYS is ignored with the stdio transport; PORTKEY_API_KEY is used",
+		);
+		return false;
+	}
+	return enabled;
 }
 
 function parseStrictInteger(value: string): number {
@@ -132,6 +172,7 @@ export function getServerConfig(): ServerConfig {
 		host,
 		maxSessions,
 		shutdownTimeout,
+		callerKeys: resolveCallerKeys(transport),
 		tls: {
 			enabled: tlsEnabled,
 			keyPath,

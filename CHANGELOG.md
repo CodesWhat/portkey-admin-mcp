@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- Optional per-caller Portkey keys in HTTP mode. Set `PORTKEY_CALLER_KEYS=true` (`true`, `false`, `1` or `0`; anything else stops startup) and a request can send its own key in `x-portkey-api-key`, so Portkey's RBAC and audit trail apply per person. Each such request gets a Portkey service built for that key alone, never cached or shared. A request without the header falls back to `PORTKEY_API_KEY`, and with neither gets a 401 JSON-RPC error. A malformed key (not 1 to 512 printable ASCII characters, or the internal sentinel) gets a 400 that doesn't echo it. `PORTKEY_API_KEY` is optional at startup in this mode, stdio ignores the flag, and with it off the header is ignored. The key is masked in upstream error text, logs and tool results. Server auth still applies. Use TLS, since the key travels in a header. See the README's "Per-caller Portkey keys (HTTP)".
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.

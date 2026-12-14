@@ -99,6 +99,31 @@ Evidence: [`docs/VERCEL_DEPLOYMENT.md`](docs/VERCEL_DEPLOYMENT.md),
 [`SECURITY.md`](SECURITY.md), and configuration tests in
 [`tests/config.test.ts`](tests/config.test.ts).
 
+### Per-caller Portkey keys
+
+With `PORTKEY_CALLER_KEYS=true` (HTTP only, off by default), a request may send
+its own Portkey key in `x-portkey-api-key`. The server builds a Portkey service
+for that key for that request alone: it is never cached, never stored in the
+shared-service memo, and no module-level cache holds a key or a per-key
+response (the tool schema caches are keyed by tool name, and the health probe
+cache lives on the instance, which `/ready` only builds from the env key). The
+header is validated
+(1 to 512 printable ASCII characters, no whitespace or control characters, not
+the internal sentinel) and a bad value gets a 400 that doesn't echo it. The key
+is masked in upstream error text before it reaches a log, an error, or a tool
+result, and again over the final tool result. Rate-limit buckets still key on
+client IP or auth identity, never on the Portkey key.
+
+The caller key is the caller's Portkey credential. It doesn't replace MCP
+authentication: bearer or Clerk auth still runs first and gates the endpoint.
+Keys travel in a header, so the endpoint must be served over TLS. A malicious
+or compromised server operator can read keys that pass through the process, so
+callers have to trust the operator; this feature moves authorization to Portkey
+per person, it doesn't hide the key from the server.
+
+Evidence: [`tests/caller-key.test.ts`](tests/caller-key.test.ts) (concurrent
+isolation, fallback, validation, log and response leak checks).
+
 ### Test, dependency, and release controls
 
 CI applies Biome, unused-code analysis, production and test type checks,

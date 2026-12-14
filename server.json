@@ -31,6 +31,13 @@
 					"isSecret": false
 				},
 				{
+					"name": "PORTKEY_CALLER_KEYS",
+					"description": "HTTP transport only: set to true to let each caller send their own Portkey key in the x-portkey-api-key header. Off by default; stdio ignores it",
+					"isRequired": false,
+					"format": "boolean",
+					"isSecret": false
+				},
+				{
 					"name": "PORTKEY_BASE_URL",
 					"description": "Portkey Admin API base URL. Defaults to https://api.portkey.ai/v1; a Prisma AIRS or Strata Cloud Manager URL is not compatible",
 					"isRequired": false,
