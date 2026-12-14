@@ -486,7 +486,14 @@ export function createMcpServer(
 			version: PACKAGE_VERSION,
 		},
 		{
-			maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
+			// call_tool wraps the target's arguments in {name, arguments}, so an
+			// outer cap would count the envelope and answer with call_tool's name.
+			// Discover mode leaves the outer server uncapped. The registry applies
+			// MAX_TOOL_INPUT_ELEMENTS to the inner arguments exactly as a direct
+			// call does, and the three discovery tools only read a few top-level
+			// fields.
+			maxToolInputElements:
+				toolMode === "discover" ? undefined : MAX_TOOL_INPUT_ELEMENTS,
 			capabilities: {
 				prompts: { listChanged: false },
 				resources: { listChanged: false },

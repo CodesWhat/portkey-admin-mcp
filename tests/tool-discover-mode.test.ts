@@ -1242,6 +1242,93 @@ describe("search ranking and summaries on a fixed registry", () => {
 	});
 });
 
+describe("call_tool applies the input element budget to the inner arguments", () => {
+	// The server counts array elements plus object members in a tools/call
+	// arguments payload against 10_000 (src/lib/mcp-server.ts). Through
+	// call_tool the target's arguments sit inside {name, arguments}, which must
+	// not eat into the target's own budget.
+	const BUDGET = 10_000;
+	// list_configs { current_page, padding } has two members before the padding.
+	const BASE_MEMBERS = 2;
+
+	function flatPadding(elements: number): unknown[] {
+		return Array(elements).fill(0);
+	}
+
+	/** A chain of single-element arrays `depth` deep, which counts as `depth` elements. */
+	function nestedPadding(depth: number): unknown[] {
+		let node: unknown[] = [0];
+		for (let level = 1; level < depth; level += 1) {
+			node = [node];
+		}
+		return node;
+	}
+
+	async function bothWays(padding: unknown[]) {
+		const options = { toolDomains: ["configs" as const] };
+		const full = await connectFull({}, options);
+		const { client } = await connectDiscover({}, options);
+		const args = { current_page: 1, padding };
+		fetchCalls = [];
+		const direct = await callDirect(full.client, "list_configs", args);
+		const directCalls = fetchCalls;
+		fetchCalls = [];
+		const dispatched = await callThrough(client, "list_configs", args);
+		return { direct, directCalls, dispatched, dispatchedCalls: fetchCalls };
+	}
+
+	it("accepts exactly the cap and rejects one over, the same as a direct call", async () => {
+		const atCap = await bothWays(flatPadding(BUDGET - BASE_MEMBERS));
+		assert.notEqual(atCap.direct.isError, true, "direct call at the cap");
+		assert.ok(atCap.directCalls.length > 0);
+		assert.notEqual(
+			atCap.dispatched.isError,
+			true,
+			`call_tool at the cap: ${JSON.stringify(atCap.dispatched.content).slice(0, 200)}`,
+		);
+		assert.deepEqual(atCap.dispatched, atCap.direct);
+		assert.deepEqual(atCap.dispatchedCalls, atCap.directCalls);
+
+		const overCap = await bothWays(flatPadding(BUDGET - BASE_MEMBERS + 1));
+		assert.equal(overCap.direct.isError, true, "direct call over the cap");
+		assert.equal(overCap.dispatched.isError, true, "call_tool over the cap");
+		// The refusal names the target tool and the real cap, like a direct call.
+		assert.match(
+			textOf(overCap.dispatched),
+			/tool list_configs: .*10000 elements/,
+		);
+		assert.deepEqual(overCap.dispatched, overCap.direct);
+
+		const farOver = await bothWays(flatPadding(BUDGET * 3));
+		assert.equal(farOver.dispatched.isError, true);
+		assert.deepEqual(farOver.dispatched, farOver.direct);
+		assert.equal(farOver.dispatchedCalls.length, 0);
+		assert.equal(overCap.directCalls.length, 0);
+		assert.equal(overCap.dispatchedCalls.length, 0);
+	});
+
+	it("counts nesting depth the same way as a direct call", async () => {
+		for (const [depth, rejected] of [
+			[BUDGET - BASE_MEMBERS, false],
+			[BUDGET - BASE_MEMBERS + 1, true],
+		] as const) {
+			const { direct, dispatched, dispatchedCalls, directCalls } =
+				await bothWays(nestedPadding(depth));
+			assert.equal(direct.isError === true, rejected, `direct, depth ${depth}`);
+			assert.equal(
+				dispatched.isError === true,
+				rejected,
+				`call_tool, depth ${depth}`,
+			);
+			assert.equal(
+				dispatchedCalls.length,
+				directCalls.length,
+				`depth ${depth}`,
+			);
+		}
+	});
+});
+
 describe("startup log", () => {
 	it("logs the mode and the underlying tool count in discover mode", async () => {
 		const full = await connectFull();
