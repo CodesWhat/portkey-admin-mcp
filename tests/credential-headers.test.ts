@@ -133,9 +133,8 @@ describe("redactAuditRequestHeaders", () => {
 		);
 	});
 
-	it("returns the original string when it can't parse or holds no credential", () => {
+	it("returns the original string when it holds no credential", () => {
 		for (const raw of [
-			"{not json",
 			"",
 			"null",
 			"42",
@@ -671,5 +670,128 @@ describe("assertNoRedactedMarkers", () => {
 
 	it("does nothing when there is no marker", () => {
 		assert.doesNotThrow(() => assertNoRedactedMarkers({ a: "real" }));
+	});
+});
+
+describe("auth, csrf and sas header names", () => {
+	const credentialNames = [
+		"X-Auth",
+		"x-auth-user",
+		"x-pwd",
+		"x-pass",
+		"x-csrf",
+		"x-xsrf",
+		"x-sas",
+		"DPoP",
+		"X-CSRF-Token",
+		"x_sas_uri",
+	];
+	const plainNames = [
+		"Idempotency-Key",
+		"x-cache-key",
+		"Content-Type",
+		"x-request-id",
+		"x-portkey-trace-id",
+	];
+
+	it("masks them whatever the case or separator", () => {
+		for (const name of credentialNames) {
+			for (const variant of [name, name.toUpperCase(), name.toLowerCase()]) {
+				assert.equal(isCredentialHeaderName(variant), true, variant);
+			}
+		}
+	});
+
+	it("keeps identifier and ordinary names readable", () => {
+		for (const name of plainNames) {
+			assert.equal(isCredentialHeaderName(name), false, name);
+		}
+	});
+
+	it("masks their values in a header map", () => {
+		const result = redactCredentialHeaders({
+			"X-Auth": "SECRET-1",
+			"x-pwd": "SECRET-2",
+			DPoP: "SECRET-3",
+			"x-sas": "SECRET-4",
+			"Idempotency-Key": "idem-1",
+		});
+		assert.deepEqual(result, {
+			"X-Auth": MASK,
+			"x-pwd": MASK,
+			DPoP: MASK,
+			"x-sas": MASK,
+			"Idempotency-Key": "idem-1",
+		});
+	});
+});
+
+describe("request_headers and response_headers carriers in a log", () => {
+	it("masks them wherever they sit, in every spelling", () => {
+		const log = {
+			request_headers: { Authorization: "a", Accept: "*/*" },
+			requestHeaders: { Cookie: "b", Accept: "*/*" },
+			nested: {
+				response_headers: JSON.stringify({ "x-api-key": "c", a: "1" }),
+				responseHeaders: [["Set-Cookie", "d"]],
+				REQUEST_HEADERS: { "x-csrf": "e" },
+			},
+			body: { request_headers: { Authorization: "kept" } },
+		};
+
+		assert.deepEqual(redactLogHeaders(log), {
+			request_headers: { Authorization: MASK, Accept: "*/*" },
+			requestHeaders: { Cookie: MASK, Accept: "*/*" },
+			nested: {
+				response_headers: JSON.stringify({ "x-api-key": MASK, a: "1" }),
+				responseHeaders: [["Set-Cookie", MASK]],
+				REQUEST_HEADERS: { "x-csrf": MASK },
+			},
+			body: { request_headers: { Authorization: "kept" } },
+		});
+	});
+});
+
+describe("redactAuditRequestHeaders on a string that isn't JSON", () => {
+	it("masks a truncated header string whole", () => {
+		assert.equal(
+			redactAuditRequestHeaders('{"Authorization":"Bearer abc","x":"'),
+			MASK,
+		);
+		assert.equal(redactAuditRequestHeaders("Authorization: SECRET {"), MASK);
+	});
+
+	it("leaves an empty string and valid JSON of any shape as before", () => {
+		assert.equal(redactAuditRequestHeaders(""), "");
+		assert.equal(redactAuditRequestHeaders("null"), "null");
+		assert.equal(redactAuditRequestHeaders("42"), "42");
+		assert.equal(redactAuditRequestHeaders('["a"]'), '["a"]');
+	});
+
+	it("does not change what a log's plain headers string does", () => {
+		assert.equal(redactCredentialHeaders("{not json"), "{not json");
+	});
+});
+
+describe("capitalised Name and Key header entries", () => {
+	it("masks { Name, Value } and { Key, Value } entries", () => {
+		const list = [
+			{ Name: "Authorization", Value: "SECRET-1" },
+			{ Key: "x-api-key", Value: "SECRET-2" },
+			{ Name: "Accept", Value: "*/*" },
+		];
+		assert.deepEqual(redactCredentialHeaders(list), [
+			{ Name: "Authorization", Value: MASK },
+			{ Key: "x-api-key", Value: MASK },
+			{ Name: "Accept", Value: "*/*" },
+		]);
+	});
+
+	it("masks an inline x-portkey-config in a capitalised entry", () => {
+		const raw = JSON.stringify({ api_key: "SECRET-CFG" });
+		const out = redactCredentialHeaders([
+			{ Name: "x-portkey-config", Value: raw },
+		]) as Array<{ Value: string }>;
+		assert.ok(!JSON.stringify(out).includes("SECRET-CFG"));
 	});
 });

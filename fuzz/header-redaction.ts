@@ -115,6 +115,10 @@ const PORTKEY_HEADERS_KEYS = [
 	"portkey_headers",
 	"Portkey-Headers",
 	"PORTKEYHEADERS",
+	"request_headers",
+	"requestHeaders",
+	"response_headers",
+	"RESPONSEHEADERS",
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -139,6 +143,13 @@ const REFERENCE_PHRASES = [
 	"subscriptionkey",
 	"signature",
 	"session",
+	"auth",
+	"pwd",
+	"pass",
+	"csrf",
+	"xsrf",
+	"sas",
+	"dpop",
 ];
 const REFERENCE_IDENTIFIER_KEYS = [
 	"idempotencykey",
@@ -222,6 +233,12 @@ const NAME_WORDS = [
 	"amz",
 	"hub",
 	"256",
+	"pwd",
+	"pass",
+	"csrf",
+	"xsrf",
+	"sas",
+	"dpop",
 ];
 
 // ---------------------------------------------------------------------------

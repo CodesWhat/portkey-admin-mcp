@@ -411,6 +411,15 @@ function wire<T>(value: T): T {
 	return JSON.parse(JSON.stringify(value)) as T;
 }
 
+function isJson(text: string): boolean {
+	try {
+		JSON.parse(text);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 const bodyArb: fc.Arbitrary<unknown> = fc.oneof(
 	fc.record({
 		model: fc.string({ maxLength: 12 }),
@@ -859,7 +868,12 @@ describe("get_log and list_audit_logs header redaction properties", () => {
 		fc.assert(
 			fc.property(unknownShape, (value) => {
 				assert.deepStrictEqual(redactCredentialHeaders(value), value);
-				assert.deepStrictEqual(redactAuditRequestHeaders(value), value);
+				assert.deepStrictEqual(
+					redactAuditRequestHeaders(value),
+					typeof value === "string" && value !== "" && !isJson(value)
+						? "[REDACTED]"
+						: value,
+				);
 				assert.deepStrictEqual(
 					redactLogHeaders({ request: { headers: value } }),
 					{ request: { headers: value } },
@@ -890,6 +904,13 @@ const REFERENCE_PHRASES = [
 	"subscriptionkey",
 	"signature",
 	"session",
+	"auth",
+	"pwd",
+	"pass",
+	"csrf",
+	"xsrf",
+	"sas",
+	"dpop",
 ];
 const REFERENCE_IDENTIFIER_KEYS = [
 	"idempotencykey",
@@ -974,6 +995,12 @@ const NAME_WORDS = [
 	"amz",
 	"hub",
 	"256",
+	"pwd",
+	"pass",
+	"csrf",
+	"xsrf",
+	"sas",
+	"dpop",
 ];
 
 const generatedNameArb: fc.Arbitrary<{ name: string; words: string[] }> = fc
