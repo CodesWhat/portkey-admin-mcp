@@ -1,6 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactCredentials } from "../lib/credential-redaction.js";
+import {
+	assertNoRedactedMarkers,
+	redactCredentials,
+} from "../lib/credential-redaction.js";
 import { buildRateLimitsRpm, buildUsageLimits } from "../lib/limits.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
@@ -607,6 +610,7 @@ export function registerIntegrationsTools(
 			},
 		},
 		async (params) => {
+			assertNoRedactedMarkers(params);
 			const result = await service.integrations.createIntegration({
 				name: params.name,
 				ai_provider_id: params.ai_provider_id,
@@ -680,7 +684,7 @@ export function registerIntegrationsTools(
 		"update_integration",
 		{
 			description:
-				"Update an integration's name, description, API key, provider config, Secret Reference mappings, pricing adjustments, or tags by slug. Only provided fields change; tags replaces the whole map and null clears it; key, secret mapping, and config changes take effect immediately and can disrupt dependent providers or live requests, while pricing multipliers change cost analytics and budget accounting. Review get_integration first. Model availability and workspace access remain separate in update_integration_models and update_integration_workspaces.",
+				"Update an integration's name, description, API key, provider config, Secret Reference mappings, pricing adjustments, or tags by slug. Only provided fields change; tags replaces the whole map and null clears it; key, secret mapping, and config changes take effect immediately and can disrupt dependent providers or live requests, while pricing multipliers change cost analytics and budget accounting. Review get_integration first, but note that it masks credentials as [REDACTED] and this tool rejects a payload containing that marker, so send real values or omit the field. Model availability and workspace access remain separate in update_integration_models and update_integration_workspaces.",
 			inputSchema: INTEGRATIONS_TOOL_SCHEMAS.updateIntegration,
 			annotations: {
 				title: "Update AI Provider Integration",
@@ -691,6 +695,9 @@ export function registerIntegrationsTools(
 			},
 		},
 		async (params) => {
+			// get_integration masks credentials, so a payload that still carries the
+			// marker would overwrite the stored value.
+			assertNoRedactedMarkers(params);
 			const result = await service.integrations.updateIntegration(params.slug, {
 				name: params.name,
 				key: params.key,

@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
+	assertNoRedactedMarkers,
 	diffRedacted,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
@@ -389,7 +390,7 @@ export function registerGuardrailsTools(
 		"get_guardrail",
 		{
 			description:
-				"Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership. Credential-like values, including every value under a webhook check's headers, are masked as [REDACTED].",
+				"Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership. Credential-like values, including every value under a webhook check's headers, are masked as [REDACTED]; update_guardrail rejects a payload that still contains that marker, so re-supply real values.",
 			inputSchema: GUARDRAILS_TOOL_SCHEMAS.getGuardrail,
 		},
 		async (params) => {
@@ -425,6 +426,7 @@ export function registerGuardrailsTools(
 		},
 		async (rawParams) => {
 			const params = createGuardrailSchema.parse(rawParams);
+			assertNoRedactedMarkers(params);
 			const result = await service.guardrails.createGuardrail({
 				name: params.name,
 				...(params.target === undefined ? {} : { target: params.target }),
@@ -521,12 +523,15 @@ export function registerGuardrailsTools(
 		"update_guardrail",
 		{
 			description:
-				"Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. Returns the updated id, slug, and version_id.",
+				"Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, as get_guardrail shows in place of stored credentials, is rejected before any request, dry runs included. Returns the updated id, slug, and version_id.",
 			inputSchema: GUARDRAILS_TOOL_SCHEMAS.updateGuardrail,
 		},
 		async (params) => {
 			const { dry_run, ...fields } = params;
 			const updateData = buildUpdateGuardrailBody(fields);
+			// get_guardrail masks credentials, so a payload that still carries the
+			// marker would overwrite the stored value. Dry runs reject it too.
+			assertNoRedactedMarkers(updateData);
 
 			if (dry_run) {
 				const guardrail = await service.guardrails.getGuardrail(

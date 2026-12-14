@@ -103,6 +103,60 @@ export function diffRedacted(before: unknown, after: unknown): JsonChange[] {
 	});
 }
 
+const PLAIN_PATH_KEY = /^[A-Za-z_$][\w$-]*$/;
+
+function collectRedactedMarkers(
+	value: unknown,
+	path: string,
+	found: string[],
+): void {
+	if (value === REDACTED) {
+		found.push(path);
+		return;
+	}
+	if (Array.isArray(value)) {
+		value.forEach((item, index) => {
+			collectRedactedMarkers(item, `${path}[${index}]`, found);
+		});
+		return;
+	}
+	if (value && typeof value === "object") {
+		for (const [key, inner] of Object.entries(value)) {
+			const next = PLAIN_PATH_KEY.test(key)
+				? path === ""
+					? key
+					: `${path}.${key}`
+				: `${path}[${JSON.stringify(key)}]`;
+			collectRedactedMarkers(inner, next, found);
+		}
+	}
+}
+
+/**
+ * Paths of every value that is exactly the redaction marker, in the same
+ * `a.b[0]` form the dry_run diff uses. Read tools show the marker in place of
+ * a stored credential, so a write that carries it back would overwrite the
+ * real value. Only whole-string matches count; a key named like the marker or
+ * text that merely contains it does not.
+ */
+export function findRedactedMarkers(value: unknown): string[] {
+	const found: string[] = [];
+	collectRedactedMarkers(value, "", found);
+	return found;
+}
+
+/**
+ * Throws, naming every path, when a write payload carries the redaction
+ * marker. Call it before any network request, dry runs included.
+ */
+export function assertNoRedactedMarkers(value: unknown): void {
+	const paths = findRedactedMarkers(value);
+	if (paths.length === 0) return;
+	throw new Error(
+		`Refusing to send ${REDACTED} at ${paths.join(", ")}. ${REDACTED} is the mask read tools show in place of a stored credential, so writing it back would overwrite the real value. Send the real value, or omit the field to keep the stored one.`,
+	);
+}
+
 /**
  * Recursively masks credential-named values in objects and arrays. Values under
  * a header map (`custom_headers` or `headers`) are always masked, whatever

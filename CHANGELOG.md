@@ -19,6 +19,7 @@ release until that reference and the release notes say so.
 ### Security
 
 - `get_guardrail` returned every check's `parameters` as Portkey sent them, so a webhook check's `headers` values and any `api_key` came back in the clear. `list_config_versions` returned each version's config the same way, with target `api_key`, `custom_headers` and `override_params` credentials, and `get_virtual_key` and `list_virtual_keys` did the same for `model_config`. All four now mask credential-named keys and every value under `headers` or `custom_headers` as `[REDACTED]`, as `get_integration` and `get_secret_reference` already did. Other fields are unchanged.
+- Sending a masked value back would have overwritten the stored credential with the literal `[REDACTED]`. `update_guardrail`, `create_guardrail`, `update_config`, `create_config`, `update_integration`, `create_integration`, `update_secret_reference` and `create_secret_reference` now reject any payload that carries that exact string, naming each path (for example `checks[0].parameters.headers.Authorization`) before any request is made. `dry_run` rejects it too.
 
 ## [0.16.17] - 2026-12-14
 
