@@ -52,6 +52,13 @@
 					"isSecret": false
 				},
 				{
+					"name": "PORTKEY_TOOL_MODE",
+					"description": "Set to discover to list only search_tools, describe_tool and call_tool instead of every tool, for clients with small context windows. Accepts full (default) or discover; any other value stops startup",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
 					"name": "PORTKEY_BASE_URL",
 					"description": "Portkey Admin API base URL. Defaults to https://api.portkey.ai/v1; a Prisma AIRS or Strata Cloud Manager URL is not compatible",
 					"isRequired": false,

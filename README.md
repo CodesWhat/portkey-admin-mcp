@@ -213,6 +213,40 @@ stops startup with an error that lists it, so the server never runs with a diffe
 than you asked for. Startup also fails when the filters leave no tools. When either list
 is set, the server instructions say only a subset of tools is enabled.
 
+### Low-context mode
+
+The full catalog is about 500 KB of `tools/list`, which is too much for a client with a
+small context window. Set `PORTKEY_TOOL_MODE=discover` and the server lists three tools
+instead, about 2 KB:
+
+```bash
+PORTKEY_API_KEY=your_key \
+PORTKEY_TOOL_MODE=discover \
+npx -y portkey-admin-mcp
+```
+
+- `search_tools` takes `query` (and an optional `limit`, 1 to 50, default 20). Every word
+  has to match the tool's name, title, description or domain, and name matches rank
+  first. It returns `name`, `title`, a one-sentence `summary`, `domain` and `readOnly`
+  for each hit, plus the `total`.
+- `describe_tool` takes a tool `name` and returns its description, annotations and the
+  same JSON input schema `tools/list` shows in full mode.
+- `call_tool` takes a tool `name` and its `arguments` and runs it. The result is the
+  tool's own result, unchanged.
+
+The tools behind `call_tool` are the ones full mode would have registered, after
+`PORTKEY_TOOL_DOMAINS`, `?tools=`, `PORTKEY_TOOLS`, `PORTKEY_TOOLS_EXCLUDE` and
+`PORTKEY_READ_ONLY`. A tool those filters leave out can't be found, described or called;
+asking for one returns the same `Tool <name> not found` error full mode gives. `call_tool`
+runs each tool's real handler, so argument validation, secret redaction, the result size
+cap and error text match a direct call. It's annotated `readOnlyHint: false` and
+`destructiveHint: true` because it can reach write tools, and `readOnlyHint: true` only
+when read-only mode is on.
+
+`full` is the default and leaves the tool list as it was. The value is case-insensitive;
+anything other than `full` or `discover` stops startup with an error. It applies to stdio
+and HTTP alike.
+
 <details>
 <summary><strong>Build from source</strong></summary>
 
@@ -363,6 +397,7 @@ For local-only HTTP use, leave `MCP_HOST` at its default `127.0.0.1`. Set `MCP_H
 | `PORTKEY_READ_ONLY`                                                              | —                                      | Set to `true` (or `1`) to register only tools annotated `readOnlyHint: true`, in stdio and HTTP. `false`/`0`, unset or empty leave every tool on; any other value stops startup with an error. Combines with `PORTKEY_TOOL_DOMAINS` as an intersection. See [Read-only mode](#read-only-mode)                                                                                                       |
 | `PORTKEY_TOOLS`                                                                  | —                                      | Comma-separated allowlist of exact tool names. Only those tools register. Unset or empty leaves every tool on. An unknown name stops startup. Combines with `PORTKEY_TOOL_DOMAINS`, `PORTKEY_TOOLS_EXCLUDE` and `PORTKEY_READ_ONLY` as an intersection; it can't re-add a write tool under read-only mode. See [Choosing tools](#choosing-tools)                                                    |
 | `PORTKEY_TOOLS_EXCLUDE`                                                          | —                                      | Comma-separated denylist of exact tool names. Those tools never register, and it wins over `PORTKEY_TOOLS`. Same parsing and unknown-name check. Startup also fails if the lists leave no tools. See [Choosing tools](#choosing-tools)                                                                                                                                                              |
+| `PORTKEY_TOOL_MODE`                                                              | `full`                                 | `full` lists every registered tool. `discover` lists only `search_tools`, `describe_tool` and `call_tool`, a few KB instead of about 500 KB, and runs the filtered set through `call_tool`. Case-insensitive; unset or empty means `full`, and any other value stops startup with an error. Applies to stdio and HTTP. See [Low-context mode](#low-context-mode)                                    |
 | `MCP_TRANSPORT`                                                                  | `stdio`                                | `stdio` or `http`; the Docker image picks its entrypoint from this (set `http` for the HTTP server)                                                                                                                                                                                                                                                                                                 |
 | `MCP_HOST`                                                                       | `127.0.0.1`                            | Bind address                                                                                                                                                                                                                                                                                                                                                                                        |
 | `MCP_PORT`                                                                       | `3000`                                 | Port                                                                                                                                                                                                                                                                                                                                                                                                |

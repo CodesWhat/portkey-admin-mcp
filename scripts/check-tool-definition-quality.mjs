@@ -31,6 +31,7 @@ const {
 	PORTKEY_READ_ONLY: _readOnly,
 	PORTKEY_TOOLS: _tools,
 	PORTKEY_TOOLS_EXCLUDE: _toolsExclude,
+	PORTKEY_TOOL_MODE: _toolMode,
 	...cleanEnv
 } = process.env;
 
