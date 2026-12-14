@@ -43,12 +43,39 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next unreleased version
 
-- 0.16.16 is the published release. Work for the next version lands on
+- 0.16.17 is the published release. Work for the next version lands on
   `dev/0.16` and is recorded under the CHANGELOG's Unreleased section.
+- 0.16.18 candidates: the pagination input fix (#320), server-side read-only
+  mode (#324), and the coverage and guard-mutation tests (#319, #323).
 - 0.17.0, on or after 2027-01-31: remove Clerk auth mode (deprecated in 0.16.10).
 - Carried over from 0.16.6 and already shipped: dependency updates (#207), the
   fail-closed security test module-loading fix (#226), and the prompt promotion
   fix that preserves `ai_model_id` and `finetune_id` (#227).
+
+## Completed 2026-12-14 (0.16.17)
+
+- Added release-asset SBOM and provenance attestations. The release workflow
+  now attaches `portkey-admin-mcp-0.16.17.tgz` and
+  `portkey-admin-mcp-0.16.17.cdx.json` and attests both, in the new
+  attest-release-assets job.
+- Fixed empty upstream error messages, `promote_prompt` with an empty template,
+  dotted `custom.headers` redaction, and `LOG_LEVEL` inherited keys.
+- Added Stryker mutation testing and the property tests.
+- Published 0.16.17: annotated tag `v0.16.17` at
+  `7e10263342aea462fc7f67b3fe7e38eb0e84a958` (`main`, promotion #322, prep #321,
+  CodeQL on the PR head showed 0 high alerts, and two non-author approvals),
+  GitHub Release marked Latest, npm with SLSA provenance and dist-tag `latest`,
+  and the MCP Registry entry at 0.16.17 (`isLatest`). Release workflow
+  49273485622 succeeded on its first attempt, every job. `gh attestation verify`
+  passed for the tarball and for the SBOM predicate, and the tarball sha512
+  matches npm's `dist.integrity`.
+- LobeHub was updated to 0.16.17. The Vercel production deploy serves
+  `7e102633`, and https://portkey.codeswhat.com/ shows "226 tools · 23
+  domains".
+- Docker catalog #5026 now pins `7e102633` (fork commit `ec46b762`). Upstream
+  review and catalog publication remain pending.
+- Glama was intentionally not synced for 0.16.17 and stays at 0.16.9. Next sync
+  is at 0.17.0. See `docs/DISTRIBUTION.md`.
 
 ## Completed 2026-12-13 (0.16.16)
 
@@ -535,8 +562,8 @@ for the side-by-side model).
 
 - Docker MCP Catalog: submitted as
   [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
-  refreshed to the 0.16.16 release commit `42d72782` (fork commit `2240667e`,
-  2026-12-13). Upstream maintainer review and catalog publication remain
+  refreshed to the 0.16.17 release commit `7e102633` (fork commit `ec46b762`,
+  2026-12-14). Upstream maintainer review and catalog publication remain
   pending.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
   merged on 2026-09-13.
