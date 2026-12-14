@@ -313,7 +313,7 @@ jobs:
           name: npm-package
           path: ${{ steps.pack.outputs.tarball }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
       # The SBOM lists the production dependency tree the tarball ships with
       # (npm sbom minus dev-only packages; see scripts/generate-sbom.mjs).
@@ -339,7 +339,7 @@ jobs:
           name: release-sbom
           path: ${{ steps.sbom.outputs.path }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   publish-npm:
     needs: [release-ref, ci, package-npm]

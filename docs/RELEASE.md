@@ -102,7 +102,8 @@ Everything after the merge is automatic:
     replaces the assets instead of failing on them. `publish-npm` does not wait
     for it and its `--provenance` publish is unchanged, so an attestation
     outage never blocks the npm release. If this job fails, use "Re-run failed
-    jobs"; a full re-run sees the version on npm and skips it. See
+    jobs" within 14 days, while the `npm-package` and `release-sbom` artifacts
+    are retained; a full re-run sees the version on npm and skips it. See
     [Verify a Published Release](./VERIFY_RELEASE.md#verify-release-assets).
   - **`publish-npm`** downloads and verifies that tarball, then publishes it via
     OIDC trusted publishing with provenance and lifecycle scripts disabled. No

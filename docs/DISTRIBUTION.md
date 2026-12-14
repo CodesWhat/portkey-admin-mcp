@@ -39,7 +39,7 @@ with the tarball as its subject. The npm package keeps its own `--provenance`.
 Verify with `gh attestation verify portkey-admin-mcp-<version>.tgz --repo
 CodesWhat/portkey-admin-mcp`; add `--predicate-type
 https://cyclonedx.org/bom` for the SBOM. Steps are in
-[VERIFY_RELEASE.md](./VERIFY_RELEASE.md#verify-release-assets).
+[VERIFY_RELEASE.md](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/docs/VERIFY_RELEASE.md#verify-release-assets).
 
 ### 0.16.16 publication checks, 2026-12-13
 
