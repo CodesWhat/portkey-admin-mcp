@@ -108,6 +108,7 @@ describe("modern stdio protocol", () => {
 				...cleanEnv,
 				PORTKEY_API_KEY: "x",
 				PORTKEY_READ_ONLY: "true",
+				LOG_LEVEL: "info",
 			},
 			stderr: "pipe",
 		});
