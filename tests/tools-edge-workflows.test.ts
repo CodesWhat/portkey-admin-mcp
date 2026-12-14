@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { z } from "zod";
+import { registerGuardrailsTools } from "../src/tools/guardrails.tools.js";
 import { registerAllTools, type ToolDomain } from "../src/tools/index.js";
 import {
+	type CapturedToolCallback,
 	parseToolResult,
 	registerToolCallbacks,
 } from "./helpers/tool-registry.js";
@@ -364,6 +367,488 @@ describe("guardrail lifecycle through the safe tool server", () => {
 				},
 			],
 			["upsert", guardrailId, serverId, { run_on: ["input", "output"] }],
+		]);
+	});
+});
+
+function guardrailTools(guardrails: Record<string, unknown> = {}) {
+	const configs = new Map<string, Record<string, unknown>>();
+	const callbacks = registerToolCallbacks((server) => {
+		const original = server.registerTool.bind(server);
+		server.registerTool = ((
+			name: string,
+			config: Record<string, unknown>,
+			callback: CapturedToolCallback,
+		) => {
+			configs.set(name, config);
+			return original(name, config, callback);
+		}) as never;
+		registerGuardrailsTools(server as never, { guardrails } as never);
+	});
+	const tool = (name: string): CapturedToolCallback => {
+		const callback = callbacks.get(name);
+		assert.ok(callback, `expected ${name} to be registered`);
+		return callback;
+	};
+	const schema = (name: string): z.ZodObject => {
+		const config = configs.get(name);
+		assert.ok(config, `expected ${name} config`);
+		return z.object(config.inputSchema as Record<string, z.ZodType>);
+	};
+	return { configs, schema, tool };
+}
+
+describe("guardrail tool schema guards", () => {
+	const CHECK = { id: "default.pii" };
+
+	it("requires check ids, names and non-empty check lists on create and update", () => {
+		const { schema } = guardrailTools();
+		const create = schema("create_guardrail");
+		const update = schema("update_guardrail");
+
+		assert.equal(
+			create.safeParse({ name: "g", checks: [CHECK], actions: {} }).success,
+			true,
+		);
+		assert.equal(create.safeParse({ checks: [CHECK] }).success, false);
+		assert.equal(create.safeParse({ name: "g", checks: [{}] }).success, false);
+		assert.equal(create.safeParse({ name: "g", checks: [] }).success, false);
+		assert.equal(
+			create.safeParse({ name: "g", target: "other" }).success,
+			false,
+		);
+		assert.equal(
+			update.safeParse({ guardrail_id: "g", checks: [] }).success,
+			false,
+		);
+		assert.equal(
+			update.safeParse({ guardrail_id: "g", checks: [{}] }).success,
+			false,
+		);
+		assert.equal(
+			update.safeParse({ guardrail_id: "g", name: "n" }).success,
+			true,
+		);
+	});
+
+	it("keeps action and feedback fields optional and coerces numeric feedback", () => {
+		const { schema } = guardrailTools();
+		const create = schema("create_guardrail");
+
+		const bare = create.safeParse({
+			name: "g",
+			checks: [CHECK],
+			actions: { on_success: {}, on_fail: {} },
+		});
+		assert.equal(bare.success, true);
+		const parsed = create.parse({
+			name: "g",
+			checks: [CHECK],
+			actions: {
+				on_success: { value: "1", weight: "0.5" },
+				on_fail: { value: "-1", weight: "2" },
+			},
+		});
+		assert.deepEqual(parsed.actions, {
+			on_success: { value: 1, weight: 0.5 },
+			on_fail: { value: -1, weight: 2 },
+		});
+	});
+
+	it("enforces required workspace exclusion fields and a non-empty list", () => {
+		const { schema } = guardrailTools();
+		for (const name of [
+			"update_input_guardrail_workspace_exclusions",
+			"update_output_guardrail_workspace_exclusions",
+		]) {
+			const update = schema(name);
+			const workspaces = [{ workspace_id: "w1", excluded: false }];
+			assert.equal(
+				update.safeParse({ organisation_id: "o1", workspaces }).success,
+				true,
+				name,
+			);
+			assert.equal(update.safeParse({ workspaces }).success, false, name);
+			assert.equal(
+				update.safeParse({ organisation_id: "o1", workspaces: [] }).success,
+				false,
+				name,
+			);
+			assert.equal(
+				update.safeParse({
+					organisation_id: "o1",
+					workspaces: [{ excluded: true }],
+				}).success,
+				false,
+				name,
+			);
+			assert.equal(
+				update.safeParse({
+					organisation_id: "o1",
+					workspaces: [{ workspace_id: "w1" }],
+				}).success,
+				false,
+				name,
+			);
+		}
+		for (const name of [
+			"list_input_guardrail_workspace_exclusions",
+			"list_output_guardrail_workspace_exclusions",
+		]) {
+			assert.equal(schema(name).safeParse({}).success, false, name);
+			assert.equal(
+				schema(name).safeParse({ organisation_id: "o1" }).success,
+				true,
+				name,
+			);
+		}
+	});
+
+	it("keeps organisation default lists optional", () => {
+		const { schema } = guardrailTools();
+		const update = schema("update_organisation_defaults");
+		assert.equal(update.safeParse({}).success, true);
+		assert.equal(update.safeParse({ input_guardrails: ["a"] }).success, true);
+		assert.equal(update.safeParse({ output_guardrails: ["b"] }).success, true);
+	});
+
+	it("bounds list_guardrails pagination", () => {
+		const { schema } = guardrailTools();
+		const list = schema("list_guardrails");
+		assert.equal(list.safeParse({ page_size: 100 }).success, true);
+		assert.equal(list.safeParse({ page_size: "100" }).success, true);
+		assert.equal(list.safeParse({ page_size: 101 }).success, false);
+		assert.equal(list.safeParse({ page_size: 0 }).success, false);
+		assert.equal(list.safeParse({ current_page: -1 }).success, false);
+	});
+
+	it("rejects path-rewriting guardrail ids on every id-taking tool", () => {
+		const { schema } = guardrailTools();
+		for (const name of [
+			"get_guardrail",
+			"update_guardrail",
+			"delete_guardrail",
+			"list_guardrail_mcp_servers",
+			"replace_guardrail_mcp_servers",
+			"upsert_guardrail_mcp_server",
+		]) {
+			const extra =
+				name === "replace_guardrail_mcp_servers"
+					? { mcp_servers: {} }
+					: name === "upsert_guardrail_mcp_server"
+						? { mcp_server_id: "4fc595a8-15f9-4f1b-83cf-3f881873ad1d" }
+						: {};
+			assert.equal(
+				schema(name).safeParse({ guardrail_id: "pg-slug", ...extra }).success,
+				true,
+				name,
+			);
+			for (const bad of ["", ".", ".."]) {
+				assert.equal(
+					schema(name).safeParse({ guardrail_id: bad, ...extra }).success,
+					false,
+					`${name} ${JSON.stringify(bad)}`,
+				);
+			}
+		}
+	});
+
+	it("advertises the expected annotations on every annotated guardrail tool", () => {
+		const { configs } = guardrailTools();
+		const read = { readOnlyHint: true, destructiveHint: false };
+		const write = { readOnlyHint: false, destructiveHint: true };
+		const expected: Array<[string, Record<string, unknown>]> = [
+			[
+				"get_organisation_defaults",
+				{ title: "Get Organisation Guardrail Defaults", ...read },
+			],
+			[
+				"update_organisation_defaults",
+				{
+					title: "Update Organisation Guardrail Defaults",
+					readOnlyHint: false,
+				},
+			],
+			[
+				"list_input_guardrail_workspace_exclusions",
+				{ title: "List Input Guardrail Workspace Exclusions", ...read },
+			],
+			[
+				"update_input_guardrail_workspace_exclusions",
+				{ title: "Update Input Guardrail Workspace Exclusions", ...write },
+			],
+			[
+				"list_output_guardrail_workspace_exclusions",
+				{ title: "List Output Guardrail Workspace Exclusions", ...read },
+			],
+			[
+				"update_output_guardrail_workspace_exclusions",
+				{ title: "Update Output Guardrail Workspace Exclusions", ...write },
+			],
+			[
+				"list_guardrail_mcp_servers",
+				{ title: "List Guardrail MCP Servers", ...read },
+			],
+			[
+				"replace_guardrail_mcp_servers",
+				{ title: "Replace Guardrail MCP Servers", ...write },
+			],
+			[
+				"upsert_guardrail_mcp_server",
+				{ title: "Upsert Guardrail MCP Server", ...write },
+			],
+		];
+		for (const [name, annotations] of expected) {
+			assert.deepEqual(
+				configs.get(name)?.annotations,
+				{ ...annotations, idempotentHint: true, openWorldHint: true },
+				name,
+			);
+		}
+	});
+});
+
+describe("guardrail create validation and response guards", () => {
+	const CHECK = { id: "default.pii" };
+	const MUTATION = { id: "guardrail-1", slug: "pii-filter", version_id: "v2" };
+
+	it("rejects an LLM guardrail missing checks or actions before the service runs", async () => {
+		let calls = 0;
+		const { tool } = guardrailTools({
+			createGuardrail: async () => {
+				calls += 1;
+				return MUTATION;
+			},
+		});
+		const create = tool("create_guardrail");
+		const message = /checks and actions are required when target is llm/;
+
+		for (const params of [
+			{ name: "g" },
+			{ name: "g", checks: [CHECK] },
+			{ name: "g", actions: {} },
+			{ name: "g", target: "llm" },
+			{ name: "g", target: "llm", checks: [CHECK] },
+			{ name: "g", target: "llm", actions: {} },
+		]) {
+			await assert.rejects(create(params), message, JSON.stringify(params));
+		}
+		assert.equal(calls, 0);
+	});
+
+	it("lets MCP-tool guardrails through with partial LLM fields and forwards every field", async () => {
+		const seen: unknown[] = [];
+		const { tool } = guardrailTools({
+			createGuardrail: async (params: unknown) => {
+				seen.push(params);
+				return MUTATION;
+			},
+		});
+		const create = tool("create_guardrail");
+
+		await create({ name: "g", target: "mcp_tools", checks: [CHECK] });
+		await create({ name: "g", target: "mcp_tools", actions: { deny: true } });
+		const full = parseToolResult(
+			await create({
+				name: "PII filter",
+				target: "llm",
+				checks: [CHECK],
+				actions: { deny: true },
+				workspace_id: "w1",
+				organisation_id: "o1",
+			}),
+		);
+
+		assert.deepEqual(seen, [
+			{
+				name: "g",
+				target: "mcp_tools",
+				checks: [CHECK],
+				actions: undefined,
+				workspace_id: undefined,
+				organisation_id: undefined,
+			},
+			{
+				name: "g",
+				target: "mcp_tools",
+				checks: undefined,
+				actions: { deny: true },
+				workspace_id: undefined,
+				organisation_id: undefined,
+			},
+			{
+				name: "PII filter",
+				target: "llm",
+				checks: [CHECK],
+				actions: { deny: true },
+				workspace_id: "w1",
+				organisation_id: "o1",
+			},
+		]);
+		assert.deepEqual(full, {
+			message: 'Successfully created guardrail "PII filter"',
+			...MUTATION,
+		});
+	});
+
+	it("returns exact update and delete responses and only sends supplied update fields", async () => {
+		const updates: unknown[] = [];
+		const { tool } = guardrailTools({
+			updateGuardrail: async (id: string, params: unknown) => {
+				updates.push([id, params]);
+				return MUTATION;
+			},
+			deleteGuardrail: async () => ({ success: false }),
+		});
+
+		const updated = parseToolResult(
+			await tool("update_guardrail")({ guardrail_id: "guard_old", name: "n" }),
+		);
+		await tool("update_guardrail")({
+			guardrail_id: "pii-filter",
+			checks: [CHECK],
+		});
+		await tool("update_guardrail")({
+			guardrail_id: "pii-filter",
+			actions: { deny: false },
+		});
+		const deleted = parseToolResult(
+			await tool("delete_guardrail")({ guardrail_id: "pii-filter" }),
+		);
+
+		assert.deepEqual(updated, {
+			message: 'Successfully updated guardrail "guard_old"',
+			...MUTATION,
+		});
+		assert.deepEqual(updates, [
+			["guard_old", { name: "n" }],
+			["pii-filter", { checks: [CHECK] }],
+			["pii-filter", { actions: { deny: false } }],
+		]);
+		assert.deepEqual(deleted, {
+			message: 'Successfully deleted guardrail "pii-filter"',
+			success: false,
+		});
+	});
+
+	it("projects exactly the documented list and detail fields", async () => {
+		const record = {
+			...GUARDRAIL,
+			name: "PII filter",
+			updated_by: "user-2",
+			internal: "hidden",
+		};
+		const { tool } = guardrailTools({
+			listGuardrails: async () => ({ total: 7, data: [record] }),
+			getGuardrail: async () => ({
+				...record,
+				checks: [CHECK],
+				actions: { deny: true },
+				mcp_server_mappings: [{ id: "m1" }],
+			}),
+		});
+
+		const { internal: _hidden, ...visible } = record;
+		const listed = parseToolResult(await tool("list_guardrails")({}));
+		const detail = parseToolResult(
+			await tool("get_guardrail")({ guardrail_id: "g" }),
+		);
+
+		assert.deepEqual(listed, { total: 7, guardrails: [visible] });
+		assert.deepEqual(detail, {
+			...visible,
+			checks: [CHECK],
+			actions: { deny: true },
+			mcp_server_mappings: [{ id: "m1" }],
+		});
+	});
+});
+
+describe("guardrail MCP-server mapping validation guards", () => {
+	const serverId = "4fc595a8-15f9-4f1b-83cf-3f881873ad1d";
+	const capabilityId = "25a0ea52-e89f-43cd-8e15-267004cd1564";
+
+	it("rejects invalid run_on, ids and capability ids without calling the service", async () => {
+		let calls = 0;
+		const { tool } = guardrailTools({
+			replaceGuardrailMcpServerMappings: async () => {
+				calls += 1;
+				return {};
+			},
+			upsertGuardrailMcpServerMapping: async () => {
+				calls += 1;
+				return {};
+			},
+		});
+		const replace = tool("replace_guardrail_mcp_servers");
+		const upsert = tool("upsert_guardrail_mcp_server");
+
+		for (const mcp_servers of [
+			{ [serverId]: { run_on: [] } },
+			{ [serverId]: { run_on: ["outputs"] } },
+			{ [serverId]: { mcp_integration_capability_ids: ["not-a-uuid"] } },
+			{ "not-a-uuid": {} },
+		]) {
+			await assert.rejects(replace({ guardrail_id: "g", mcp_servers }));
+		}
+		await assert.rejects(upsert({ guardrail_id: "g", mcp_server_id: "slug" }));
+		await assert.rejects(
+			upsert({ guardrail_id: "g", mcp_server_id: serverId, run_on: [] }),
+		);
+		await assert.rejects(
+			upsert({
+				guardrail_id: "g",
+				mcp_server_id: serverId,
+				mcp_integration_capability_ids: ["not-a-uuid"],
+			}),
+		);
+		assert.equal(calls, 0);
+	});
+
+	it("forwards explicit run_on phases and an empty clear-all map", async () => {
+		const seen: unknown[] = [];
+		const { tool } = guardrailTools({
+			replaceGuardrailMcpServerMappings: async (
+				id: string,
+				params: unknown,
+			) => {
+				seen.push(["replace", id, params]);
+				return { changed: false };
+			},
+			upsertGuardrailMcpServerMapping: async (
+				id: string,
+				server: string,
+				params: unknown,
+			) => {
+				seen.push(["upsert", id, server, params]);
+				return { map_id: "m1" };
+			},
+		});
+
+		await tool("replace_guardrail_mcp_servers")({
+			guardrail_id: "g",
+			mcp_servers: { [serverId]: { run_on: ["output"] } },
+		});
+		await tool("replace_guardrail_mcp_servers")({
+			guardrail_id: "g",
+			mcp_servers: {},
+		});
+		await tool("upsert_guardrail_mcp_server")({
+			guardrail_id: "g",
+			mcp_server_id: serverId,
+			run_on: ["input"],
+			mcp_integration_capability_ids: [capabilityId],
+		});
+
+		assert.deepEqual(seen, [
+			["replace", "g", { mcp_servers: { [serverId]: { run_on: ["output"] } } }],
+			["replace", "g", { mcp_servers: {} }],
+			[
+				"upsert",
+				"g",
+				serverId,
+				{ run_on: ["input"], mcp_integration_capability_ids: [capabilityId] },
+			],
 		]);
 	});
 });
