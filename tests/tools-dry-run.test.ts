@@ -455,6 +455,56 @@ describe("update_guardrail dry_run", () => {
 		]);
 	});
 
+	it("masks webhook header values in current, would_send and changes", async () => {
+		getResponse = {
+			...CURRENT_GUARDRAIL,
+			checks: [
+				{
+					id: "default.webhook",
+					parameters: {
+						url: "https://hook.example",
+						headers: { "X-Auth": "old-private-value" },
+					},
+				},
+			],
+		};
+		const nameOnly = parseToolResult(
+			await updateGuardrail()({
+				guardrail_id: "my-guard",
+				name: "Renamed",
+				dry_run: true,
+			}),
+		);
+		assert.equal(JSON.stringify(nameOnly).includes("old-private-value"), false);
+
+		const result = parseToolResult(
+			await updateGuardrail()({
+				guardrail_id: "my-guard",
+				checks: [
+					{
+						id: "default.webhook",
+						parameters: {
+							url: "https://hook.example",
+							headers: { "X-Auth": "new-private-value" },
+						},
+					},
+				],
+				dry_run: true,
+			}),
+		);
+		const serialized = JSON.stringify(result);
+		assert.equal(serialized.includes("old-private-value"), false);
+		assert.equal(serialized.includes("new-private-value"), false);
+		assert.deepEqual(result.changes, [
+			{
+				path: "checks[0].parameters.headers.X-Auth",
+				op: "replace",
+				before: "[REDACTED]",
+				after: "[REDACTED]",
+			},
+		]);
+	});
+
 	it("still PUTs only the provided fields when dry_run is false or absent", async () => {
 		for (const extra of [{ dry_run: false }, {}]) {
 			calls = [];

@@ -60,11 +60,21 @@ function isCredentialKey(key: string): boolean {
 }
 
 /**
+ * Header maps (`custom_headers`, and `headers` such as a webhook check's
+ * parameters) commonly carry auth under arbitrary header names, so every value
+ * under them is masked.
+ */
+function isHeaderMapKey(key: string): boolean {
+	const normalized = normalizeKey(key);
+	return normalized === "customheaders" || normalized === "headers";
+}
+
+/**
  * True when every value under this key is masked by `redactCredentials`:
- * credential-named keys and `custom_headers`.
+ * credential-named keys and header maps.
  */
 export function isRedactedKey(key: string): boolean {
-	return normalizeKey(key) === "customheaders" || isCredentialKey(key);
+	return isHeaderMapKey(key) || isCredentialKey(key);
 }
 
 /** Replaces every leaf of a value with the redaction marker, keeping shape. */
@@ -95,15 +105,15 @@ export function diffRedacted(before: unknown, after: unknown): JsonChange[] {
 
 /**
  * Recursively masks credential-named values in objects and arrays. Values under
- * `custom_headers` are always masked, whatever their shape, since they commonly
- * carry auth headers.
+ * a header map (`custom_headers` or `headers`) are always masked, whatever
+ * their shape, since they commonly carry auth headers.
  */
 export function redactCredentials(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(redactCredentials);
 	if (value && typeof value === "object") {
 		return Object.fromEntries(
 			Object.entries(value).map(([key, inner]) => {
-				if (normalizeKey(key) === "customheaders") {
+				if (isHeaderMapKey(key)) {
 					return [key, inner == null ? inner : maskAllLeaves(inner)];
 				}
 				if (isCredentialKey(key)) return [key, REDACTED];
