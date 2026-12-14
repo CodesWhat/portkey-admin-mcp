@@ -20,6 +20,7 @@ release until that reference and the release notes say so.
 - `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.
 - `redactCredentials` left a `custom.headers` object unmasked, because the `custom_headers` check didn't strip dots the way the credential-key check does. Both now share one key normaliser.
+- `LOG_LEVEL=constructor` or `__proto__` silenced every log line, because the level check matched inherited object keys. Only the four real levels are accepted now, and anything else falls back to `info`.
 
 ### Tests
 

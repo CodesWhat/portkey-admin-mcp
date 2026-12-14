@@ -509,6 +509,16 @@ describe("Logger level filtering", () => {
 		}
 	});
 
+	it("falls back to info when LOG_LEVEL names a prototype property", async () => {
+		for (const level of ["constructor", "__proto__"]) {
+			assert.deepEqual(
+				levelsOf(await emitAll(level)),
+				["info", "warn", "error"],
+				level,
+			);
+		}
+	});
+
 	it("writes one newline-terminated JSON line with a current ISO timestamp", async () => {
 		const before = Date.now();
 		const [line] = await emitAll("error");
