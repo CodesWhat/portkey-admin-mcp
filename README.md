@@ -175,6 +175,41 @@ tools. `true`, `false`, `1` and `0` are accepted in any case; any other value, s
 Read-only mode limits what this server registers. It doesn't change what the Portkey
 API key itself is allowed to do, so keep using a least-privileged key too.
 
+### Choosing tools
+
+To pick individual tools rather than whole domains, use two comma-separated lists of
+exact tool names:
+
+```bash
+PORTKEY_API_KEY=your_key \
+PORTKEY_TOOLS=list_prompts,get_prompt,render_prompt \
+npx -y portkey-admin-mcp
+```
+
+`PORTKEY_TOOLS` is an allowlist: only those tools register. `PORTKEY_TOOLS_EXCLUDE` is a
+denylist: everything registers except those tools. Spaces around names and empty entries
+are ignored, and unset or empty means the list is off.
+
+All the filters combine as an intersection, in this order:
+
+```
+registered = (tools in the enabled domains)
+           ∩ (PORTKEY_TOOLS, or every tool if unset)
+           − PORTKEY_TOOLS_EXCLUDE
+           ∩ (read tools only, if PORTKEY_READ_ONLY is on)
+```
+
+Exclude always wins over the allowlist, and read-only always wins over both, so the
+allowlist can't bring back a write tool. A name in `PORTKEY_TOOLS` that sits outside the
+enabled domains, or is a write tool under read-only mode, just isn't registered, and
+startup logs the write tools it dropped. HTTP `?tools=` still selects domains per
+request, and the lists apply on top of it.
+
+Names are checked against the full catalog at startup. An unknown name, such as a typo,
+stops startup with an error that lists it, so the server never runs with a different set
+than you asked for. Startup also fails when the filters leave no tools. When either list
+is set, the server instructions say only a subset of tools is enabled.
+
 <details>
 <summary><strong>Build from source</strong></summary>
 
@@ -323,6 +358,8 @@ For local-only HTTP use, leave `MCP_HOST` at its default `127.0.0.1`. Set `MCP_H
 | `PORTKEY_TOOL_DOMAINS`                                                           | —                                      | Server-side allowlist of the 22 domains: `users`, `workspaces`, `configs`, `deployments`, `keys`, `collections`, `prompts`, `analytics`, `guardrails`, `limits`, `audit`, `labels`, `partials`, `tracing`, `logging`, `providers`, `secret-references`, `integrations`, `mcp-integrations`, `mcp-servers`, `access-policies`, `egress-allowlist`. HTTP `?tools=` may narrow it but cannot expand it |
 | `MCP_TOOL_DOMAINS`                                                               | —                                      | Fallback for `PORTKEY_TOOL_DOMAINS`, used only when that is unset                                                                                                                                                                                                                                                                                                                                   |
 | `PORTKEY_READ_ONLY`                                                              | —                                      | Set to `true` (or `1`) to register only tools annotated `readOnlyHint: true`, in stdio and HTTP. `false`/`0`, unset or empty leave every tool on; any other value stops startup with an error. Combines with `PORTKEY_TOOL_DOMAINS` as an intersection. See [Read-only mode](#read-only-mode)                                                                                                       |
+| `PORTKEY_TOOLS`                                                                  | —                                      | Comma-separated allowlist of exact tool names. Only those tools register. Unset or empty leaves every tool on. An unknown name stops startup. Combines with `PORTKEY_TOOL_DOMAINS`, `PORTKEY_TOOLS_EXCLUDE` and `PORTKEY_READ_ONLY` as an intersection; it can't re-add a write tool under read-only mode. See [Choosing tools](#choosing-tools)                                                    |
+| `PORTKEY_TOOLS_EXCLUDE`                                                          | —                                      | Comma-separated denylist of exact tool names. Those tools never register, and it wins over `PORTKEY_TOOLS`. Same parsing and unknown-name check. Startup also fails if the lists leave no tools. See [Choosing tools](#choosing-tools)                                                                                                                                                              |
 | `MCP_TRANSPORT`                                                                  | `stdio`                                | `stdio` or `http`; the Docker image picks its entrypoint from this (set `http` for the HTTP server)                                                                                                                                                                                                                                                                                                 |
 | `MCP_HOST`                                                                       | `127.0.0.1`                            | Bind address                                                                                                                                                                                                                                                                                                                                                                                        |
 | `MCP_PORT`                                                                       | `3000`                                 | Port                                                                                                                                                                                                                                                                                                                                                                                                |

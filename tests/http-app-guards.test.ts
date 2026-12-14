@@ -36,6 +36,8 @@ const MANAGED_ENV_KEYS = [
 	"PORTKEY_API_KEY",
 	"PORTKEY_READ_ONLY",
 	"PORTKEY_TOOL_DOMAINS",
+	"PORTKEY_TOOLS",
+	"PORTKEY_TOOLS_EXCLUDE",
 	"RATE_LIMIT_ENABLED",
 ] as const;
 
@@ -359,6 +361,93 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 				/Invalid PORTKEY_READ_ONLY value: yes\. Must be 'true', 'false', '1' or '0'/,
 			);
 		});
+	});
+
+	it("applies PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE to HTTP tools/list on top of ?tools=", async () => {
+		const listTools = async (
+			baseUrl: string,
+			query = "",
+		): Promise<string[]> => {
+			const response = await fetch(`${baseUrl}/mcp${query}`, {
+				method: "POST",
+				headers: mcpHeaders(),
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/list",
+					params: {},
+				}),
+			});
+			assert.equal(response.status, 200, `tools/list${query}`);
+			const line = (await response.text())
+				.split("\n")
+				.find((entry) => entry.startsWith("data: "));
+			assert.ok(line, "no SSE data line in tools/list response");
+			return (
+				JSON.parse(line.slice("data: ".length)).result.tools as {
+					name: string;
+				}[]
+			)
+				.map((tool) => tool.name)
+				.sort();
+		};
+
+		const info = mock.method(Logger, "info", () => {});
+		try {
+			await withListeningApp(
+				{
+					PORTKEY_API_KEY: "test-dummy-key",
+					PORTKEY_TOOLS: " list_prompts, get_prompt ,list_workspaces,",
+					PORTKEY_TOOLS_EXCLUDE: "get_prompt",
+				},
+				async ({ baseUrl }) => {
+					assert.deepEqual(await listTools(baseUrl), [
+						"list_prompts",
+						"list_workspaces",
+					]);
+					// ?tools= still selects domains, and the lists apply on top of it.
+					assert.deepEqual(await listTools(baseUrl, "?tools=prompts"), [
+						"list_prompts",
+					]);
+					assert.deepEqual(await listTools(baseUrl, "?tools=keys"), []);
+
+					const startupLine = info.mock.calls
+						.map((call) => call.arguments)
+						.find(([message]) => /^Tool filter is on/.test(String(message)));
+					assert.ok(startupLine, "no tool filter startup log line");
+					assert.match(
+						String(startupLine[0]),
+						/\(PORTKEY_TOOLS, PORTKEY_TOOLS_EXCLUDE\): 2 tools registered/,
+					);
+				},
+			);
+		} finally {
+			info.mock.restore();
+		}
+	});
+
+	it("refuses to start the HTTP runtime on unknown tool names or lists that leave no tools", async () => {
+		await withEnvironment({ PORTKEY_TOOLS: "list_prompts,not_a_tool" }, () => {
+			assert.throws(
+				() => createHttpAppRuntime(),
+				/Unknown tool names in PORTKEY_TOOLS: not_a_tool/,
+			);
+		});
+		await withEnvironment({ PORTKEY_TOOLS_EXCLUDE: "not_a_tool" }, () => {
+			assert.throws(
+				() => createHttpAppRuntime(),
+				/Unknown tool names in PORTKEY_TOOLS_EXCLUDE: not_a_tool/,
+			);
+		});
+		await withEnvironment(
+			{ PORTKEY_TOOLS: "list_prompts", PORTKEY_TOOLS_EXCLUDE: "list_prompts" },
+			() => {
+				assert.throws(
+					() => createHttpAppRuntime(),
+					/PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE leave no tools registered/,
+				);
+			},
+		);
 	});
 
 	it("routes unhandled body-parser errors to a JSON-RPC 500 on /mcp only", async () => {
