@@ -65,7 +65,7 @@
 	},
 	"name": "portkey-admin-mcp",
 	"mcpName": "io.github.CodesWhat/portkey-admin-mcp",
-	"version": "0.16.17",
+	"version": "0.16.18",
 	"main": "build/index.js",
 	"keywords": [
 		"mcp",
