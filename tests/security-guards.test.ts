@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { after, afterEach, beforeEach, describe, it, mock } from "node:test";
+import { Logger } from "../src/lib/logger.js";
 
 // Hand-mutation (MT2) regression tests for the guards in src/lib/security.ts.
 // Each test pins a branch, boundary or normalization that the other security
@@ -1188,5 +1190,438 @@ describe("seeded env integer corpus (FZ7)", () => {
 		});
 		assert.ok(accepted > 1_000, `accepted: ${accepted}`);
 		assert.equal(stricter, 0, "implementation is stricter than the reference");
+	});
+});
+
+// ---------------------------------------------------------------------------
+// MT27: log output, the hashed client key, the Redis lifecycle and a few
+// allow-list and environment edge cases that the suites above left unpinned.
+// ---------------------------------------------------------------------------
+
+function expectedClientId(
+	scope: string,
+	principalKey: string,
+	ip: string,
+): string {
+	return createHash("sha256")
+		.update(`${scope}\0${principalKey}\0${ip}`, "utf8")
+		.digest("hex");
+}
+
+async function run(
+	middleware: Middleware,
+	req: Record<string, unknown>,
+): Promise<{
+	state: ReturnType<typeof createResponse>["state"];
+	next: number;
+}> {
+	const { response, state } = createResponse();
+	let next = 0;
+	await middleware(req as never, response as never, () => {
+		next += 1;
+	});
+	return { state, next };
+}
+
+async function waitForConnect(client: FakeRedisClient): Promise<void> {
+	const deadline = Date.now() + 2_000;
+	while (client.connectCalls === 0) {
+		if (Date.now() > deadline) {
+			assert.fail("the rate limiter never attempted to connect");
+		}
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+}
+
+const MT27_REDIS_ENV = {
+	RATE_LIMIT_STORE: "redis",
+	RATE_LIMIT_REDIS_URL: "redis://cache.example:6379",
+} as const;
+
+describe("allow-list entry normalization (MT27)", () => {
+	it("strips a bracketed IPv6 port only when the whole remainder is :digits", async () => {
+		await configure({ ALLOWED_ORIGINS: "[::1]x:8080" });
+		assert.equal(security.isAllowedHost("[::1]"), false);
+
+		await configure({ ALLOWED_ORIGINS: "[::1]:8080x" });
+		assert.equal(security.isAllowedHost("[::1]"), false);
+
+		await configure({ ALLOWED_ORIGINS: "[::1]:8080" });
+		assert.equal(security.isAllowedHost("[::1]"), true);
+	});
+});
+
+describe("rejection logging (MT27)", () => {
+	it("logs the rejected Origin with its request context", async () => {
+		await configure({ ALLOWED_ORIGINS: "http://good.example" });
+		const warn = mock.method(Logger, "warn", () => {});
+		const { state, next } = await run(security.originValidationMiddleware, {
+			headers: { origin: "http://evil.example" },
+			ip: "203.0.113.9",
+			method: "POST",
+			path: "/mcp",
+		});
+		assert.equal(next, 0);
+		assert.equal(state.statusCode, 403);
+		assert.deepEqual(state.body, { error: "Forbidden: Origin not allowed" });
+		assert.deepEqual(
+			warn.mock.calls.map((call) => call.arguments),
+			[
+				[
+					"Origin validation failed",
+					{
+						path: "/mcp",
+						method: "POST",
+						metadata: { origin: "http://evil.example", ip: "203.0.113.9" },
+					},
+				],
+			],
+		);
+	});
+
+	it("logs the rejected Host with its request context", async () => {
+		await configure({ ALLOWED_ORIGINS: "http://good.example" });
+		const warn = mock.method(Logger, "warn", () => {});
+		const { state, next } = await run(security.hostValidationMiddleware, {
+			headers: { host: "evil.example" },
+			ip: "203.0.113.9",
+			method: "POST",
+			path: "/mcp",
+		});
+		assert.equal(next, 0);
+		assert.equal(state.statusCode, 403);
+		assert.deepEqual(state.body, { error: "Forbidden: Host not allowed" });
+		assert.deepEqual(
+			warn.mock.calls.map((call) => call.arguments),
+			[
+				[
+					"Host validation failed",
+					{
+						path: "/mcp",
+						method: "POST",
+						metadata: { host: "evil.example", ip: "203.0.113.9" },
+					},
+				],
+			],
+		);
+	});
+
+	it("logs a 16-character client fingerprint and the retry delay when the limit trips", async () => {
+		await configure({
+			RATE_LIMIT_MAX: "1",
+			RATE_LIMIT_WINDOW_MS: "6001",
+			RATE_LIMIT_REFILL: "3",
+		});
+		useClock(1_000_000);
+		const req = {
+			headers: {},
+			ip: "192.0.2.7",
+			method: "POST",
+			path: "/mcp",
+		};
+		assert.equal((await run(security.rateLimitMiddleware, req)).next, 1);
+		const warn = mock.method(Logger, "warn", () => {});
+		const { state, next } = await run(security.rateLimitMiddleware, req);
+		assert.equal(next, 0);
+		assert.equal(state.statusCode, 429);
+		assert.deepEqual(state.body, { error: "Too Many Requests" });
+		const clientId = expectedClientId(
+			"authentication",
+			"authentication",
+			"192.0.2.7",
+		);
+		assert.deepEqual(
+			warn.mock.calls.map((call) => call.arguments),
+			[
+				[
+					"Rate limit exceeded",
+					{
+						path: "/mcp",
+						method: "POST",
+						metadata: {
+							clientFingerprint: clientId.slice(0, 16),
+							retryAfterMs: 2001,
+						},
+					},
+				],
+			],
+		);
+	});
+
+	it("logs the rejected value and its fallback for an invalid rate-limit setting", async () => {
+		const warn = mock.method(Logger, "warn", () => {});
+		await configure({ RATE_LIMIT_MAX: "abc" });
+		assert.deepEqual(
+			warn.mock.calls.map((call) => call.arguments),
+			[
+				[
+					"Invalid rate limit configuration value; using fallback",
+					{
+						metadata: {
+							variable: "RATE_LIMIT_MAX",
+							value: "abc",
+							fallback: 60,
+						},
+					},
+				],
+			],
+		);
+		assert.equal(security.getRateLimitConfig().maxTokens, 60);
+	});
+});
+
+describe("rate-limit environment edge cases (MT27)", () => {
+	it("trims REDIS_URL and treats a blank one as missing", async () => {
+		await configure({
+			RATE_LIMIT_STORE: "redis",
+			REDIS_URL: "  redis://third.example  ",
+		});
+		assert.equal(
+			security.getRateLimitConfig().redisUrl,
+			"redis://third.example",
+		);
+
+		await assert.rejects(
+			configure({ RATE_LIMIT_STORE: "redis", REDIS_URL: "   " }),
+			/requires RATE_LIMIT_REDIS_URL, MCP_REDIS_URL, or REDIS_URL/,
+		);
+	});
+
+	it("accepts a Redis store when NODE_ENV is not set at all", async () => {
+		clearManagedEnv();
+		process.env.RATE_LIMIT_STORE = "redis";
+		process.env.RATE_LIMIT_REDIS_URL = "redis://cache.example:6379";
+		assert.equal(process.env.NODE_ENV, undefined);
+		await security.resetSecurityStateForTest();
+		assert.equal(
+			security.getRateLimitConfig().redisUrl,
+			"redis://cache.example:6379",
+		);
+	});
+});
+
+describe("in-memory overflow bucket reset (MT27)", () => {
+	it("hands a fresh overflow bucket to newcomers once the old one is stale and the table is still full", async () => {
+		await configure({
+			RATE_LIMIT_MAX: "10",
+			RATE_LIMIT_WINDOW_MS: "60000",
+			RATE_LIMIT_REFILL: "1",
+			RATE_LIMIT_MAX_BUCKETS: "1",
+		});
+		const clock = useClock(1_000_000);
+		const resident = { ip: "192.0.2.10" };
+		assert.equal(
+			(await hit(security.rateLimitMiddleware, resident)).allowed,
+			true,
+		);
+
+		// A second client shares the overflow bucket and spends all of it.
+		clock.set(1_000_001);
+		for (let i = 0; i < 10; i += 1) {
+			assert.equal(
+				(await hit(security.rateLimitMiddleware, { ip: "192.0.2.11" })).allowed,
+				true,
+			);
+		}
+		assert.equal(
+			(await hit(security.rateLimitMiddleware, { ip: "192.0.2.11" })).allowed,
+			false,
+		);
+
+		// The resident refills, so its bucket stays fresh and keeps the table full.
+		clock.set(1_060_000);
+		assert.equal(
+			(await hit(security.rateLimitMiddleware, resident)).allowed,
+			true,
+		);
+
+		// The overflow bucket is now past two windows. A newcomer must get a
+		// fresh one (10 tokens), not the spent one topped up by two windows.
+		clock.set(1_120_002);
+		let allowed = 0;
+		for (let i = 0; i < 12; i += 1) {
+			if (
+				(await hit(security.rateLimitMiddleware, { ip: "192.0.2.12" })).allowed
+			) {
+				allowed += 1;
+			}
+		}
+		assert.equal(allowed, 10);
+		assert.equal(security.getRateLimitBucketCountForTest(), 1);
+	});
+});
+
+describe("Redis rate-limit store (MT27)", () => {
+	it("keys each client by a SHA-256 of scope, owner and trusted IP", async () => {
+		await configure({
+			...MT27_REDIS_ENV,
+			RATE_LIMIT_REDIS_KEY_PREFIX: "pfx",
+		});
+		const client = createFakeRedisClient({ isOpen: true });
+		const keys: string[] = [];
+		client.eval = async (_script, options) => {
+			keys.push(options.keys[0] ?? "");
+			return [1, 0];
+		};
+		redisFactory = () => client;
+		await hit(security.rateLimitMiddleware, { ip: "192.0.2.7" });
+		await hit(security.rateLimitMiddleware, { ip: undefined });
+		assert.deepEqual(keys, [
+			`pfx:${expectedClientId("authentication", "authentication", "192.0.2.7")}`,
+			`pfx:${expectedClientId("authentication", "authentication", "unknown")}`,
+		]);
+	});
+
+	it("logs errors the Redis client emits, whether or not they are Error objects", async () => {
+		await configure(MT27_REDIS_ENV);
+		const client = createFakeRedisClient({ isOpen: true });
+		const registrations: Array<[string, (error: unknown) => void]> = [];
+		client.on = (event, listener) => {
+			registrations.push([event, listener]);
+			return client;
+		};
+		redisFactory = () => client;
+		await hit(security.rateLimitMiddleware);
+		assert.equal(registrations.length, 1);
+		const [event, listener] = registrations[0] ?? ["", () => {}];
+		assert.equal(event, "error");
+
+		const errors = mock.method(Logger, "error", () => {});
+		listener(new Error("socket reset"));
+		listener("plain failure");
+		assert.deepEqual(
+			errors.mock.calls.map((call) => call.arguments),
+			[
+				[
+					"Redis rate-limit store error",
+					{ metadata: { error: "socket reset" } },
+				],
+				[
+					"Redis rate-limit store error",
+					{ metadata: { error: "plain failure" } },
+				],
+			],
+		);
+	});
+
+	it("answers 503 with a body and logs the cause when the store is unavailable", async () => {
+		await configure(MT27_REDIS_ENV);
+		security.getRateLimitConfig().redisUrl = undefined;
+		const errors = mock.method(Logger, "error", () => {});
+		const { state, next } = await run(security.rateLimitMiddleware, {
+			headers: {},
+			ip: "192.0.2.1",
+			method: "POST",
+			path: "/mcp",
+		});
+		assert.equal(next, 0);
+		assert.equal(state.statusCode, 503);
+		assert.deepEqual(state.body, { error: "Rate limit service unavailable" });
+		assert.deepEqual(
+			errors.mock.calls.map((call) => call.arguments),
+			[
+				[
+					"Rate-limit store unavailable",
+					{
+						path: "/mcp",
+						method: "POST",
+						metadata: { error: "Rate-limit Redis URL is not configured" },
+					},
+				],
+			],
+		);
+	});
+
+	it("rejects with a timeout message when the script never answers", async () => {
+		const client = createFakeRedisClient();
+		client.eval = () => new Promise<unknown>(() => {});
+		await assert.rejects(
+			security.consumeRedisRateLimitToken(client, {
+				key: "k",
+				maxTokens: 1,
+				windowMs: 1000,
+				refillRate: 1,
+				now: 1,
+				timeoutMs: 5,
+			}),
+			{ message: "Redis rate-limit command timed out" },
+		);
+	});
+
+	it("accepts a one-element script reply and rejects an empty one", async () => {
+		const client = createFakeRedisClient();
+		const options = {
+			key: "k",
+			maxTokens: 1,
+			windowMs: 1000,
+			refillRate: 1,
+			now: 1,
+		};
+		client.eval = async () => [1];
+		assert.deepEqual(
+			await security.consumeRedisRateLimitToken(client, options),
+			{ allowed: true },
+		);
+		client.eval = async () => [0];
+		assert.deepEqual(
+			await security.consumeRedisRateLimitToken(client, options),
+			{ allowed: false },
+		);
+		client.eval = async () => [];
+		await assert.rejects(
+			security.consumeRedisRateLimitToken(client, options),
+			/Invalid response from Redis rate-limit script/,
+		);
+	});
+
+	it("closes an already-open client without waiting for its connect to finish", async () => {
+		await configure(MT27_REDIS_ENV);
+		const client = createFakeRedisClient();
+		let finishConnect: () => void = () => {};
+		client.connect = async () => {
+			client.connectCalls += 1;
+			// node-redis reports isOpen as soon as the socket is up, before the
+			// connect promise settles.
+			client.isOpen = true;
+			await new Promise<void>((resolve) => {
+				finishConnect = resolve;
+			});
+		};
+		redisFactory = () => client;
+		// Closing mid-connect leaves the request without a client, which it
+		// reports as a logged 503. That log line is expected noise here.
+		mock.method(Logger, "error", () => {});
+		const pending = hit(security.rateLimitMiddleware);
+		try {
+			await waitForConnect(client);
+			const closing = security.closeRateLimitStore();
+			await new Promise((resolve) => setImmediate(resolve));
+			assert.equal(
+				client.closeCalls,
+				1,
+				"close must not wait on a connect that already opened the socket",
+			);
+			finishConnect();
+			await closing;
+		} finally {
+			finishConnect();
+		}
+		await pending;
+	});
+
+	it("returns from close when client creation fails in flight and lets the next request retry", async () => {
+		await configure(MT27_REDIS_ENV);
+		redisFactory = () => {
+			throw new Error("create failed");
+		};
+		const pending = hit(security.rateLimitMiddleware);
+		await security.closeRateLimitStore();
+		assert.equal((await pending).status, 503);
+		assert.equal(redisFactoryCalls, 1);
+
+		const client = createFakeRedisClient({ isOpen: true });
+		redisFactory = () => client;
+		assert.equal((await hit(security.rateLimitMiddleware)).allowed, true);
+		assert.equal(redisFactoryCalls, 2);
 	});
 });

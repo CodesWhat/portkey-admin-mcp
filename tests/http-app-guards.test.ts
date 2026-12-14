@@ -12,6 +12,7 @@ import { describe, it, mock } from "node:test";
 import { McpServer } from "@modelcontextprotocol/server";
 import { Logger } from "../src/lib/logger.js";
 import { parseConfiguredToolDomains } from "../src/lib/mcp-server.js";
+import { getSharedPortkeyService } from "../src/services/index.js";
 import { TOOL_DOMAIN_NAMES } from "../src/tools/index.js";
 import {
 	OPENSSL_AVAILABLE,
@@ -22,11 +23,16 @@ const AUTH_TOKEN = "http-app-guards-secret";
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
+	"CLERK_ALLOWED_SUBJECTS",
+	"CLERK_AUDIENCE",
+	"CLERK_ISSUER",
+	"CLERK_JWKS_URL",
 	"MCP_ALLOW_UNAUTHENTICATED_HTTP",
 	"MCP_AUTH_MODE",
 	"MCP_AUTH_TOKEN",
 	"MCP_HOST",
 	"MCP_MAX_REQUEST_SIZE",
+	"MCP_MAX_SESSIONS",
 	"MCP_PUBLIC_BASE_URL",
 	"MCP_READY_CHECK_MODE",
 	"MCP_SHUTDOWN_TIMEOUT_MS",
@@ -37,11 +43,16 @@ const MANAGED_ENV_KEYS = [
 	"MCP_TRUST_PROXY",
 	"PORT",
 	"PORTKEY_API_KEY",
+	"PORTKEY_MAX_TOOL_RESULT_BYTES",
+	"PORTKEY_MAX_UPSTREAM_BODY_BYTES",
 	"PORTKEY_READ_ONLY",
 	"PORTKEY_TOOL_DOMAINS",
 	"PORTKEY_TOOLS",
 	"PORTKEY_TOOLS_EXCLUDE",
 	"RATE_LIMIT_ENABLED",
+	"RATE_LIMIT_MAX",
+	"RATE_LIMIT_REFILL",
+	"RATE_LIMIT_WINDOW_MS",
 ] as const;
 
 const moduleLoadEnvironment = new Map(
@@ -274,6 +285,8 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 			["0", 0],
 			["2", 2],
 			["false", false],
+			[" 2 ", 2],
+			["   ", "loopback"],
 			["10.0.0.0/8", "10.0.0.0/8"],
 		];
 		for (const [raw, expected] of expectations) {
@@ -288,6 +301,14 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 		}
 	});
 
+	it("does not accept a negative hop count as a trust proxy setting", async () => {
+		// A negative count is not a hop count, so it reaches Express as an address
+		// string, which Express rejects.
+		await withEnvironment({ MCP_TRUST_PROXY: "-1" }, async () => {
+			assert.throws(() => createHttpAppRuntime(), /invalid IP address: -1/);
+		});
+	});
+
 	it("advertises the configured host unless it is a wildcard or malformed", async () => {
 		const expectations: Array<[string, string]> = [
 			["localhost", "http://localhost:32125/mcp"],
@@ -297,6 +318,9 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 			// A lone bracket is not an IPv6 literal, so it must not be unwrapped.
 			["[::1", "http://localhost:32125/mcp"],
 			["::1]", "http://localhost:32125/mcp"],
+			// Not wrapped in brackets, so nothing is unwrapped before the URL parser
+			// rejects the host.
+			["host]", "http://localhost:32125/mcp"],
 		];
 		for (const [host, expected] of expectations) {
 			await withListeningApp(
@@ -711,7 +735,11 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 				runtime.setServerReady(true);
 				const response = await fetch(`${baseUrl}/ready`);
 				assert.equal(response.status, 503);
-				const body = (await response.json()) as { reason?: string };
+				const body = (await response.json()) as {
+					reason?: string;
+					status?: string;
+				};
+				assert.equal(body.status, "not_ready");
 				assert.equal(body.reason, "PORTKEY_API_KEY is not configured");
 			},
 		);
@@ -1670,5 +1698,794 @@ describe("FZ8 seeded base URL and tool-domain corpus", {
 				process.env.MCP_TOOL_DOMAINS = priorLegacy;
 			}
 		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// MT26: assertions that pin the response bodies, log calls and startup checks
+// Stryker showed no test was reading.
+// ---------------------------------------------------------------------------
+
+const CLERK_ENV = {
+	MCP_AUTH_MODE: "clerk",
+	CLERK_ALLOWED_SUBJECTS: "user_mt26",
+	CLERK_AUDIENCE: "mt26-audience",
+	CLERK_ISSUER: "https://clerk.example.com",
+};
+
+async function assertJsonRpcError(
+	response: Response,
+	expected: { status: number; code: number; message: string },
+): Promise<void> {
+	assert.equal(response.status, expected.status);
+	assert.deepEqual(await response.json(), {
+		jsonrpc: "2.0",
+		error: { code: expected.code, message: expected.message },
+		id: null,
+	});
+}
+
+function postInitialize(
+	baseUrl: string,
+	query = "",
+	headers: Record<string, string> = mcpHeaders(),
+): Promise<Response> {
+	return fetch(`${baseUrl}/mcp${query}`, {
+		method: "POST",
+		headers,
+		body: INITIALIZE_BODY,
+	});
+}
+
+/** Makes the security-header middleware throw `thrown` for this response. */
+function throwFromSecurityHeaders(res: ServerResponse, thrown: unknown): void {
+	const originalSetHeader = res.setHeader.bind(res);
+	res.setHeader = ((name: string, value: string | number | string[]) => {
+		if (name.toLowerCase() === "x-content-type-options") {
+			throw thrown;
+		}
+		return originalSetHeader(name, value);
+	}) as typeof res.setHeader;
+}
+
+describe("MT26 http-app response and startup guards", {
+	concurrency: false,
+}, () => {
+	it("falls back to the listen address when MCP_PUBLIC_BASE_URL is blank", async () => {
+		await withListeningApp(
+			{ MCP_PUBLIC_BASE_URL: "   " },
+			async ({ baseUrl }) => {
+				const info = (await (await fetch(`${baseUrl}/auth/info`)).json()) as {
+					mcpEndpoint: string;
+				};
+				assert.equal(info.mcpEndpoint, "http://127.0.0.1:32125/mcp");
+			},
+		);
+	});
+
+	it("describes transport, session and auth state on the status page and escapes apostrophes", async () => {
+		await withListeningApp(
+			{ ...NO_AUTH_ENV, MCP_PUBLIC_BASE_URL: "http://example.com/a&b'c" },
+			async ({ baseUrl }) => {
+				const response = await fetch(`${baseUrl}/`);
+				assert.match(response.headers.get("content-type") ?? "", /^text\/html/);
+				assert.equal(
+					response.headers.get("content-security-policy"),
+					"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+				);
+				const html = await response.text();
+				for (const fragment of [
+					"<code>http://example.com/a&amp;b&#39;c/mcp</code>",
+					"<code>HTTP in app (use proxy/platform HTTPS in production)</code>",
+					"<strong>Session mode:</strong> <code>stateless</code>",
+					"<strong>Event store mode:</strong> <code>retired</code>",
+					"<strong>Auth mode:</strong> <code>none</code>",
+				]) {
+					assert.ok(html.includes(fragment), fragment);
+				}
+			},
+		);
+	});
+
+	it("tells Clerk deployments to send a Clerk JWT", async () => {
+		await withListeningApp(CLERK_ENV, async ({ baseUrl }) => {
+			const html = await (await fetch(`${baseUrl}/`)).text();
+			assert.ok(
+				html.includes(
+					"Send Authorization: Bearer &lt;Clerk JWT&gt; (verified via CLERK_ISSUER/JWKS).",
+				),
+			);
+			assert.ok(html.includes("<code>clerk</code>"));
+		});
+	});
+
+	it("answers wrong-method and wrong-content-type /mcp requests with JSON-RPC errors", async () => {
+		await withListeningApp({}, async ({ baseUrl }) => {
+			await assertJsonRpcError(
+				await fetch(`${baseUrl}/mcp`, { method: "GET", headers: mcpHeaders() }),
+				{ status: 405, code: -32000, message: "Method not allowed." },
+			);
+			await assertJsonRpcError(
+				await postInitialize(
+					baseUrl,
+					"",
+					mcpHeaders({ "content-type": "text/plain" }),
+				),
+				{
+					status: 415,
+					code: -32000,
+					message: "Content-Type must be application/json",
+				},
+			);
+		});
+	});
+
+	it("rejects requests beyond MCP_MAX_SESSIONS with a 503 JSON-RPC error", async () => {
+		await withListeningApp({ MCP_MAX_SESSIONS: "1" }, async ({ baseUrl }) => {
+			let release: (() => void) | undefined;
+			const gate = new Promise<void>((resolveGate) => {
+				release = resolveGate;
+			});
+			const serverClose = mock.method(McpServer.prototype, "close", () => gate);
+			try {
+				const first = await postInitialize(baseUrl);
+				await first.text();
+				// The first request is still registered while its close is pending.
+				await assertJsonRpcError(await postInitialize(baseUrl), {
+					status: 503,
+					code: -32000,
+					message: "Maximum active request limit reached (1)",
+				});
+			} finally {
+				release?.();
+				serverClose.mock.restore();
+			}
+		});
+	});
+
+	it("explains why a tools query is rejected", async () => {
+		const domains = TOOL_DOMAIN_NAMES.join(", ");
+		await withListeningApp({}, async ({ baseUrl, runtime }) => {
+			await assertJsonRpcError(
+				await postInitialize(baseUrl, "?tools=bogus,foo"),
+				{
+					status: 400,
+					code: -32602,
+					message: `Unknown tool domains: bogus, foo. Valid domains: ${domains}`,
+				},
+			);
+			await assertJsonRpcError(await postInitialize(baseUrl, "?tools=,"), {
+				status: 400,
+				code: -32602,
+				message: `Invalid tools query parameter. Expected one or more tool domains from: ${domains}`,
+			});
+
+			// Express's default "simple" query parser only yields strings and string
+			// arrays. A deployment that switches to a nested parser must still be
+			// refused instead of passing an object on.
+			runtime.app.set("query parser", "extended");
+			await assertJsonRpcError(await postInitialize(baseUrl, "?tools[a]=b"), {
+				status: 400,
+				code: -32602,
+				message:
+					"Invalid tools query parameter. Expected a comma-separated list of tool domains.",
+			});
+		});
+	});
+
+	it("hides upstream detail from /ready and logs it when the Portkey ping fails", async () => {
+		const failures: Array<[unknown, string]> = [
+			[new Error("upstream secret detail"), "upstream secret detail"],
+			["plain failure", "Unknown error"],
+		];
+		for (const [failure, loggedError] of failures) {
+			await withListeningApp(
+				{
+					MCP_READY_CHECK_MODE: "portkey",
+					PORTKEY_API_KEY: "mt26-readiness-key",
+				},
+				async ({ baseUrl, runtime }) => {
+					const ping = mock.method(
+						getSharedPortkeyService().health,
+						"ping",
+						() => Promise.reject(failure),
+					);
+					const errors = mock.method(Logger, "error", () => {});
+					try {
+						runtime.setServerReady(true);
+						const response = await fetch(`${baseUrl}/ready`);
+						assert.equal(response.status, 503);
+						const { timestamp, ...body } = (await response.json()) as {
+							timestamp: unknown;
+						};
+						assert.equal(typeof timestamp, "string");
+						assert.deepEqual(body, {
+							status: "not_ready",
+							activeRequests: 0,
+							sessionMode: "stateless",
+							portkey: {
+								status: "error",
+								error: "Upstream readiness check failed",
+							},
+						});
+						const logged = errors.mock.calls.filter(
+							(call) => call.arguments[0] === "Portkey readiness check failed",
+						);
+						assert.equal(logged.length, 1);
+						assert.deepEqual(logged[0]?.arguments[1], {
+							metadata: { error: loggedError },
+						});
+					} finally {
+						errors.mock.restore();
+						ping.mock.restore();
+					}
+				},
+			);
+		}
+	});
+
+	it("sends Strict-Transport-Security only when native TLS is configured", async () => {
+		await withListeningApp(
+			{
+				MCP_TLS_CERT_PATH: "/tmp/mt26-cert.pem",
+				MCP_TLS_KEY_PATH: "/tmp/mt26-key.pem",
+			},
+			async ({ baseUrl }) => {
+				const response = await fetch(`${baseUrl}/health`);
+				assert.equal(
+					response.headers.get("strict-transport-security"),
+					"max-age=31536000; includeSubDomains",
+				);
+				await response.text();
+			},
+		);
+		await withListeningApp({}, async ({ baseUrl }) => {
+			const response = await fetch(`${baseUrl}/health`);
+			assert.equal(response.headers.get("strict-transport-security"), null);
+			await response.text();
+		});
+	});
+
+	it("refuses to start unauthenticated HTTP without the explicit override", async () => {
+		await withEnvironment({ MCP_AUTH_MODE: "none" }, async () => {
+			assert.throws(
+				() => createHttpAppRuntime(),
+				/MCP_AUTH_MODE=none is not allowed for HTTP transport/,
+			);
+		});
+	});
+
+	it("fails at startup on a malformed byte limit", async () => {
+		for (const key of [
+			"PORTKEY_MAX_UPSTREAM_BODY_BYTES",
+			"PORTKEY_MAX_TOOL_RESULT_BYTES",
+		]) {
+			await withEnvironment({ [key]: "not-a-number" }, async () => {
+				assert.throws(
+					() => createHttpAppRuntime(),
+					new RegExp(`Invalid ${key} value: not-a-number`),
+				);
+			});
+		}
+	});
+
+	it("warns about the deprecated Clerk mode at startup and not for bearer", async () => {
+		for (const [env, expected] of [
+			[CLERK_ENV, 1],
+			[{}, 0],
+		] as const) {
+			const warnings = mock.method(Logger, "warn", () => {});
+			try {
+				await withEnvironment({ ...env }, async () => {
+					const runtime = createHttpAppRuntime();
+					try {
+						const deprecations = warnings.mock.calls.filter((call) =>
+							String(call.arguments[0]).includes(
+								"MCP_AUTH_MODE=clerk is deprecated",
+							),
+						);
+						assert.equal(deprecations.length, expected, JSON.stringify(env));
+					} finally {
+						await runtime.closeHttpApp();
+					}
+				});
+			} finally {
+				warnings.mock.restore();
+			}
+		}
+	});
+
+	it("trims MCP_MAX_REQUEST_SIZE before applying it", async () => {
+		await withListeningApp(
+			{ MCP_MAX_REQUEST_SIZE: " 1kb " },
+			async ({ baseUrl }) => {
+				const send = (size: number) =>
+					fetch(`${baseUrl}/mcp`, {
+						method: "POST",
+						headers: mcpHeaders(),
+						body: JSON.stringify({ padding: "x".repeat(size) }),
+					});
+				const rejected = await send(2_000);
+				assert.equal(rejected.status, 413);
+				await rejected.text();
+				const accepted = await send(100);
+				assert.notEqual(accepted.status, 413);
+				await accepted.text();
+			},
+		);
+	});
+
+	it("passes a non-object thrown by middleware to the /mcp error handler unchanged", async () => {
+		await withInterceptedApp(
+			(req, res, app) => {
+				throwFromSecurityHeaders(res, "boom");
+				app(req, res);
+			},
+			async (baseUrl) => {
+				const errors = mock.method(Logger, "error", () => {});
+				try {
+					await assertJsonRpcError(await postInitialize(baseUrl), {
+						status: 500,
+						code: -32603,
+						message: "Internal server error (POST /mcp)",
+					});
+					const logged = errors.mock.calls.find(
+						(call) =>
+							call.arguments[0] === "MCP transport request handling failed",
+					);
+					assert.deepEqual(logged?.arguments[1], {
+						metadata: { context: "POST /mcp", error: "boom" },
+					});
+				} finally {
+					errors.mock.restore();
+				}
+			},
+		);
+	});
+
+	it("writes no JSON-RPC internal error once the response headers are already sent", async () => {
+		const errors = mock.method(Logger, "error", () => {});
+		try {
+			await withInterceptedApp(
+				(req, res, app) => {
+					Object.defineProperty(res, "headersSent", { value: true });
+					throwFromSecurityHeaders(res, "boom");
+					app(req, res);
+					void waitFor(
+						() =>
+							errors.mock.calls.some(
+								(call) =>
+									call.arguments[0] === "MCP transport request handling failed",
+							),
+						"the error handler to run",
+					)
+						.then(
+							() => new Promise((resolveWait) => setTimeout(resolveWait, 50)),
+						)
+						.then(() => {
+							res.statusCode = 418;
+							res.end("ended by the test");
+						});
+				},
+				async (baseUrl) => {
+					const response = await postInitialize(baseUrl);
+					assert.equal(response.status, 418);
+					assert.equal(await response.text(), "ended by the test");
+				},
+			);
+		} finally {
+			errors.mock.restore();
+		}
+	});
+
+	it("closes a request whose MCP server was never created without a second error", async () => {
+		await withListeningApp({}, async ({ baseUrl, runtime }) => {
+			const errors = mock.method(Logger, "error", () => {});
+			try {
+				const response = await postWithHost(
+					baseUrl,
+					"not a valid host",
+					INITIALIZE_BODY,
+				);
+				assert.equal(response.status, 500);
+				runtime.setServerReady(true);
+				await waitFor(
+					() =>
+						errors.mock.calls.some(
+							(call) => call.arguments[0] === "MCP HTTP adapter failed",
+						),
+					"the adapter failure to be logged",
+				);
+				await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+				assert.deepEqual(
+					errors.mock.calls.map((call) => call.arguments[0]),
+					["MCP HTTP adapter failed"],
+				);
+				const ready = await fetch(`${baseUrl}/ready`);
+				assert.equal(
+					((await ready.json()) as { activeRequests: number }).activeRequests,
+					0,
+				);
+			} finally {
+				errors.mock.restore();
+			}
+		});
+	});
+
+	it("reports the Portkey ping result once the upstream check passes", async () => {
+		await withListeningApp(
+			{
+				MCP_READY_CHECK_MODE: "portkey",
+				PORTKEY_API_KEY: "mt26-readiness-key",
+			},
+			async ({ baseUrl, runtime }) => {
+				const ping = mock.method(getSharedPortkeyService().health, "ping", () =>
+					Promise.resolve({ status: "ok" as const, latencyMs: 12 }),
+				);
+				try {
+					runtime.setServerReady(true);
+					const response = await fetch(`${baseUrl}/ready`);
+					assert.equal(response.status, 200);
+					const { timestamp, ...body } = (await response.json()) as {
+						timestamp: unknown;
+					};
+					assert.equal(typeof timestamp, "string");
+					assert.deepEqual(body, {
+						status: "ready",
+						activeRequests: 0,
+						sessionMode: "stateless",
+						portkey: { status: "ok", latencyMs: 12 },
+					});
+				} finally {
+					ping.mock.restore();
+				}
+			},
+		);
+	});
+
+	it("answers oversized and malformed JSON bodies with controlled JSON errors", async () => {
+		await withListeningApp(
+			{ MCP_MAX_REQUEST_SIZE: "1kb" },
+			async ({ baseUrl }) => {
+				const oversized = await fetch(`${baseUrl}/mcp`, {
+					method: "POST",
+					headers: mcpHeaders(),
+					body: JSON.stringify({ padding: "x".repeat(2_000) }),
+				});
+				assert.equal(oversized.status, 413);
+				assert.deepEqual(await oversized.json(), {
+					error: "Payload too large",
+				});
+
+				const malformed = await fetch(`${baseUrl}/mcp`, {
+					method: "POST",
+					headers: mcpHeaders(),
+					body: "{not json",
+				});
+				assert.equal(malformed.status, 400);
+				assert.deepEqual(await malformed.json(), {
+					error: "Malformed JSON request body",
+				});
+			},
+		);
+	});
+
+	it("only allows listed origins through CORS and denies framing", async () => {
+		await withListeningApp({}, async ({ baseUrl }) => {
+			const allowed = await fetch(`${baseUrl}/auth/info`, {
+				headers: { origin: "http://127.0.0.1" },
+			});
+			assert.equal(allowed.status, 200);
+			assert.equal(
+				allowed.headers.get("access-control-allow-origin"),
+				"http://127.0.0.1",
+			);
+			assert.equal(allowed.headers.get("x-frame-options"), "DENY");
+			await allowed.text();
+
+			const rejected = await fetch(`${baseUrl}/auth/info`, {
+				headers: { origin: "http://attacker.example" },
+			});
+			assert.equal(rejected.status, 403);
+			assert.equal(rejected.headers.get("access-control-allow-origin"), null);
+			await rejected.text();
+		});
+	});
+
+	it("rate limits unauthenticated /mcp attempts and unauthenticated page requests separately", async () => {
+		const limits = {
+			RATE_LIMIT_ENABLED: "true",
+			RATE_LIMIT_MAX: "2",
+			RATE_LIMIT_REFILL: "1",
+			RATE_LIMIT_WINDOW_MS: "3600000",
+		};
+
+		// The authentication limiter runs before credentials are checked, so
+		// repeated bad attempts hit 429 instead of 401.
+		await withListeningApp(limits, async ({ baseUrl }) => {
+			const statuses: number[] = [];
+			for (let attempt = 0; attempt < 4; attempt++) {
+				const response = await postInitialize(baseUrl, "", {
+					"content-type": "application/json",
+				});
+				statuses.push(response.status);
+				await response.text();
+			}
+			assert.deepEqual(statuses, [401, 401, 429, 429]);
+		});
+
+		// The principal limiter also covers paths the authentication limiter skips.
+		await withListeningApp(limits, async ({ baseUrl }) => {
+			const statuses: number[] = [];
+			for (let attempt = 0; attempt < 4; attempt++) {
+				const response = await fetch(`${baseUrl}/auth/info`);
+				statuses.push(response.status);
+				await response.text();
+			}
+			assert.deepEqual(statuses, [200, 200, 429, 429]);
+		});
+	});
+});
+
+describe("MT26 http-app server lifecycle", { concurrency: false }, () => {
+	function exitRecorder(): {
+		exited: Promise<number>;
+		restore: () => void;
+	} {
+		let resolveExit: ((code: number) => void) | undefined;
+		const exited = new Promise<number>((resolve) => {
+			resolveExit = resolve;
+		});
+		const restore = replaceProcessExit((code) => {
+			resolveExit?.(Number(code));
+			return undefined as never;
+		});
+		return { exited, restore };
+	}
+
+	it("logs the effective configuration and the endpoint list once listening", async () => {
+		const port = await getFreePort();
+		await withEnvironment({ PORT: String(port) }, async () => {
+			const info = mock.method(Logger, "info", () => {});
+			const log = mock.method(console, "log", () => {});
+			const runtime = createHttpAppRuntime();
+			try {
+				await waitUntilListening(runtime.startHttpServer());
+				const advertised = `http://127.0.0.1:${port}`;
+				// Listening is what flips the server to ready.
+				const ready = await fetch(`${advertised}/ready`);
+				assert.equal(ready.status, 200);
+				await ready.text();
+				assert.deepEqual(
+					log.mock.calls.map((call) => call.arguments),
+					[
+						[`[MCP] Portkey MCP server running on ${advertised}`],
+						[`[MCP] Advertised base URL: ${advertised}`],
+						["[MCP] Endpoints:"],
+						["  GET  /       - Web status/auth page"],
+						["  GET  /auth/info - Auth metadata"],
+						["  GET  /health - Health check"],
+						["  GET  /ready  - Readiness check"],
+						["  POST /mcp    - MCP requests"],
+						["  GET/DELETE /mcp - Method not allowed (no sessions or replay)"],
+						["[MCP] Max active requests: 100"],
+						["[MCP] Auth mode: bearer"],
+						["[MCP] Ready check: local"],
+					],
+				);
+				const configured = info.mock.calls.filter(
+					(call) => call.arguments[0] === "HTTP(S) server configuration",
+				);
+				assert.equal(configured.length, 1);
+				assert.deepEqual(configured[0]?.arguments[1], {
+					metadata: {
+						host: "127.0.0.1",
+						port,
+						protocol: "http",
+						sessionMode: "stateless",
+						requestBodyLimit: "1mb",
+						allowedOrigins: ["http://127.0.0.1"],
+						authMode: "bearer",
+						readyCheckMode: "local",
+						rateLimitEnabled: false,
+						maxSessions: 100,
+						publicBaseUrl: advertised,
+					},
+				});
+			} finally {
+				info.mock.restore();
+				log.mock.restore();
+				await runtime.closeHttpApp();
+			}
+		});
+	});
+
+	it("resolves closeHttpApp when the listener's close callback reports no error", async () => {
+		const port = await getFreePort();
+		await withEnvironment({ PORT: String(port) }, async () => {
+			const runtime = createHttpAppRuntime();
+			const server = runtime.startHttpServer();
+			await waitUntilListening(server);
+			const originalClose = server.close;
+			server.close = ((callback?: (error?: Error) => void) => {
+				callback?.();
+				setImmediate(() => server.emit("close"));
+				return server;
+			}) as typeof server.close;
+			try {
+				await runtime.closeHttpApp();
+			} finally {
+				server.close = originalClose;
+				await closeServer(server);
+			}
+		});
+	});
+
+	it("removes its signal handlers when the server closes, even before it was listening", async () => {
+		const port = await getFreePort();
+		await withEnvironment({ PORT: String(port) }, async () => {
+			const baseline = {
+				SIGINT: process.listenerCount("SIGINT"),
+				SIGTERM: process.listenerCount("SIGTERM"),
+			};
+			const runtime = createHttpAppRuntime();
+
+			// The server closing by itself detaches them.
+			const first = runtime.startHttpServer();
+			await waitUntilListening(first);
+			assert.equal(process.listenerCount("SIGINT"), baseline.SIGINT + 1);
+			assert.equal(process.listenerCount("SIGTERM"), baseline.SIGTERM + 1);
+			await closeServer(first);
+			assert.equal(process.listenerCount("SIGINT"), baseline.SIGINT);
+			assert.equal(process.listenerCount("SIGTERM"), baseline.SIGTERM);
+
+			// closeHttpApp detaches them even when there is no listening socket to
+			// close yet, so no 'close' event will follow.
+			const second = runtime.startHttpServer();
+			try {
+				assert.equal(second.listening, false);
+				assert.equal(process.listenerCount("SIGINT"), baseline.SIGINT + 1);
+				assert.equal(process.listenerCount("SIGTERM"), baseline.SIGTERM + 1);
+				await runtime.closeHttpApp();
+				assert.equal(process.listenerCount("SIGINT"), baseline.SIGINT);
+				assert.equal(process.listenerCount("SIGTERM"), baseline.SIGTERM);
+			} finally {
+				await waitUntilListening(second);
+				await closeServer(second);
+			}
+		});
+	});
+
+	it("announces the signal, disarms the forced-exit timer and exits 0 after a clean close", async () => {
+		const port = await getFreePort();
+		await withEnvironment(
+			{ MCP_SHUTDOWN_TIMEOUT_MS: "60", PORT: String(port) },
+			async () => {
+				const runtime = createHttpAppRuntime();
+				const server = runtime.startHttpServer();
+				await waitUntilListening(server);
+				const log = mock.method(console, "log", () => {});
+				const error = mock.method(console, "error", () => {});
+				const { exited, restore: restoreExit } = exitRecorder();
+				const realSetTimeout = globalThis.setTimeout;
+				let unrefCalls = 0;
+				globalThis.setTimeout = ((
+					handler: () => void,
+					delay?: number,
+				): NodeJS.Timeout => {
+					const timer = realSetTimeout(handler, delay);
+					if (delay === 60) {
+						const realUnref = timer.unref.bind(timer);
+						timer.unref = () => {
+							unrefCalls++;
+							return realUnref();
+						};
+					}
+					return timer;
+				}) as typeof setTimeout;
+				try {
+					process.emit("SIGTERM", "SIGTERM");
+					assert.equal(await exited, 0);
+					// Past the 60ms deadline: a timer that was not cleared would fire now.
+					await new Promise((resolveWait) => realSetTimeout(resolveWait, 200));
+					assert.deepEqual(
+						log.mock.calls.map((call) => call.arguments),
+						[["\n[MCP] Received SIGTERM, shutting down gracefully..."]],
+					);
+					assert.deepEqual(error.mock.calls, []);
+					assert.equal(unrefCalls, 1);
+				} finally {
+					globalThis.setTimeout = realSetTimeout;
+					restoreExit();
+					log.mock.restore();
+					error.mock.restore();
+					await closeServer(server);
+					await runtime.closeHttpApp();
+				}
+			},
+		);
+	});
+
+	it("reports when it is finished closing after a failed shutdown", async () => {
+		const port = await getFreePort();
+		const env = { MCP_SHUTDOWN_TIMEOUT_MS: "50", PORT: String(port) };
+		await withEnvironment(env, async () => {
+			const runtime = createHttpAppRuntime();
+			const server = runtime.startHttpServer();
+			await waitUntilListening(server);
+			const originalClose = server.close;
+			server.close = ((callback?: (error?: Error) => void) => {
+				callback?.(new Error("listener close failed"));
+				return server;
+			}) as typeof server.close;
+			const log = mock.method(console, "log", () => {});
+			const error = mock.method(console, "error", () => {});
+			const { exited, restore: restoreExit } = exitRecorder();
+			try {
+				process.emit("SIGINT", "SIGINT");
+				assert.equal(await exited, 1);
+				// Past the 50ms deadline: a timer that was not cleared would fire now.
+				await new Promise((resolveWait) => setTimeout(resolveWait, 200));
+				assert.deepEqual(
+					log.mock.calls.map((call) => call.arguments),
+					[
+						["\n[MCP] Received SIGINT, shutting down gracefully..."],
+						["[MCP] All requests closed, exiting..."],
+					],
+				);
+				assert.deepEqual(
+					error.mock.calls.map((call) => call.arguments),
+					[
+						[
+							"[MCP] Error while closing runtime resources:",
+							"listener close failed",
+						],
+					],
+				);
+			} finally {
+				restoreExit();
+				log.mock.restore();
+				error.mock.restore();
+				server.close = originalClose;
+				await closeServer(server);
+				await runtime.closeHttpApp().catch(() => {});
+			}
+		});
+	});
+
+	it("names the timeout when a shutdown has to be forced", async () => {
+		const port = await getFreePort();
+		await withEnvironment(
+			{ MCP_SHUTDOWN_TIMEOUT_MS: "20", PORT: String(port) },
+			async () => {
+				const runtime = createHttpAppRuntime();
+				const server = runtime.startHttpServer();
+				await waitUntilListening(server);
+				const originalClose = server.close;
+				server.close = (() => server) as typeof server.close;
+				const log = mock.method(console, "log", () => {});
+				const error = mock.method(console, "error", () => {});
+				const { exited, restore: restoreExit } = exitRecorder();
+				try {
+					process.emit("SIGINT", "SIGINT");
+					assert.equal(await exited, 1);
+					assert.deepEqual(
+						log.mock.calls.map((call) => call.arguments),
+						[["\n[MCP] Received SIGINT, shutting down gracefully..."]],
+					);
+					assert.deepEqual(
+						error.mock.calls.map((call) => call.arguments),
+						[["[MCP] Forced shutdown after 20ms timeout"]],
+					);
+				} finally {
+					restoreExit();
+					log.mock.restore();
+					error.mock.restore();
+					server.close = originalClose;
+					await closeServer(server);
+					await runtime.closeHttpApp();
+				}
+			},
+		);
 	});
 });
