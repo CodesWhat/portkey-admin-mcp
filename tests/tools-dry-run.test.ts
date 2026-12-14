@@ -241,6 +241,32 @@ describe("update_config dry_run", () => {
 		);
 	});
 
+	it("reports a credential-only change with masked values", async () => {
+		getResponse = configResponse({
+			targets: [{ provider: "openai", api_key: "sk-live-OLD-1" }],
+		});
+		const result = parseToolResult(
+			await updateConfig()({
+				slug: "production",
+				targets: [{ provider: "openai", api_key: "sk-live-NEW-2" }],
+				dry_run: true,
+			}),
+		);
+
+		const serialized = JSON.stringify(result);
+		assert.equal(serialized.includes("sk-live-OLD-1"), false);
+		assert.equal(serialized.includes("sk-live-NEW-2"), false);
+		assert.deepEqual(result.changes, [
+			{
+				path: "config.targets[0].api_key",
+				op: "replace",
+				before: "[REDACTED]",
+				after: "[REDACTED]",
+			},
+		]);
+		assert.equal(writeCalls().length, 0);
+	});
+
 	it("still reads then PUTs the merged config when dry_run is false or absent", async () => {
 		for (const extra of [{ dry_run: false }, {}]) {
 			calls = [];
@@ -414,6 +440,12 @@ describe("update_guardrail dry_run", () => {
 		assert.equal(serialized.includes("sk-NEW-SECRET"), false);
 		assert.ok(serialized.includes("[REDACTED]"));
 		assert.deepEqual(result.changes, [
+			{
+				path: "checks[0].parameters.api_key",
+				op: "replace",
+				before: "[REDACTED]",
+				after: "[REDACTED]",
+			},
 			{
 				path: "checks[0].parameters.url",
 				op: "replace",

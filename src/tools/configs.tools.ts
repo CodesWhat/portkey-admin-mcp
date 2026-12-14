@@ -1,7 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactCredentials } from "../lib/credential-redaction.js";
-import { diffJson } from "../lib/json-diff.js";
+import {
+	diffRedacted,
+	redactCredentials,
+} from "../lib/credential-redaction.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { ConfigDetails } from "../services/configs.service.js";
 import type { PortkeyService } from "../services/index.js";
@@ -377,17 +379,13 @@ export function registerConfigsTools(
 					status: current.status,
 					config: current.config ?? {},
 				};
-				const redactedBefore = redactCredentials(before);
 				return jsonResult({
 					dry_run: true,
 					slug: params.slug,
 					message: `Would update configuration "${params.slug}"`,
 					would_send: redactCredentials(body),
-					current: redactedBefore,
-					changes: diffJson(
-						redactedBefore,
-						redactCredentials({ ...before, ...body }),
-					),
+					current: redactCredentials(before),
+					changes: diffRedacted(before, { ...before, ...body }),
 				});
 			}
 

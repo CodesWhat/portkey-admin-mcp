@@ -13,7 +13,7 @@ release until that reference and the release notes say so.
 
 ### Added
 
-- `update_config` and `update_guardrail` take `dry_run`. With it set, the tool reads the current resource, builds the exact request body the real call would send, and returns `dry_run: true`, `would_send`, `current` and a `changes` list of structural diff entries (`path`, `op` of `add`, `remove` or `replace`, plus `before` and `after`), without sending a PUT. `update_config` diffs the parsed config even when Portkey returns it as a JSON string, and credential-like values are masked as `[REDACTED]` in the output, so a change to only a credential value shows no entry.
+- `update_config` and `update_guardrail` take `dry_run`. With it set, the tool reads the current resource, builds the exact request body the real call would send, and returns `dry_run: true`, `would_send`, `current` and a `changes` list of structural diff entries (`path`, `op` of `add`, `remove` or `replace`, plus `before` and `after`), without sending a PUT. `update_config` diffs the parsed config even when Portkey returns it as a JSON string, and credential-like values are masked as `[REDACTED]` in the output. A change to a credential still gets a `changes` entry, with both values masked.
 
 ## [0.16.17] - 2026-12-14
 

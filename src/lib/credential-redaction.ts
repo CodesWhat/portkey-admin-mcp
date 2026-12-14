@@ -1,4 +1,6 @@
-const REDACTED = "[REDACTED]";
+import { diffJson, type JsonChange } from "./json-diff.js";
+
+export const REDACTED = "[REDACTED]";
 
 const SENSITIVE_KEY =
 	/(?:secret|password|passwd|passphrase|credential|privatekey|apikey|accesskey|authorization|bearer|cookie|serviceaccountjson)/;
@@ -57,6 +59,14 @@ function isCredentialKey(key: string): boolean {
 	return SENSITIVE_KEY.test(normalized) || isTokenCredential(keyWords(key));
 }
 
+/**
+ * True when every value under this key is masked by `redactCredentials`:
+ * credential-named keys and `custom_headers`.
+ */
+export function isRedactedKey(key: string): boolean {
+	return normalizeKey(key) === "customheaders" || isCredentialKey(key);
+}
+
 /** Replaces every leaf of a value with the redaction marker, keeping shape. */
 function maskAllLeaves(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(maskAllLeaves);
@@ -66,6 +76,21 @@ function maskAllLeaves(value: unknown): unknown {
 		);
 	}
 	return REDACTED;
+}
+
+/**
+ * Structural diff of two raw values with credentials masked in the output.
+ * The diff runs on the unredacted values, so a change to a credential is still
+ * reported, but any change at or under a credential-named key (or
+ * `custom_headers`) carries the redaction marker instead of its values, and
+ * every other before/after value goes through `redactCredentials`.
+ */
+export function diffRedacted(before: unknown, after: unknown): JsonChange[] {
+	return diffJson(before, after, {
+		isSensitiveKey: isRedactedKey,
+		mask: () => REDACTED,
+		redact: redactCredentials,
+	});
 }
 
 /**

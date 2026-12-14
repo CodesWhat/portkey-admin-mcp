@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { diffRedacted } from "../src/lib/credential-redaction.js";
 import { diffJson } from "../src/lib/json-diff.js";
 
 describe("diffJson", () => {
@@ -134,6 +135,57 @@ describe("diffJson", () => {
 		);
 		assert.deepEqual(diffJson({ "": 1 }, { "": 2 }), [
 			{ path: '[""]', op: "replace", before: 1, after: 2 },
+		]);
+	});
+});
+
+describe("diffRedacted", () => {
+	it("reports credential changes with masked values", () => {
+		assert.deepEqual(
+			diffRedacted({ api_key: "old-secret" }, { api_key: "new-secret" }),
+			[
+				{
+					path: "api_key",
+					op: "replace",
+					before: "[REDACTED]",
+					after: "[REDACTED]",
+				},
+			],
+		);
+	});
+
+	it("masks every change under custom_headers and a credential key", () => {
+		const changes = diffRedacted(
+			{ custom_headers: { "x-auth": "a" }, auth: { password: "p1" } },
+			{
+				custom_headers: { "x-auth": "b", "x-new": "c" },
+				auth: { password: "p2" },
+			},
+		);
+		assert.equal(JSON.stringify(changes).match(/"[abc]"|p1|p2/), null);
+		assert.deepEqual(
+			changes.map((change) => change.path),
+			["auth.password", "custom_headers.x-auth", "custom_headers.x-new"],
+		);
+	});
+
+	it("redacts credentials nested inside an added or removed value", () => {
+		const changes = diffRedacted(
+			{ targets: [] },
+			{ targets: [{ provider: "openai", api_key: "sk-added" }] },
+		);
+		assert.deepEqual(changes, [
+			{
+				path: "targets[0]",
+				op: "add",
+				after: { provider: "openai", api_key: "[REDACTED]" },
+			},
+		]);
+	});
+
+	it("leaves non-credential changes as they are", () => {
+		assert.deepEqual(diffRedacted({ mode: "simple" }, { mode: "semantic" }), [
+			{ path: "mode", op: "replace", before: "simple", after: "semantic" },
 		]);
 	});
 });

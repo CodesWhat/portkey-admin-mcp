@@ -1,7 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactCredentials } from "../lib/credential-redaction.js";
-import { diffJson } from "../lib/json-diff.js";
+import {
+	diffRedacted,
+	redactCredentials,
+} from "../lib/credential-redaction.js";
 import {
 	CurrentPageSchema,
 	PageSizeSchema,
@@ -535,7 +537,6 @@ export function registerGuardrailsTools(
 					checks: guardrail.checks,
 					actions: guardrail.actions,
 				};
-				const redactedBefore = redactCredentials(before);
 				return jsonResult({
 					dry_run: true,
 					guardrail_id: params.guardrail_id,
@@ -543,11 +544,8 @@ export function registerGuardrailsTools(
 					slug: guardrail.slug,
 					message: `Would update guardrail "${params.guardrail_id}"`,
 					would_send: redactCredentials(updateData),
-					current: redactedBefore,
-					changes: diffJson(
-						redactedBefore,
-						redactCredentials({ ...before, ...updateData }),
-					),
+					current: redactCredentials(before),
+					changes: diffRedacted(before, { ...before, ...updateData }),
 				});
 			}
 

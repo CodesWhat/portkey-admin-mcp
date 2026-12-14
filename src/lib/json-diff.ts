@@ -9,6 +9,22 @@ export interface JsonChange {
 	after?: unknown;
 }
 
+/**
+ * Optional output masking. Once the walk enters a key for which
+ * `isSensitiveKey` is true, every change at or below it reports `mask(value)`
+ * for its before/after; all other reported values go through `redact`.
+ */
+export interface DiffJsonOptions {
+	isSensitiveKey?: (key: string) => boolean;
+	mask?: (value: unknown) => unknown;
+	redact?: (value: unknown) => unknown;
+}
+
+interface WalkState {
+	out: JsonChange[];
+	options: DiffJsonOptions;
+}
+
 const PLAIN_KEY = /^[A-Za-z_$][\w$-]*$/;
 
 function joinKey(parent: string, key: string): string {
@@ -31,51 +47,85 @@ function definedKeys(value: Record<string, unknown>): string[] {
 		.sort(compareKeys);
 }
 
+function emit(
+	state: WalkState,
+	sensitive: boolean,
+	path: string,
+	op: JsonChangeOp,
+	before: unknown,
+	after: unknown,
+): void {
+	const { mask, redact } = state.options;
+	const show = (value: unknown): unknown => {
+		if (sensitive && mask) return mask(value);
+		return redact ? redact(value) : value;
+	};
+	const change: JsonChange = { path, op };
+	if (op !== "add") change.before = show(before);
+	if (op !== "remove") change.after = show(after);
+	state.out.push(change);
+}
+
 function walk(
 	before: unknown,
 	after: unknown,
 	path: string,
-	out: JsonChange[],
+	sensitive: boolean,
+	state: WalkState,
 ): void {
 	if (before === undefined && after === undefined) return;
 	if (before === undefined) {
-		out.push({ path, op: "add", after });
+		emit(state, sensitive, path, "add", before, after);
 		return;
 	}
 	if (after === undefined) {
-		out.push({ path, op: "remove", before });
+		emit(state, sensitive, path, "remove", before, after);
 		return;
 	}
 
 	if (Array.isArray(before) && Array.isArray(after)) {
 		const shared = Math.min(before.length, after.length);
 		for (let i = 0; i < shared; i++) {
-			walk(before[i], after[i], joinIndex(path, i), out);
+			walk(before[i], after[i], joinIndex(path, i), sensitive, state);
 		}
 		for (let i = shared; i < after.length; i++) {
-			out.push({ path: joinIndex(path, i), op: "add", after: after[i] });
+			emit(state, sensitive, joinIndex(path, i), "add", undefined, after[i]);
 		}
 		for (let i = shared; i < before.length; i++) {
-			out.push({ path: joinIndex(path, i), op: "remove", before: before[i] });
+			emit(
+				state,
+				sensitive,
+				joinIndex(path, i),
+				"remove",
+				before[i],
+				undefined,
+			);
 		}
 		return;
 	}
 
 	if (isRecord(before) && isRecord(after)) {
 		if (Array.isArray(before) || Array.isArray(after)) {
-			out.push({ path, op: "replace", before, after });
+			emit(state, sensitive, path, "replace", before, after);
 			return;
 		}
 		const keys = new Set([...definedKeys(before), ...definedKeys(after)]);
+		const { isSensitiveKey } = state.options;
 		for (const key of [...keys].sort(compareKeys)) {
-			walk(before[key], after[key], joinKey(path, key), out);
+			walk(
+				before[key],
+				after[key],
+				joinKey(path, key),
+				sensitive || (isSensitiveKey?.(key) ?? false),
+				state,
+			);
 		}
 		return;
 	}
 
 	// Primitives, null, and any mismatch of kind (object vs array, null vs
 	// object, string vs number) replace the value at this path as a whole.
-	if (before !== after) out.push({ path, op: "replace", before, after });
+	if (before !== after) emit(state, sensitive, path, "replace", before, after);
 }
 
 /**
@@ -86,8 +136,12 @@ function walk(
  * to array, null to object, string to number) is one replace at that path.
  * The root path is the empty string.
  */
-export function diffJson(before: unknown, after: unknown): JsonChange[] {
-	const changes: JsonChange[] = [];
-	walk(before, after, "", changes);
-	return changes;
+export function diffJson(
+	before: unknown,
+	after: unknown,
+	options: DiffJsonOptions = {},
+): JsonChange[] {
+	const state: WalkState = { out: [], options };
+	walk(before, after, "", false, state);
+	return state.out;
 }
