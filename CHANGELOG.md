@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Tests
+
+- The weekly `Mutation` workflow now fails below an 85% mutation score. The first full Stryker run scored 88.82% over the core modules.
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.

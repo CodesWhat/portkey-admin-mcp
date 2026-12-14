@@ -90,7 +90,8 @@ Stryker mutates the security-critical core (`src/lib/auth.ts`, `security.ts`,
 `path-segment.ts` and `src/services/base.service.ts`) and reports which mutants
 the tests miss. The `Mutation` workflow runs it weekly and on manual dispatch,
 not on pull requests, and publishes the score in the job summary and a
-`mutation-report` artifact. The score has no failing threshold yet.
+`mutation-report` artifact. The run fails when the score drops below 85%
+(the first full run on 2026-12-14 scored 88.82%).
 
 To run it locally, mutate one small file at a time and keep the concurrency low:
 
