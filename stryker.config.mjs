@@ -1,0 +1,54 @@
+// Mutation testing for the security-critical core (roadmap ST2). Runs weekly in
+// .github/workflows/mutation.yml, not on pull requests.
+//
+// Runner: @stryker-mutator/tap-runner. The suite uses node:test through tsx, and
+// the tap runner launches one `node --import tsx <file>` process per test file
+// with Stryker's hook preloaded. That gives per-test coverage analysis, so each
+// mutant only runs the test files that reach it. The command runner can't do
+// that (it has no coverage analysis and would run the whole suite per mutant).
+// The tests/mcp-e2e and tests/redis-integration files are left out because they
+// need a built server or a Redis instance, and the `test` script skips them too.
+//
+// tsconfigFile points at a path that doesn't exist on purpose. Stryker's sandbox
+// preprocessor calls ts.parseConfigFileTextToJson to rewrite tsconfig paths, and
+// TypeScript 7 no longer ships that API, so it throws. The rewrite only matters
+// for tsconfig files that extend or reference files outside the project, and ours
+// doesn't, so skipping it is safe. tsx still reads tsconfig.json from the sandbox.
+export default {
+	tsconfigFile: "tsconfig.stryker-skip.json",
+	testRunner: "tap",
+	tap: {
+		// The glob package has no "!" negation, so the exclusions are an extglob.
+		testFiles: ["tests/!(mcp-e2e|redis-integration).test.ts"],
+		// Setting nodeArgs replaces the default, which carries --test-reporter=tap.
+		// Without it Stryker can't parse results and reports test failures as errors.
+		// The second --import drops the hook's signal listeners so the HTTP shutdown
+		// tests can emit SIGTERM and SIGINT; see scripts/stryker-keep-signals.mjs.
+		nodeArgs: [
+			"--test-reporter=tap",
+			"--import",
+			"tsx",
+			"--import",
+			"./scripts/stryker-keep-signals.mjs",
+		],
+	},
+	mutate: [
+		"src/lib/auth.ts",
+		"src/lib/security.ts",
+		"src/lib/http-app.ts",
+		"src/lib/credential-redaction.ts",
+		"src/lib/limits.ts",
+		"src/lib/request-path.ts",
+		"src/lib/path-segment.ts",
+		"src/services/base.service.ts",
+	],
+	coverageAnalysis: "perTest",
+	ignoreStatic: true,
+	incremental: false,
+	reporters: ["html", "json", "clear-text", "progress"],
+	htmlReporter: { fileName: "reports/mutation/mutation.html" },
+	jsonReporter: { fileName: "reports/mutation/mutation.json" },
+	tempDirName: ".stryker-tmp",
+	cleanTempDir: true,
+	thresholds: { high: 80, low: 60, break: null },
+};
