@@ -31,7 +31,7 @@ The server acts with the scopes of the configured Portkey API key. It cannot
 reduce permissions that Portkey itself grants to that key. A client allowed to
 invoke administrative write tools can change the corresponding Portkey tenant.
 Operators must use least-privilege keys, restrict exposed tools with
-`PORTKEY_TOOL_DOMAINS`, and protect the MCP transport.
+`PORTKEY_TOOL_DOMAINS` or `PORTKEY_READ_ONLY`, and protect the MCP transport.
 
 ## Threat model and trust boundaries
 

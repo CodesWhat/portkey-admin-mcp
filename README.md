@@ -152,6 +152,34 @@ returns every tool in a single response with no `nextCursor`, and the complete
 226-tool catalog is roughly 500 KB of JSON. Narrowing to the domains a client
 actually needs cuts that roughly proportionally.
 
+### Read-only mode
+
+Set `PORTKEY_READ_ONLY=true` to register only the read tools, so an agent can inspect
+an organisation but can't change it:
+
+```bash
+PORTKEY_API_KEY=your_key \
+PORTKEY_READ_ONLY=true \
+npx -y portkey-admin-mcp
+```
+
+The filter runs at registration on each tool's resolved `readOnlyHint` annotation, the
+same one `tools/list` shows. Every tool starts from defaults inferred from its name: the
+prefixes `get_`, `list_`, `validate_`, `render_` and `download_` infer
+`readOnlyHint: true`, and every other name infers `false`. A tool's own annotations, when
+valid, override those defaults key by key, so `ping_deployment` registers on its explicit
+`readOnlyHint: true`, and a tool whose annotations omit `readOnlyHint` keeps the inferred
+one. Annotations that fail validation are dropped and the name defaults stand. Only
+tools whose resolved hint is `true` register. Excluded tools
+never appear in `tools/list`, and calling one returns the usual unknown-tool error. It
+applies to stdio and HTTP alike and runs after domain filtering, so
+`PORTKEY_TOOL_DOMAINS` and `?tools=` intersect with it. That leaves 112 of the 226
+tools. `true`, `false`, `1` and `0` are accepted in any case; any other value, such as
+`yes`, stops startup with an error instead of leaving write tools exposed.
+
+Read-only mode limits what this server registers. It doesn't change what the Portkey
+API key itself is allowed to do, so keep using a least-privileged key too.
+
 <details>
 <summary><strong>Build from source</strong></summary>
 
@@ -337,6 +365,7 @@ trust whoever runs the server.
 | `PORTKEY_MAX_TOOL_RESULT_BYTES`                                                  | `4194304` (4 MiB)                      | Largest serialized tool result the server will return, counting the text block (JSON-escaped) and `structuredContent`. A larger result is replaced by an explicit error that says how to narrow the request. Positive integer, up to 1073741824                                                                                                                                                     |
 | `PORTKEY_TOOL_DOMAINS`                                                           | —                                      | Server-side allowlist of the 22 domains: `users`, `workspaces`, `configs`, `deployments`, `keys`, `collections`, `prompts`, `analytics`, `guardrails`, `limits`, `audit`, `labels`, `partials`, `tracing`, `logging`, `providers`, `secret-references`, `integrations`, `mcp-integrations`, `mcp-servers`, `access-policies`, `egress-allowlist`. HTTP `?tools=` may narrow it but cannot expand it |
 | `MCP_TOOL_DOMAINS`                                                               | —                                      | Fallback for `PORTKEY_TOOL_DOMAINS`, used only when that is unset                                                                                                                                                                                                                                                                                                                                   |
+| `PORTKEY_READ_ONLY`                                                              | —                                      | Set to `true` (or `1`) to register only tools annotated `readOnlyHint: true`, in stdio and HTTP. `false`/`0`, unset or empty leave every tool on; any other value stops startup with an error. Combines with `PORTKEY_TOOL_DOMAINS` as an intersection. See [Read-only mode](#read-only-mode)                                                                                                       |
 | `MCP_TRANSPORT`                                                                  | `stdio`                                | `stdio` or `http`; the Docker image picks its entrypoint from this (set `http` for the HTTP server)                                                                                                                                                                                                                                                                                                 |
 | `MCP_HOST`                                                                       | `127.0.0.1`                            | Bind address                                                                                                                                                                                                                                                                                                                                                                                        |
 | `MCP_PORT`                                                                       | `3000`                                 | Port                                                                                                                                                                                                                                                                                                                                                                                                |

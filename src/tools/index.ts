@@ -98,6 +98,11 @@ export interface RegisterAllToolsOptions {
 	domains?: readonly ToolDomain[];
 	/** Exact strings (such as a caller's Portkey key) to scrub from tool results and error logs. */
 	redactValues?: readonly string[];
+	/**
+	 * Register only tools whose resolved annotations have `readOnlyHint === true`.
+	 * A tool with a missing, non-boolean or false hint is left out.
+	 */
+	readOnly?: boolean;
 }
 
 export const TOOL_DOMAIN_NAMES = TOOL_DOMAIN_REGISTRARS.map(
@@ -883,6 +888,8 @@ function getRegistrationOutputSchema(toolName: string): unknown {
 
 function createSafeToolServer(
 	server: McpServer,
+	readOnly: boolean,
+	registered: { count: number },
 	redactValues: readonly string[] = [],
 ): McpServer {
 	const originalRegisterTool = server.registerTool.bind(server);
@@ -892,10 +899,21 @@ function createSafeToolServer(
 		config: Record<string, unknown>,
 		callback: ToolCallback,
 	) => {
+		const annotations: Partial<ToolAnnotations> = {
+			...inferToolAnnotations(name),
+			...(isToolAnnotationsLike(config.annotations) ? config.annotations : {}),
+		};
+		// Read-only mode filters on the same resolved annotations tools/list
+		// advertises. Anything that isn't exactly `true` is excluded, so a tool
+		// with a missing or malformed hint fails closed instead of open.
+		if (readOnly && annotations.readOnlyHint !== true) {
+			return undefined;
+		}
 		const description = augmentToolDescription(
 			name,
 			typeof config.description === "string" ? config.description : undefined,
 		);
+		registered.count += 1;
 		return Reflect.apply(originalRegisterTool, server, [
 			name,
 			{
@@ -905,12 +923,7 @@ function createSafeToolServer(
 				outputSchema: normalizeRegistrationSchema(
 					config.outputSchema ?? getRegistrationOutputSchema(name),
 				),
-				annotations: {
-					...inferToolAnnotations(name),
-					...(isToolAnnotationsLike(config.annotations)
-						? config.annotations
-						: {}),
-				},
+				annotations,
 			},
 			wrapToolCallback(name, callback, redactValues),
 		]);
@@ -922,13 +935,20 @@ function createSafeToolServer(
  * Register all Admin API tools on the MCP server
  * @param server - The MCP server instance
  * @param service - The PortkeyService facade
+ * @returns The number of tools registered after domain and read-only filtering
  */
 export function registerAllTools(
 	server: McpServer,
 	service: PortkeyService,
 	options: RegisterAllToolsOptions = {},
-): void {
-	const safeServer = createSafeToolServer(server, options.redactValues);
+): number {
+	const registered = { count: 0 };
+	const safeServer = createSafeToolServer(
+		server,
+		options.readOnly === true,
+		registered,
+		options.redactValues,
+	);
 	const selectedDomains = options.domains
 		? new Set(normalizeToolDomains(options.domains))
 		: undefined;
@@ -938,6 +958,8 @@ export function registerAllTools(
 			registerTools(safeServer, service);
 		}
 	}
+
+	return registered.count;
 }
 
 // Re-export individual registration functions for selective use

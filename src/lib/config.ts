@@ -32,17 +32,20 @@ export interface ServerConfig {
 }
 
 /**
- * Strict boolean parser for PORTKEY_CALLER_KEYS. Unset or blank is off; only
- * true, false, 1 and 0 are accepted, so a typo stops startup instead of
- * silently leaving per-caller keys off (or on).
+ * Strict boolean parser shared by the on/off environment flags. Unset or blank
+ * is off; only true, false, 1 and 0 are accepted (any case, trimmed), so a
+ * typo stops startup instead of silently leaving a flag off (or on). `name`
+ * goes in the error so each flag reports its own variable.
  */
-export function parseCallerKeysFlag(
-	raw: string | undefined = process.env.PORTKEY_CALLER_KEYS,
+export function parseStrictBooleanFlag(
+	name: string,
+	raw: string | undefined,
 ): boolean {
-	const normalized = raw?.trim().toLowerCase();
-	if (!normalized) {
+	const trimmed = raw?.trim();
+	if (!trimmed) {
 		return false;
 	}
+	const normalized = trimmed.toLowerCase();
 	if (normalized === "true" || normalized === "1") {
 		return true;
 	}
@@ -50,8 +53,15 @@ export function parseCallerKeysFlag(
 		return false;
 	}
 	throw new Error(
-		"Invalid PORTKEY_CALLER_KEYS value. Must be true, false, 1 or 0",
+		`Invalid ${name} value: ${trimmed}. Must be 'true', 'false', '1' or '0'`,
 	);
+}
+
+/** Strict boolean parser for PORTKEY_CALLER_KEYS. */
+export function parseCallerKeysFlag(
+	raw: string | undefined = process.env.PORTKEY_CALLER_KEYS,
+): boolean {
+	return parseStrictBooleanFlag("PORTKEY_CALLER_KEYS", raw);
 }
 
 /**

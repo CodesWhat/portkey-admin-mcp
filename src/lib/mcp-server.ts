@@ -13,6 +13,8 @@ import {
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../tools/index.js";
+import { parseStrictBooleanFlag } from "./config.js";
+import { Logger } from "./logger.js";
 
 const PACKAGE_JSON_URL_CANDIDATES = [
 	new URL("../../package.json", import.meta.url),
@@ -36,6 +38,8 @@ const SERVER_INSTRUCTIONS =
 	"Prompt workflows: create_prompt -> publish_prompt. " +
 	"Always validate_completion_metadata before run_prompt_completion. " +
 	"If the server is configured with only some domains, stay within that subset instead of assuming every Portkey admin tool is available.";
+const READ_ONLY_INSTRUCTIONS =
+	" This server is in read-only mode, so write tools are not available and only read tools such as list_* and get_* can be called.";
 const WORKFLOW_GUIDE_URI = "portkey-admin://docs/workflow-guide";
 const WORKFLOW_GUIDE_RESOURCE = `# Portkey Admin MCP Workflow Guide
 
@@ -200,6 +204,37 @@ export function resolveToolDomains(
 }
 
 /**
+ * Parse PORTKEY_READ_ONLY. Unset or empty is off; anything other than
+ * true/false/1/0 throws so a typo can't silently leave write tools exposed.
+ */
+export function parseReadOnlyMode(
+	rawValue: string | undefined = process.env.PORTKEY_READ_ONLY,
+): boolean {
+	return parseStrictBooleanFlag("PORTKEY_READ_ONLY", rawValue);
+}
+
+/**
+ * Log one info line when read-only mode is on, with how many tools it leaves
+ * registered. Counts against a stub server so it needs no Portkey credentials
+ * and builds no real server. Call once at startup.
+ */
+export function logReadOnlyMode(): void {
+	if (!parseReadOnlyMode()) {
+		return;
+	}
+
+	const toolCount = registerAllTools(
+		{ registerTool: () => undefined } as unknown as McpServer,
+		{} as PortkeyService,
+		{ domains: resolveToolDomains(), readOnly: true },
+	);
+	Logger.info(
+		`Read-only mode is on (PORTKEY_READ_ONLY): ${toolCount} read tools registered`,
+		{ metadata: { toolCount } },
+	);
+}
+
+/**
  * Result of creating an MCP server
  */
 export interface McpServerResult {
@@ -217,6 +252,11 @@ export interface CreateMcpServerOptions {
 	 * and the key is scrubbed from every tool result.
 	 */
 	portkeyApiKey?: string;
+	/**
+	 * Force read-only mode on. It can only tighten: PORTKEY_READ_ONLY=true
+	 * still applies when this is false or unset.
+	 */
+	readOnly?: boolean;
 }
 
 /**
@@ -227,6 +267,7 @@ export function createMcpServer(
 	options: CreateMcpServerOptions = {},
 ): McpServerResult {
 	const { portkeyApiKey } = options;
+	const readOnly = parseReadOnlyMode() || options.readOnly === true;
 	if (portkeyApiKey === MISSING_API_KEY_PLACEHOLDER || portkeyApiKey === "") {
 		throw new Error("A valid Portkey API key is required");
 	}
@@ -259,7 +300,9 @@ export function createMcpServer(
 				"resources/templates/list": { ttlMs: 60_000, cacheScope: "private" },
 				"server/discover": { ttlMs: 60_000, cacheScope: "private" },
 			},
-			instructions: SERVER_INSTRUCTIONS,
+			instructions: readOnly
+				? SERVER_INSTRUCTIONS + READ_ONLY_INSTRUCTIONS
+				: SERVER_INSTRUCTIONS,
 		},
 	);
 
@@ -269,6 +312,7 @@ export function createMcpServer(
 	registerAllTools(server, service, {
 		domains: resolveToolDomains(options.toolDomains),
 		redactValues: portkeyApiKey === undefined ? undefined : [portkeyApiKey],
+		readOnly,
 	});
 
 	return {

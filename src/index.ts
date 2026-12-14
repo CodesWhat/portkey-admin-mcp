@@ -6,7 +6,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { resolveCallerKeys } from "./lib/config.js";
 import { assertByteLimitsConfigured } from "./lib/fetch.js";
 import { Logger } from "./lib/logger.js";
-import { createMcpServer } from "./lib/mcp-server.js";
+import { createMcpServer, logReadOnlyMode } from "./lib/mcp-server.js";
 
 function main() {
 	try {
@@ -21,6 +21,8 @@ function main() {
 				"PORTKEY_API_KEY is not set; tool calls will fail until it is configured.",
 			);
 		}
+
+		logReadOnlyMode();
 
 		const connection = serveStdio(() => createMcpServer().server, {
 			onerror: (error) =>
