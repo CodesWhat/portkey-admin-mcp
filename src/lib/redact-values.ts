@@ -29,7 +29,42 @@ export function redactStringValues(
 	return redacted;
 }
 
-/** Scrub every string in a payload, at any depth. */
+/**
+ * Scrub an object's property names and values. Two names that scrub to the
+ * same text must not merge, or one value would vanish: a name that scrubbing
+ * left alone keeps it, and each scrubbed name that would collide gets `#2`,
+ * `#3` and so on, in the order the properties appear.
+ */
+function scrubRecord(
+	record: Record<string, unknown>,
+	values: readonly string[],
+): Record<string, unknown> {
+	const entries = Object.entries(record);
+	const scrubbedNames = entries.map(([name]) =>
+		redactStringValues(name, values),
+	);
+	const taken = new Set<string>();
+	entries.forEach(([name], index) => {
+		if (scrubbedNames[index] === name) {
+			taken.add(name);
+		}
+	});
+	return Object.fromEntries(
+		entries.map(([name, inner], index) => {
+			let scrubbed = scrubbedNames[index] as string;
+			if (scrubbed !== name) {
+				const base = scrubbed;
+				for (let suffix = 2; taken.has(scrubbed); suffix += 1) {
+					scrubbed = `${base}#${suffix}`;
+				}
+				taken.add(scrubbed);
+			}
+			return [scrubbed, scrubPayload(inner, values)];
+		}),
+	);
+}
+
+/** Scrub every string in a payload, property names included, at any depth. */
 export function scrubPayload(
 	node: unknown,
 	values: readonly string[],
@@ -41,12 +76,7 @@ export function scrubPayload(
 		return node.map((item) => scrubPayload(item, values));
 	}
 	if (isRecord(node)) {
-		return Object.fromEntries(
-			Object.entries(node).map(([key, inner]) => [
-				key,
-				scrubPayload(inner, values),
-			]),
-		);
+		return scrubRecord(node, values);
 	}
 	return node;
 }

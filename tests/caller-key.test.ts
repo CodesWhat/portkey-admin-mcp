@@ -915,6 +915,47 @@ describe("redaction of tool results", { concurrency: false }, () => {
 		);
 	});
 
+	it("scrubs the value from object keys at any depth", async () => {
+		const secret = "secret-key-0123456789";
+		const result = await redactingTool([secret], {
+			[secret]: 1,
+			nested: { [`prefix-${secret}-suffix`]: [{ [secret]: secret }] },
+		})({ id: "e" }, {});
+		const text = (result.content[0] as { text: string }).text;
+		assert.ok(!text.includes(secret), text);
+		assert.ok(!JSON.stringify(result).includes(secret));
+		assert.deepEqual((result.structuredContent as { data: unknown }).data, {
+			"[REDACTED]": 1,
+			nested: { "prefix-[REDACTED]-suffix": [{ "[REDACTED]": "[REDACTED]" }] },
+		});
+		assert.deepEqual(JSON.parse(text), result.structuredContent);
+	});
+
+	it("keeps colliding scrubbed keys apart with a numbered suffix", async () => {
+		const first = "first-secret-key-0001";
+		const second = "second-secret-key-02";
+		const result = await redactingTool([first, second], {
+			[first]: "a",
+			[second]: "b",
+			"[REDACTED]": "c",
+			[`${first}${second}`]: "d",
+		})({ id: "e" }, {});
+		const data = (result.structuredContent as { data: Record<string, string> })
+			.data;
+		// The key that already reads "[REDACTED]" keeps its name; the scrubbed
+		// ones take #2, #3 and so on in their original order. Nothing is dropped.
+		assert.deepEqual(data, {
+			"[REDACTED]#2": "a",
+			"[REDACTED]#3": "b",
+			"[REDACTED]": "c",
+			"[REDACTED][REDACTED]": "d",
+		});
+		assert.deepEqual(
+			JSON.parse((result.content[0] as { text: string }).text),
+			result.structuredContent,
+		);
+	});
+
 	it("rejects a caller key shorter than the minimum", () => {
 		for (const value of ["k", "text", "caller-only", "k".repeat(15)]) {
 			assert.deepEqual(
