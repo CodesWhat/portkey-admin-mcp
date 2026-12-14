@@ -635,6 +635,10 @@ describe("isRedactedKey token words", () => {
 		for (const key of ["AUTHToken", "APIToken", "XMLToken", "JWTToken"]) {
 			assert.equal(isRedactedKey(key), true, key);
 		}
+		// Only the split makes MAX and MIN their own words, so these read as limits.
+		for (const key of ["MAXToken", "MINToken"]) {
+			assert.equal(isRedactedKey(key), false, key);
+		}
 	});
 
 	it("reads repeated separators as one", () => {
