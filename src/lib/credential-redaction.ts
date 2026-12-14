@@ -42,13 +42,17 @@ function isTokenCredential(words: readonly string[]): boolean {
 	});
 }
 
+function normalizeKey(key: string): string {
+	return key.toLowerCase().replace(/[_\-\s.]/g, "");
+}
+
 /**
  * True when a key names a credential. Case, underscores and hyphens are
  * ignored so snake, camel, kebab and upper-case spellings all match. Masking
  * is defense in depth, so an over-match on a credential-named key is fine.
  */
 function isCredentialKey(key: string): boolean {
-	const normalized = key.toLowerCase().replace(/[_\-\s.]/g, "");
+	const normalized = normalizeKey(key);
 	if (normalized === "secretreferenceid") return false;
 	return SENSITIVE_KEY.test(normalized) || isTokenCredential(keyWords(key));
 }
@@ -74,7 +78,7 @@ export function redactCredentials(value: unknown): unknown {
 	if (value && typeof value === "object") {
 		return Object.fromEntries(
 			Object.entries(value).map(([key, inner]) => {
-				if (key.toLowerCase().replace(/[_\-\s]/g, "") === "customheaders") {
+				if (normalizeKey(key) === "customheaders") {
 					return [key, inner == null ? inner : maskAllLeaves(inner)];
 				}
 				if (isCredentialKey(key)) return [key, REDACTED];

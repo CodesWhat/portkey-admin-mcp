@@ -942,6 +942,20 @@ describe("redactCredentials (key guards)", () => {
 		);
 	});
 
+	it("masks custom headers spelled with a dot separator", () => {
+		assert.deepEqual(
+			redactCredentials({
+				"custom.headers": { "x-api-key": "secret", "x-trace": "S" },
+			}),
+			{
+				"custom.headers": {
+					"x-api-key": "[REDACTED]",
+					"x-trace": "[REDACTED]",
+				},
+			},
+		);
+	});
+
 	it("masks custom headers spelled with a space and leaves absent ones alone", () => {
 		assert.deepEqual(
 			redactCredentials({ "custom headers": { "x-trace": "S" } }),
