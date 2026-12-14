@@ -941,8 +941,16 @@ describe("search_tools", () => {
 		const { client } = await connectDiscover();
 		const byDomain = await search(client, "secret-references", 50);
 		assert.ok(byDomain.total > 0);
-		assert.ok(
-			byDomain.tools.every((hit) => hit.domain === "secret-references"),
+		// The hyphen is a separator, so "secret" and "references" each have to
+		// match somewhere. A tool that only mentions both in its text can match
+		// too, but every tool in the domain comes first.
+		const inDomain = byDomain.tools.filter(
+			(hit) => hit.domain === "secret-references",
+		);
+		assert.equal(inDomain.length, 5);
+		assert.deepEqual(
+			byDomain.tools.slice(0, inDomain.length).map((hit) => hit.name),
+			inDomain.map((hit) => hit.name),
 		);
 
 		assert.deepEqual(await search(client, "qqqqqq"), { tools: [], total: 0 });
@@ -1100,6 +1108,39 @@ describe("search ranking and summaries on a fixed registry", () => {
 			tools.map((hit) => hit.name),
 			["a_widget", "b_widget"],
 		);
+	});
+
+	it("splits the query on any run of non-alphanumeric characters", () => {
+		const registry = fakeRegistry([
+			fakeTool("create_rate_limit", "Create a rate limit.", "limits"),
+			fakeTool("list_configs", "List configs."),
+			fakeTool("get_límite", "Reads a límite.", "limits"),
+		]);
+		const names = (query: string) =>
+			searchTools(registry, query, 20).tools.map((hit) => hit.name);
+
+		for (const query of [
+			"rate-limit",
+			"rate/limit",
+			"rate.limit",
+			"rate,limit",
+			"RATE_LIMIT",
+			"rate - limit",
+			"(rate) [limit]",
+			"rate\tlimit",
+		]) {
+			assert.deepEqual(names(query), ["create_rate_limit"], query);
+		}
+		for (const query of ["configs,", "configs.", "(configs)", "configs;"]) {
+			assert.deepEqual(names(query), ["list_configs"], query);
+		}
+		assert.deepEqual(names("LÍMITE"), ["get_límite"]);
+		assert.deepEqual(names("límite!"), ["get_límite"]);
+
+		// Punctuation alone has no tokens, so it matches nothing.
+		for (const query of ["-", ",,,", "/ . -"]) {
+			assert.deepEqual(names(query), [], query);
+		}
 	});
 
 	it("carries domain and readOnly through", () => {

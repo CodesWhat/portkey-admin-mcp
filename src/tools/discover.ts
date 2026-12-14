@@ -43,6 +43,13 @@ const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 50;
 const MAX_SUMMARY_LENGTH = 160;
 
+/**
+ * Query separator: any run of characters that are not Unicode letters or
+ * numbers, so "rate-limit", "configs," and "rate/limit" tokenise like "rate limit".
+ * Tool text is matched as lowercase substrings, and a token holds no separator.
+ */
+const NON_ALPHANUMERIC = /[^\p{L}\p{N}]+/u;
+
 /** Per-field weights. A name hit outranks any combination of the others. */
 const NAME_WEIGHT = 8;
 const TITLE_WEIGHT = 4;
@@ -213,7 +220,7 @@ export function searchTools(
 ) {
 	const tokens = query
 		.toLowerCase()
-		.split(/[\s_]+/)
+		.split(NON_ALPHANUMERIC)
 		.filter((token) => token.length > 0);
 	const matches =
 		tokens.length === 0
