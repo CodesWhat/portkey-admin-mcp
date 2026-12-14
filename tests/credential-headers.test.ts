@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+	assertNoRedactedMarkers,
 	isCredentialHeaderName,
+	isRedactedKey,
 	redactAuditRequestHeaders,
 	redactCredentialHeaders,
 	redactLogHeaders,
@@ -569,5 +571,105 @@ describe("x-portkey-config header", () => {
 			JSON.parse(JSON.parse(audit)["x-portkey-config"] as string),
 			maskedConfig,
 		);
+	});
+
+	it("keeps an array value with nothing to mask as the same array", () => {
+		const ids = ["pc-abc", "pc-def", JSON.stringify({ strategy: "single" })];
+		const result = redactCredentialHeaders({
+			"x-portkey-config": ids,
+		}) as Record<string, unknown>;
+		assert.equal(result["x-portkey-config"], ids);
+		const empty: string[] = [];
+		assert.equal(
+			(redactCredentialHeaders({ "x-portkey-config": empty }) as typeof result)[
+				"x-portkey-config"
+			],
+			empty,
+		);
+	});
+
+	it("leaves a JSON object in any other header alone", () => {
+		const raw = JSON.stringify({ api_key: "kept-1", nested: { token: "k" } });
+		const parsed = { api_key: "kept-2" };
+		assert.deepEqual(
+			redactCredentialHeaders({ "x-custom": raw, "x-other": parsed }),
+			{ "x-custom": raw, "x-other": parsed },
+		);
+		assert.deepEqual(
+			redactCredentialHeaders([
+				["x-custom", raw],
+				{ name: "x-other", value: raw },
+			]),
+			[["x-custom", raw], { name: "x-other", value: raw }],
+		);
+	});
+});
+
+describe("header lists with nothing to mask", () => {
+	it("come back as the same array, entry for entry", () => {
+		const pairs = [
+			["accept", "*/*"],
+			["x-request-id", "r-1", "r-2"],
+		];
+		assert.equal(redactCredentialHeaders(pairs), pairs);
+		const objects = [
+			{ name: "accept", value: "*/*" },
+			{ key: "x-request-id", value: "r-1" },
+		];
+		assert.equal(redactCredentialHeaders(objects), objects);
+		const lone = [["Authorization"], ["Content-Type"]];
+		assert.equal(redactCredentialHeaders(lone), lone);
+	});
+
+	it("keep a list whose names are not strings, even when a key is present", () => {
+		const list = [
+			{ key: 5, value: "Bearer x" },
+			{ name: 7, key: 8, value: "y" },
+			{ key: null, value: "z" },
+		];
+		assert.equal(redactCredentialHeaders(list), list);
+	});
+});
+
+describe("isRedactedKey token words", () => {
+	it("reads an acronym before a capitalised word as two words", () => {
+		for (const key of ["AUTHToken", "APIToken", "XMLToken", "JWTToken"]) {
+			assert.equal(isRedactedKey(key), true, key);
+		}
+	});
+
+	it("reads repeated separators as one", () => {
+		for (const key of [
+			"token__id",
+			"token--count",
+			"token_-limit",
+			"token. url",
+			"max__token",
+			"min--token",
+		]) {
+			assert.equal(isRedactedKey(key), false, key);
+		}
+		for (const key of ["access__token", "auth--token", "token__value"]) {
+			assert.equal(isRedactedKey(key), true, key);
+		}
+	});
+});
+
+describe("assertNoRedactedMarkers", () => {
+	it("names every path, separated by a comma and a space", () => {
+		assert.throws(
+			() => assertNoRedactedMarkers({ a: MASK, b: [MASK] }),
+			(error: Error) => {
+				assert.match(
+					error.message,
+					/^Refusing to send \[REDACTED\] at a, b\[0\]\. /,
+				);
+				return true;
+			},
+		);
+	});
+
+	it("does nothing when there is no marker", () => {
+		assert.doesNotThrow(() => assertNoRedactedMarkers({ a: "real" }));
 	});
 });
