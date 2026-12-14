@@ -872,6 +872,28 @@ describe("filters apply to discover mode", () => {
 		assert.deepEqual([...allowed], ["get_config"]);
 	});
 
+	it("composes domains, both name lists and read-only into one filtered catalog", async () => {
+		const { allowed, client } = await assertMatchesFullMode({
+			PORTKEY_TOOL_DOMAINS: "configs,prompts",
+			PORTKEY_TOOLS:
+				"get_config,list_configs,update_config,get_prompt,list_prompts,delete_prompt,list_virtual_keys",
+			PORTKEY_TOOLS_EXCLUDE: "list_configs",
+			PORTKEY_READ_ONLY: "true",
+		});
+		assert.deepEqual([...allowed].sort(), [
+			"get_config",
+			"get_prompt",
+			"list_prompts",
+		]);
+		for (const query of ["config", "prompt", "list", "virtual", "delete"]) {
+			const { tools, total } = await search(client, query, 50);
+			assert.equal(total, tools.length);
+			for (const hit of tools) {
+				assert.ok(allowed.has(hit.name), `${query} returned ${hit.name}`);
+			}
+		}
+	});
+
 	it("fails closed when the filters leave nothing registered", () => {
 		Object.assign(process.env, {
 			PORTKEY_TOOL_MODE: "discover",
