@@ -243,25 +243,78 @@ function redactPortkeyConfigValue(value: unknown): unknown {
 	return redacted === JSON.stringify(parsed) ? value : redacted;
 }
 
+/** The value of one header, masked when its name says it is a credential. */
+function redactHeaderValue(name: string, value: unknown): unknown {
+	if (isCredentialHeaderName(name)) return REDACTED;
+	if (isPortkeyConfigHeaderName(name)) return redactPortkeyConfigValue(value);
+	return value;
+}
+
 /**
- * Masks the values of credential-named headers in a header map and leaves every
- * other header, and the original spelling of every name, as it was. An inline
- * JSON `x-portkey-config` is masked inside. Unlike `redactCredentials`, which
- * masks every value under a `headers` key, this is for logs, where
- * Content-Type and trace headers are worth reading. A value that isn't a plain
- * object comes back unchanged.
+ * One entry of a header list: a `[name, value]` pair, or a `{ name, value }` or
+ * `{ key, value }` object. Anything else comes back as it was.
  */
-export function redactCredentialHeaders(headers: unknown): unknown {
+function redactHeaderListEntry(entry: unknown): unknown {
+	if (Array.isArray(entry)) {
+		const [name, ...values] = entry as unknown[];
+		if (typeof name !== "string" || values.length === 0) return entry;
+		if (isCredentialHeaderName(name)) {
+			return [name, ...values.map(() => REDACTED)];
+		}
+		const first = redactHeaderValue(name, values[0]);
+		return first === values[0] ? entry : [name, first, ...values.slice(1)];
+	}
+	if (!isPlainObject(entry) || !Object.hasOwn(entry, "value")) return entry;
+	const name =
+		typeof entry.name === "string"
+			? entry.name
+			: typeof entry.key === "string"
+				? entry.key
+				: undefined;
+	if (name === undefined) return entry;
+	const value = redactHeaderValue(name, entry.value);
+	return value === entry.value ? entry : { ...entry, value };
+}
+
+function redactHeaderStructure(headers: unknown): unknown {
+	if (Array.isArray(headers)) {
+		const redacted = headers.map(redactHeaderListEntry);
+		return redacted.every((item, index) => item === headers[index])
+			? headers
+			: redacted;
+	}
 	if (!isPlainObject(headers)) return headers;
 	return Object.fromEntries(
-		Object.entries(headers).map(([name, value]) => {
-			if (isCredentialHeaderName(name)) return [name, REDACTED];
-			if (isPortkeyConfigHeaderName(name)) {
-				return [name, redactPortkeyConfigValue(value)];
-			}
-			return [name, value];
-		}),
+		Object.entries(headers).map(([name, value]) => [
+			name,
+			redactHeaderValue(name, value),
+		]),
 	);
+}
+
+/**
+ * Masks the values of credential-named headers and leaves every other header,
+ * and the original spelling of every name, as it was. An inline JSON
+ * `x-portkey-config` is masked inside. Unlike `redactCredentials`, which masks
+ * every value under a `headers` key, this is for logs, where Content-Type and
+ * trace headers are worth reading.
+ *
+ * Handles a header map, an array of `[name, value]` pairs, an array of
+ * `{ name, value }` or `{ key, value }` objects, and a JSON string of any of
+ * those (a string comes back as the same string when there was nothing to
+ * mask). Any other shape comes back unchanged.
+ */
+export function redactCredentialHeaders(headers: unknown): unknown {
+	if (typeof headers !== "string") return redactHeaderStructure(headers);
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(headers);
+	} catch {
+		return headers;
+	}
+	if (!Array.isArray(parsed) && !isPlainObject(parsed)) return headers;
+	const redacted = JSON.stringify(redactHeaderStructure(parsed));
+	return redacted === JSON.stringify(parsed) ? headers : redacted;
 }
 
 /** Keys that hold a header map in a gateway log. */
@@ -273,7 +326,8 @@ function isLogHeaderMapKey(key: string): boolean {
 /**
  * Masks credential-named headers everywhere in a gateway log: `request`,
  * `response`, the debug snapshots, and any other `headers` or `portkeyHeaders`
- * map. Every `body` is left alone, whatever it holds.
+ * value, whether it is a map, a JSON string, or a list of pairs or name/value
+ * objects. Every `body` is left alone, whatever it holds.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	if (Array.isArray(log)) return log.map(redactLogHeaders);
@@ -281,7 +335,12 @@ export function redactLogHeaders(log: unknown): unknown {
 	return Object.fromEntries(
 		Object.entries(log).map(([key, value]) => {
 			if (key === "body") return [key, value];
-			if (isLogHeaderMapKey(key) && isPlainObject(value)) {
+			if (
+				isLogHeaderMapKey(key) &&
+				(typeof value === "string" ||
+					Array.isArray(value) ||
+					isPlainObject(value))
+			) {
 				return [key, redactCredentialHeaders(value)];
 			}
 			return [key, redactLogHeaders(value)];
@@ -291,21 +350,13 @@ export function redactLogHeaders(log: unknown): unknown {
 
 /**
  * Masks credential-named headers in an audit record's `request_headers`, which
- * Portkey returns as a JSON string. A string that doesn't parse to an object,
- * or that holds no credential header, comes back exactly as it was. A header
- * map that arrives already parsed is masked as is.
+ * Portkey returns as a JSON string of a header map, or of a list of pairs or
+ * name/value objects. A string that doesn't parse to one of those, or that
+ * holds nothing to mask, comes back exactly as it was. A header collection that
+ * arrives already parsed is masked as is.
  */
 export function redactAuditRequestHeaders(raw: unknown): unknown {
-	if (typeof raw !== "string") return redactCredentialHeaders(raw);
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return raw;
-	}
-	if (!isPlainObject(parsed)) return raw;
-	const redacted = JSON.stringify(redactCredentialHeaders(parsed));
-	return redacted === JSON.stringify(parsed) ? raw : redacted;
+	return redactCredentialHeaders(raw);
 }
 
 /**
