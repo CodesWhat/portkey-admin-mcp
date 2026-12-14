@@ -20,6 +20,10 @@ release until that reference and the release notes say so.
 
 - A list result over `PORTKEY_MAX_TOOL_RESULT_BYTES` now returns a truncated page instead of an error. The result is a list when its payload is a top-level array or an object with exactly one array field (any name on a `list_*` tool, `data`, `items` or `results` elsewhere). The server keeps the largest prefix of items that fits, leaves every other field as it was so the output schema still matches, and adds a second text block (also set as `_meta["portkey/truncated"]`) with `truncated`, `returned`, `available`, the upstream `total` when there is one, `reason` and `continuation`. For tools with `page_size` and `current_page` (zero-based), `continuation` is the `{ page_size, current_page }` whose call starts at the next unseen item; for the rest it says to narrow the filters. A call with `current_page` above 0 and no `page_size` also gets the narrow-the-filters sentence, with a note that the page size isn't known, because the upstream default page size differs by endpoint and the first item's offset can't be worked out from it. `list_configs` gets that sentence, because Portkey ignores paging for configs. Results that aren't lists, and lists whose first item alone is over the cap, still return the error. A warning is logged with the tool name and the two counts. There is no opt-out.
 
+### Tests
+
+- Property tests (fast-check, fixed seed) for the paged list previews: the list shapes `findListPayload` accepts and rejects, `takeListItems` cutting only the list without touching the input, `nextPageFor` across the safe-integer range, the largest-prefix-that-fits rule and notice fields through a registered tool, and a walk that follows the continuation hints from any starting page with no gap or repeat.
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.
