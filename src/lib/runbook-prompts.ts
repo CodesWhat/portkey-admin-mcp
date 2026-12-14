@@ -17,7 +17,18 @@ const UNTRUSTED_ARGS_NOTE =
 const ISO_FORMAT_NOTE =
 	"Analytics tools require time_of_generation_min and time_of_generation_max as ISO 8601 UTC timestamps, for example 2026-01-31T00:00:00Z.";
 
-const singleLine = z.string().regex(/^[^\r\n]+$/, "must be a single line");
+// Free text lands inside the prompt, so it can't hold anything that starts a new
+// line or hides text: C0/C1 controls (\p{Cc}: CR, LF, VT, FF, NEL, tab), the
+// Unicode line and paragraph separators (\p{Zl}, \p{Zp}) and every format
+// character (\p{Cf}). That covers bidi overrides and isolates, zero-width
+// characters and tag characters. This is a time range, not a name, so a
+// zero-width joiner has no legitimate use in it and all of \p{Cf} goes.
+const singleLine = z
+	.string()
+	.regex(
+		/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u,
+		"must be a single line of plain text",
+	);
 
 const idOrSlug = z
 	.string()
