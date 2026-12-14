@@ -3,10 +3,12 @@
  *
  * Each prompt renders a single user message that walks an agent through a fixed
  * sequence of existing MCP tools. Every tool name written here must exist in the
- * tool registry, and each runbook lists the tools its text can name in `tools`.
- * A runbook is only registered when every one of them is registered on the
- * server, so a read-only, domain-limited or name-filtered server never offers a
- * walkthrough it can't finish. tests/prompts-runbooks.test.ts and
+ * tool registry. Each runbook lists the tools its text can name: the
+ * `requiredTools` it can't do without and the `optionalTools` that only serve
+ * one step. A runbook is registered when every required tool is registered on
+ * the server. A step whose optional tool is missing is left out of the rendered
+ * text and the remaining steps are renumbered, so the text never names a tool
+ * the server doesn't have. tests/prompts-runbooks.test.ts and
  * tests/property-runbooks.test.ts enforce both.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -20,6 +22,16 @@ const UNTRUSTED_ARGS_NOTE =
 
 const ISO_FORMAT_NOTE =
 	"Analytics tools require time_of_generation_min and time_of_generation_max as ISO 8601 UTC timestamps, for example 2026-01-31T00:00:00Z.";
+
+/** Whether a tool is registered on the server the prompt is rendered for. */
+type HasTool = (tool: string) => boolean;
+
+/** Number the steps that are present, so a skipped step leaves no gap. */
+function numberSteps(steps: ReadonlyArray<string | undefined>): string[] {
+	return steps
+		.filter((step): step is string => step !== undefined)
+		.map((step, index) => `${index + 1}. ${step}`);
+}
 
 // Free text lands inside the prompt, so it can't hold anything that starts a new
 // line or hides text: C0/C1 controls (\p{Cc}: CR, LF, VT, FF, NEL, tab), the
@@ -83,8 +95,12 @@ const investigateErrorsArgs = z.object({
 
 function renderRotateApiKeyRunbook(
 	args: z.output<typeof rotateApiKeyArgs>,
+	has: HasTool,
 ): string {
 	const { api_key_id, workspace_id } = args;
+	// The usage check is the optional part: without get_request_analytics the
+	// runbook still confirms, rotates and verifies the key.
+	const checksUsage = has("get_request_analytics");
 	return [
 		`Run the API key rotation runbook for API key ${api_key_id}.`,
 		workspace_id ? `Workspace: ${workspace_id}` : undefined,
@@ -92,21 +108,35 @@ function renderRotateApiKeyRunbook(
 		DOMAIN_SUBSET_NOTE,
 		"",
 		"Steps, in order:",
-		`1. Call get_api_key with id ${api_key_id}. Confirm it is the key the user means, then record its type, workspace or user scope, scopes, limits, expiry and last rotation time. Stop and ask if it does not match.`,
-		"2. Check recent usage so you know who will be affected. Call get_request_analytics with api_key_ids set to the key id and a time range (default: the last 7 days). " +
-			ISO_FORMAT_NOTE +
-			(workspace_id
-				? ` Pass workspace_slug ${workspace_id} if it is a slug; otherwise look the slug up with get_workspace.`
-				: "") +
-			" If you need to see who sends the traffic, get_user_requests_analytics gives per-user request counts for the same range.",
-		"3. Confirm with the user before rotating. State the key id, the traffic you found, and the transition window you plan to use.",
-		"4. Call rotate_api_key with id " +
-			api_key_id +
-			". key_transition_period_ms is optional; when set it must be at least 1,800,000 (30 minutes). The previous secret stays valid until key_transition_expires_at in the response, so read that value back to the user.",
-		`5. Call get_api_key with id ${api_key_id} again and verify the key still has the same scopes, limits and expiry, and that the rotation time changed.`,
-		"6. Tell the user to update every consumer of the key before key_transition_expires_at, because the old secret stops working after that time. The new key is returned only once and is visible in this transcript. Do not repeat either secret in your summary and do not write them to logs or files.",
+		...numberSteps([
+			`Call get_api_key with id ${api_key_id}. Confirm it is the key the user means, then record its type, workspace or user scope, scopes, limits, expiry and last rotation time. Stop and ask if it does not match.`,
+			checksUsage
+				? "Check recent usage so you know who will be affected. Call get_request_analytics with api_key_ids set to the key id and a time range (default: the last 7 days). " +
+					ISO_FORMAT_NOTE +
+					(workspace_id
+						? ` Pass workspace_slug ${workspace_id} if it is a slug${
+								has("get_workspace")
+									? "; otherwise look the slug up with get_workspace."
+									: "."
+							}`
+						: "") +
+					(has("get_user_requests_analytics")
+						? " If you need to see who sends the traffic, get_user_requests_analytics gives per-user request counts for the same range."
+						: "")
+				: undefined,
+			checksUsage
+				? "Confirm with the user before rotating. State the key id, the traffic you found, and the transition window you plan to use."
+				: "Confirm with the user before rotating. State the key id and the transition window you plan to use.",
+			"Call rotate_api_key with id " +
+				api_key_id +
+				". key_transition_period_ms is optional; when set it must be at least 1,800,000 (30 minutes). The previous secret stays valid until key_transition_expires_at in the response, so read that value back to the user.",
+			`Call get_api_key with id ${api_key_id} again and verify the key still has the same scopes, limits and expiry, and that the rotation time changed.`,
+			"Tell the user to update every consumer of the key before key_transition_expires_at, because the old secret stops working after that time. The new key is returned only once and is visible in this transcript. Do not repeat either secret in your summary and do not write them to logs or files.",
+		]),
 		"",
-		"Finish with a short summary: key id, usage seen, the transition expiry, and the consumers the user still has to update.",
+		checksUsage
+			? "Finish with a short summary: key id, usage seen, the transition expiry, and the consumers the user still has to update."
+			: "Finish with a short summary: key id, the transition expiry, and the consumers the user still has to update.",
 	]
 		.filter((line): line is string => line !== undefined)
 		.join("\n");
@@ -114,8 +144,11 @@ function renderRotateApiKeyRunbook(
 
 function renderAuditWorkspaceRunbook(
 	args: z.output<typeof auditWorkspaceArgs>,
+	has: HasTool,
 ): string {
 	const { workspace_id } = args;
+	// The audit log is Enterprise-only, so the audit stands without it.
+	const readsAuditLog = has("list_audit_logs");
 	return [
 		`Run the read-only workspace audit runbook for workspace ${workspace_id}.`,
 		UNTRUSTED_ARGS_NOTE,
@@ -124,30 +157,67 @@ function renderAuditWorkspaceRunbook(
 		"This runbook is read-only. Do not call any tool that creates, updates, deletes, rotates, removes or otherwise changes anything, even if a finding has an obvious fix. Report the fix as a recommendation instead.",
 		"",
 		"Steps, in order:",
-		`1. Call get_workspace for ${workspace_id} and note its name, slug and defaults.`,
-		`2. Call list_workspace_members with workspace_id ${workspace_id}. Record each member and role.`,
-		`3. Call list_api_keys with workspace_id ${workspace_id}. Record scopes, limits, expiry, status and last rotation for each key.`,
-		`4. Call list_virtual_keys. It has no workspace filter, so keep only the entries that belong to ${workspace_id}. Record status, usage limits and rate limits.`,
-		`5. Call list_usage_limits and list_rate_limits with workspace_id ${workspace_id}.`,
-		`6. Call list_configs and list_guardrails, scoping both to workspace_id ${workspace_id} where the tool accepts it.`,
-		`7. Call list_audit_logs with workspace_id ${workspace_id} and start_time and end_time covering the last 30 days. It is Enterprise-only; if it returns a permissions error, note that and continue.`,
+		...numberSteps([
+			`Call get_workspace for ${workspace_id} and note its name, slug and defaults.`,
+			`Call list_workspace_members with workspace_id ${workspace_id}. Record each member and role.`,
+			`Call list_api_keys with workspace_id ${workspace_id}. Record scopes, limits, expiry, status and last rotation for each key.`,
+			`Call list_virtual_keys. It has no workspace filter, so keep only the entries that belong to ${workspace_id}. Record status, usage limits and rate limits.`,
+			`Call list_usage_limits and list_rate_limits with workspace_id ${workspace_id}.`,
+			`Call list_configs and list_guardrails, scoping both to workspace_id ${workspace_id} where the tool accepts it.`,
+			readsAuditLog
+				? `Call list_audit_logs with workspace_id ${workspace_id} and start_time and end_time covering the last 30 days. It is Enterprise-only; if it returns a permissions error, note that and continue.`
+				: undefined,
+		]),
 		"",
 		"Write a findings report with these sections, citing the object ids you saw:",
 		"- Over-privileged members: owners or admins who do not need that role.",
 		"- Keys without limits or expiry: API keys and virtual keys with no usage limit, rate limit or expiry.",
 		"- Unused keys: keys with no recent activity or no recent rotation, as far as the data shows.",
 		"- Missing guardrails: no guardrails, or configs that use none.",
-		"- Recent changes: notable create, update and delete events from the audit log.",
+		readsAuditLog
+			? "- Recent changes: notable create, update and delete events from the audit log."
+			: undefined,
 		"Mark anything you could not check, and why, as unverified.",
-	].join("\n");
+	]
+		.filter((line): line is string => line !== undefined)
+		.join("\n");
 }
 
 function renderInvestigateErrorsRunbook(
 	args: z.output<typeof investigateErrorsArgs>,
+	has: HasTool,
 ): string {
 	const { time_range, workspace_id, provider, model } = args;
 	const providerModel =
 		provider && model ? `${provider}__${model}` : (provider ?? model);
+	// The error analytics are the core. Localising by provider and model, reading
+	// one log and looking a workspace slug up each need their own tool.
+	const groupTools = [
+		has("get_analytics_group_providers")
+			? "get_analytics_group_providers"
+			: undefined,
+		has("get_analytics_group_models")
+			? "get_analytics_group_models"
+			: undefined,
+	].filter((tool): tool is string => tool !== undefined);
+	const localises = groupTools.length > 0;
+	const localiseStep = localises
+		? `Localise the problem with ${groupTools.join(" and ")} over the same range. Compare each ${
+				groupTools.length === 2
+					? "provider and model's"
+					: has("get_analytics_group_providers")
+						? "provider's"
+						: "model's"
+			} error share against its traffic.${
+				has("get_analytics_group_providers")
+					? ` get_analytics_group_providers is Enterprise-gated; if it fails, say so and ${
+							has("get_analytics_group_models")
+								? "continue with models."
+								: "continue."
+						}`
+					: ""
+			}`
+		: undefined;
 	return [
 		"Run the error investigation runbook.",
 		`Time range: ${time_range ?? "last 24 hours (default)"}`,
@@ -160,21 +230,33 @@ function renderInvestigateErrorsRunbook(
 		"This runbook is read-only. Do not change any Portkey object.",
 		"",
 		"Steps, in order:",
-		"1. Turn the time range into time_of_generation_min and time_of_generation_max. " +
-			ISO_FORMAT_NOTE +
-			" If the time range is missing or vague, use the last 24 hours ending now.",
-		"2. Call get_error_rate_analytics, get_error_status_codes_analytics and get_error_stacks_analytics with that range. Pass the same filters to each call" +
-			(workspace_id
-				? `, including workspace_slug ${workspace_id} (look the slug up with get_workspace if this is a UUID)`
-				: "") +
-			(providerModel
-				? `, and provider_models [${JSON.stringify(providerModel)}] (provider__model, two underscores; if only one of provider or model is known, find the exact pair in step 3 first)`
-				: "") +
-			". Note the overall error rate, which status codes dominate, and when the errors started.",
-		"3. Localise the problem with get_analytics_group_providers and get_analytics_group_models over the same range. Compare each provider and model's error share against its traffic. get_analytics_group_providers is Enterprise-gated; if it fails, say so and continue with models.",
-		"4. If the user gave you a failing request id, or one appeared in earlier results, call get_log with that log_id and read the error, status and provider fields. No tool here lists logs, so do not guess ids. If you have no id, say so and skip this step.",
-		"5. Summarise the likely causes (for example provider outage, rate limiting, bad credentials, invalid requests, config or guardrail rejections), what evidence supports each, and what you could not rule out.",
-		"6. Recommend next actions in priority order. Describe any change as a suggestion for the user to approve; do not make changes yourself.",
+		...numberSteps([
+			"Turn the time range into time_of_generation_min and time_of_generation_max. " +
+				ISO_FORMAT_NOTE +
+				" If the time range is missing or vague, use the last 24 hours ending now.",
+			"Call get_error_rate_analytics, get_error_status_codes_analytics and get_error_stacks_analytics with that range. Pass the same filters to each call" +
+				(workspace_id
+					? `, including workspace_slug ${workspace_id}${
+							has("get_workspace")
+								? " (look the slug up with get_workspace if this is a UUID)"
+								: ""
+						}`
+					: "") +
+				(providerModel
+					? `, and provider_models [${JSON.stringify(providerModel)}] (provider__model, two underscores${
+							localises
+								? "; if only one of provider or model is known, find the exact pair in step 3 first"
+								: ""
+						})`
+					: "") +
+				". Note the overall error rate, which status codes dominate, and when the errors started.",
+			localiseStep,
+			has("get_log")
+				? "If the user gave you a failing request id, or one appeared in earlier results, call get_log with that log_id and read the error, status and provider fields. No tool here lists logs, so do not guess ids. If you have no id, say so and skip this step."
+				: undefined,
+			"Summarise the likely causes (for example provider outage, rate limiting, bad credentials, invalid requests, config or guardrail rejections), what evidence supports each, and what you could not rule out.",
+			"Recommend next actions in priority order. Describe any change as a suggestion for the user to approve; do not make changes yourself.",
+		]),
 	]
 		.filter((line): line is string => line !== undefined)
 		.join("\n");
@@ -186,14 +268,19 @@ export interface RunbookDefinition {
 	description: string;
 	/** Description of the rendered prompt result. */
 	resultDescription: string;
+	/** Tools the runbook can't do without. It is registered only when all are. */
+	requiredTools: readonly string[];
 	/**
-	 * Every tool the rendered text can name, across all argument combinations.
-	 * The runbook is only registered when all of them are registered.
+	 * Tools that each serve one step. The rendered text names one only when it
+	 * is registered, and leaves its step out otherwise.
 	 */
-	tools: readonly string[];
+	optionalTools: readonly string[];
 	argsSchema: z.ZodObject<z.ZodRawShape>;
-	/** Parse the raw arguments with `argsSchema`, then render the prompt text. */
-	render: (rawArgs: unknown) => string;
+	/**
+	 * Parse the raw arguments with `argsSchema`, then render the prompt text for a
+	 * server that registers `availableTools`. Without it every tool is available.
+	 */
+	render: (rawArgs: unknown, availableTools?: ReadonlySet<string>) => string;
 }
 
 function defineRunbook<Schema extends z.ZodObject<z.ZodRawShape>>(definition: {
@@ -201,14 +288,19 @@ function defineRunbook<Schema extends z.ZodObject<z.ZodRawShape>>(definition: {
 	title: string;
 	description: string;
 	resultDescription: string;
-	tools: readonly string[];
+	requiredTools: readonly string[];
+	optionalTools: readonly string[];
 	argsSchema: Schema;
-	render: (args: z.output<Schema>) => string;
+	render: (args: z.output<Schema>, has: HasTool) => string;
 }): RunbookDefinition {
 	const { render, ...rest } = definition;
 	return {
 		...rest,
-		render: (rawArgs) => render(definition.argsSchema.parse(rawArgs)),
+		render: (rawArgs, availableTools) =>
+			render(
+				definition.argsSchema.parse(rawArgs),
+				availableTools ? (tool) => availableTools.has(tool) : () => true,
+			),
 	};
 }
 
@@ -219,12 +311,11 @@ export const RUNBOOKS: readonly RunbookDefinition[] = [
 		description:
 			"Walk through rotating one Portkey API key: confirm it, check usage, rotate, verify, and hand off consumer updates.",
 		resultDescription: "Rotate a Portkey API key safely",
-		tools: [
-			"get_api_key",
+		requiredTools: ["get_api_key", "rotate_api_key"],
+		optionalTools: [
 			"get_request_analytics",
 			"get_user_requests_analytics",
 			"get_workspace",
-			"rotate_api_key",
 		],
 		argsSchema: rotateApiKeyArgs,
 		render: renderRotateApiKeyRunbook,
@@ -235,10 +326,9 @@ export const RUNBOOKS: readonly RunbookDefinition[] = [
 		description:
 			"Read-only audit of one Portkey workspace: members, keys, limits, configs, guardrails and audit logs, ending in a findings report.",
 		resultDescription: "Audit a Portkey workspace without changing it",
-		tools: [
+		requiredTools: [
 			"get_workspace",
 			"list_api_keys",
-			"list_audit_logs",
 			"list_configs",
 			"list_guardrails",
 			"list_rate_limits",
@@ -246,6 +336,7 @@ export const RUNBOOKS: readonly RunbookDefinition[] = [
 			"list_virtual_keys",
 			"list_workspace_members",
 		],
+		optionalTools: ["list_audit_logs"],
 		argsSchema: auditWorkspaceArgs,
 		render: renderAuditWorkspaceRunbook,
 	}),
@@ -255,12 +346,14 @@ export const RUNBOOKS: readonly RunbookDefinition[] = [
 		description:
 			"Investigate a rise in gateway errors: error rate, status codes and stacks, then localise by provider and model and summarise causes.",
 		resultDescription: "Investigate Portkey gateway errors",
-		tools: [
-			"get_analytics_group_models",
-			"get_analytics_group_providers",
+		requiredTools: [
 			"get_error_rate_analytics",
 			"get_error_stacks_analytics",
 			"get_error_status_codes_analytics",
+		],
+		optionalTools: [
+			"get_analytics_group_models",
+			"get_analytics_group_providers",
 			"get_log",
 			"get_workspace",
 		],
@@ -269,19 +362,20 @@ export const RUNBOOKS: readonly RunbookDefinition[] = [
 	}),
 ];
 
-/** The runbooks whose tools are all in `availableTools`. */
+/** The runbooks whose required tools are all in `availableTools`. */
 export function availableRunbooks(
 	availableTools: ReadonlySet<string>,
 ): RunbookDefinition[] {
 	return RUNBOOKS.filter((runbook) =>
-		runbook.tools.every((tool) => availableTools.has(tool)),
+		runbook.requiredTools.every((tool) => availableTools.has(tool)),
 	);
 }
 
 /**
- * Register each runbook whose tools are all in `availableTools`, the names of
- * the tools actually registered on the server after the domain, read-only and
- * name filters. Call it after the tools are registered.
+ * Register each runbook whose required tools are all in `availableTools`, the
+ * names of the tools actually registered on the server after the domain,
+ * read-only and name filters. Each one renders without the steps whose optional
+ * tools are missing. Call it after the tools are registered.
  */
 export function registerRunbookPrompts(
 	server: McpServer,
@@ -300,7 +394,10 @@ export function registerRunbookPrompts(
 				messages: [
 					{
 						role: "user",
-						content: { type: "text", text: runbook.render(args) },
+						content: {
+							type: "text",
+							text: runbook.render(args, availableTools),
+						},
 					},
 				],
 			}),

@@ -24,10 +24,11 @@ import { TOOL_DOMAIN_NAMES, type ToolDomain } from "../src/tools/index.js";
 // - an accepted argument never adds a line to the rendered prompt and appears
 //   verbatim exactly where the template puts it, and a rejected one never
 //   renders;
-// - every tool a runbook names is registered, and is read-only when read-only
-//   mode is on;
+// - every tool a rendered runbook names is registered, and is read-only when
+//   read-only mode is on, and a step whose optional tool is missing is left out
+//   with the numbering still consecutive;
 // - over random domain subsets and read-only on or off, a runbook is registered
-//   if and only if every tool it names is registered.
+//   if and only if every one of its required tools is registered.
 //
 // The seed is fixed so CI is deterministic. A failing property prints the seed,
 // the shrunk counterexample and its path. Replay it with
@@ -50,6 +51,37 @@ const UUID_MAX = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 
 // Argument names that share a verb prefix with a tool but are not tools.
 const NON_TOOL_TOKENS = new Set(["start_time", "end_time"]);
+
+// The tools each runbook can't do without, written out here and not read from
+// the code under test, so moving a tool between required and optional fails the
+// registration property.
+const REQUIRED_TOOLS: Record<string, readonly string[]> = {
+	rotate_api_key_runbook: ["get_api_key", "rotate_api_key"],
+	audit_workspace_runbook: [
+		"get_workspace",
+		"list_api_keys",
+		"list_configs",
+		"list_guardrails",
+		"list_rate_limits",
+		"list_usage_limits",
+		"list_virtual_keys",
+		"list_workspace_members",
+	],
+	investigate_errors_runbook: [
+		"get_error_rate_analytics",
+		"get_error_stacks_analytics",
+		"get_error_status_codes_analytics",
+	],
+};
+
+// Optional tools that sit inside another optional tool's step, so they are only
+// named when that one is registered too.
+const OPTIONAL_NEEDS: Record<string, Record<string, string>> = {
+	rotate_api_key_runbook: {
+		get_user_requests_analytics: "get_request_analytics",
+		get_workspace: "get_request_analytics",
+	},
+};
 
 type Args = Record<string, string>;
 
@@ -705,8 +737,8 @@ function configurations(): fc.Arbitrary<{
 }
 
 // The tools a server with these domains and read-only setting should register,
-// worked out from the per-domain catalogs, and the runbooks whose templates
-// name only those tools.
+// worked out from the per-domain catalogs, and the runbooks whose required
+// tools are all among them.
 function referenceRegistered(
 	domains: readonly ToolDomain[],
 	readOnly: boolean,
@@ -720,7 +752,7 @@ function referenceRegistered(
 		}
 	}
 	const runbooks = RUNBOOKS.map((runbook) => runbook.name).filter((name) =>
-		[...(mentionedAtMax.get(name) ?? [])].every((tool) => tools.has(tool)),
+		(REQUIRED_TOOLS[name] ?? []).every((tool) => tools.has(tool)),
 	);
 	return { tools, runbooks };
 }
@@ -866,7 +898,20 @@ describe("runbook tool references", () => {
 		it(`${runbook.name}: every named tool is declared, and the declaration is complete`, () => {
 			const accepted = ACCEPTED_ARGS[runbook.name];
 			assert.ok(accepted);
-			const declared = new Set(runbook.tools);
+			const declared = new Set([
+				...runbook.requiredTools,
+				...runbook.optionalTools,
+			]);
+			assert.deepEqual(
+				[...runbook.requiredTools].sort(),
+				[...(REQUIRED_TOOLS[runbook.name] ?? [])].sort(),
+			);
+			for (const tool of runbook.requiredTools) {
+				assert.ok(
+					!runbook.optionalTools.includes(tool),
+					`${tool} is both required and optional`,
+				);
+			}
 			fc.assert(
 				fc.property(accepted, (args) => {
 					for (const tool of mentionedTools(runbook.render(args))) {
@@ -883,6 +928,37 @@ describe("runbook tool references", () => {
 			for (const tool of declared) {
 				assert.ok(fullCatalog.has(tool), `${tool} exists in the catalog`);
 			}
+		});
+
+		it(`${runbook.name}: text names only registered tools, drops the steps of missing optional tools and stays numbered`, () => {
+			const maxArgs = MAX_ARGS[runbook.name] ?? {};
+			const dependsOn = OPTIONAL_NEEDS[runbook.name] ?? {};
+			fc.assert(
+				fc.property(fc.subarray([...runbook.optionalTools]), (present) => {
+					const available = new Set([...runbook.requiredTools, ...present]);
+					const text = runbook.render(maxArgs, available);
+					const named = mentionedTools(text);
+					for (const tool of named) {
+						assert.ok(available.has(tool), `${tool} is named but missing`);
+					}
+					// An optional tool that is registered is still used, unless the
+					// step it sits in needs another optional tool that is missing.
+					for (const tool of present) {
+						const needed = dependsOn[tool];
+						if (needed === undefined || available.has(needed)) {
+							assert.ok(named.has(tool), `${tool} is registered but unused`);
+						}
+					}
+					const numbers = [...text.matchAll(/^(\d+)\. /gm)].map((match) =>
+						Number(match[1]),
+					);
+					assert.ok(numbers.length > 0);
+					assert.deepEqual(
+						numbers,
+						numbers.map((_, index) => index + 1),
+					);
+				}),
+			);
 		});
 	}
 
@@ -940,7 +1016,7 @@ describe("runbook registration", () => {
 		}
 	});
 
-	it("registers a runbook if and only if every tool it names is registered", async () => {
+	it("registers a runbook if and only if every one of its required tools is registered", async () => {
 		await fc.assert(
 			fc.asyncProperty(configurations(), async ({ domains, readOnly }) => {
 				const view = await inspectServer({ toolDomains: domains, readOnly });

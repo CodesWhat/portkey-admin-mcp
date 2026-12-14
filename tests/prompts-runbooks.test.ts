@@ -256,7 +256,7 @@ describe("runbook prompts", () => {
 		});
 	});
 
-	it("lists a runbook only when every tool it calls is registered", async () => {
+	it("lists a runbook when its required tools are registered, whatever optional tools are missing", async () => {
 		const listed = async (options: CreateMcpServerOptions) => {
 			let names: string[] = [];
 			await withConnectedServer(async (client) => {
@@ -274,13 +274,97 @@ describe("runbook prompts", () => {
 		]);
 		assert.deepEqual(await listed({}), [...RUNBOOKS].sort());
 
-		// A domain subset hides every runbook that needs a tool outside it.
+		// A domain subset hides every runbook whose required tools fall outside it.
+		// The optional tools outside it only cost a runbook its optional steps.
 		assert.deepEqual(
 			await listed({ toolDomains: ["keys", "analytics", "workspaces"] }),
-			["rotate_api_key_runbook"],
+			["investigate_errors_runbook", "rotate_api_key_runbook"],
 		);
-		assert.deepEqual(await listed({ toolDomains: ["keys"] }), []);
+		assert.deepEqual(await listed({ toolDomains: ["keys"] }), [
+			"rotate_api_key_runbook",
+		]);
+		assert.deepEqual(await listed({ toolDomains: ["analytics"] }), [
+			"investigate_errors_runbook",
+		]);
 		assert.deepEqual(await listed({ toolDomains: ["prompts"] }), []);
+	});
+
+	it("lists the investigate runbook under analytics only, naming no tool outside that domain", async () => {
+		let allTools: ToolInfo[] = [];
+		await withConnectedServer(async (client) => {
+			allTools = await listAllTools(client);
+		});
+		let analyticsTools = new Set<string>();
+		await withConnectedServer(
+			async (client) => {
+				analyticsTools = new Set(
+					(await listAllTools(client)).map((tool) => tool.name),
+				);
+			},
+			{ toolDomains: ["analytics"] },
+		);
+		assert.ok(analyticsTools.has("get_error_rate_analytics"));
+		assert.ok(!analyticsTools.has("get_log"));
+		assert.ok(!analyticsTools.has("get_workspace"));
+
+		await withConnectedServer(
+			async (client) => {
+				const prompts = (await client.listPrompts()).prompts.map(
+					(prompt) => prompt.name,
+				);
+				assert.ok(prompts.includes("investigate_errors_runbook"));
+				assert.ok(!prompts.includes("rotate_api_key_runbook"));
+				assert.ok(!prompts.includes("audit_workspace_runbook"));
+
+				const text = await renderText(
+					client,
+					"investigate_errors_runbook",
+					VALID_ARGS.investigate_errors_runbook,
+				);
+				const mentioned = mentionedToolNames(text, allTools);
+				assert.ok(mentioned.length > 0);
+				for (const tool of mentioned) {
+					assert.ok(analyticsTools.has(tool), `text names ${tool}`);
+				}
+				assert.doesNotMatch(text, /get_log\b/);
+				assert.doesNotMatch(text, /get_workspace\b/);
+			},
+			{ toolDomains: ["analytics"] },
+		);
+	});
+
+	it("leaves out the step of a missing optional tool and keeps the numbering consecutive", async () => {
+		await withConnectedServer(
+			async (client) => {
+				const text = await renderText(
+					client,
+					"investigate_errors_runbook",
+					VALID_ARGS.investigate_errors_runbook,
+				);
+				const numbers = [...text.matchAll(/^(\d+)\. /gm)].map((match) =>
+					Number(match[1]),
+				);
+				assert.deepEqual(
+					numbers,
+					numbers.map((_, index) => index + 1),
+				);
+				assert.equal(numbers.length, 5);
+				assert.match(text, /get_analytics_group_providers/);
+				assert.doesNotMatch(text, /No tool here lists logs/);
+			},
+			{ toolDomains: ["analytics"] },
+		);
+		await withConnectedServer(async (client) => {
+			const text = await renderText(
+				client,
+				"investigate_errors_runbook",
+				VALID_ARGS.investigate_errors_runbook,
+			);
+			const numbers = [...text.matchAll(/^(\d+)\. /gm)].map((match) =>
+				Number(match[1]),
+			);
+			assert.deepEqual(numbers, [1, 2, 3, 4, 5, 6]);
+		});
 	});
 
 	it("only mentions tools that exist in the registry", async () => {
