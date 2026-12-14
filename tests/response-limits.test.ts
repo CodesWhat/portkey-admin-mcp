@@ -814,4 +814,11 @@ describe("omitLogBodies", () => {
 			},
 		);
 	});
+
+	it("counts a body JSON can't serialise as the 4-byte null", () => {
+		assert.deepEqual(
+			omitLogBodies({ request: { body: () => "not json", url: "/x" } }),
+			{ request: { body: { omitted: true, bytes: 4 }, url: "/x" } },
+		);
+	});
 });
