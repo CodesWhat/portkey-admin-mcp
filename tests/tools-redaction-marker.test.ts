@@ -368,6 +368,50 @@ describe("integration writes reject the redaction marker", () => {
 			["aws_secret_access_key"],
 		);
 	});
+
+	it("update_integration_models rejects a masked custom header", async () => {
+		await assertRejectedBeforeNetwork(
+			() =>
+				integrationTool("update_integration_models")({
+					slug: "openai",
+					models: [
+						{
+							slug: "gpt-4o",
+							enabled: true,
+							configurations: { custom_headers: { Authorization: REDACTED } },
+						},
+					],
+				}),
+			["models[0].configurations.custom_headers.Authorization"],
+		);
+	});
+
+	it("list_integration_models masks custom header credentials", async () => {
+		getResponse = {
+			object: "list",
+			total: 1,
+			data: [
+				{
+					id: "m-1",
+					slug: "gpt-4o",
+					enabled: true,
+					configurations: {
+						custom_host: "https://llm.example.com",
+						custom_headers: {
+							Authorization: "Bearer sk-live-model-1",
+							"X-Region": "us",
+						},
+					},
+				},
+			],
+		};
+		const result = JSON.stringify(
+			await integrationTool("list_integration_models")({ slug: "openai" }),
+		);
+		assert.ok(!result.includes("sk-live-model-1"));
+		assert.ok(result.includes("https://llm.example.com"));
+		assert.ok(result.includes(REDACTED));
+	});
 });
 
 describe("secret reference writes reject the redaction marker", () => {
