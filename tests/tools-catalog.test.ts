@@ -24,7 +24,10 @@ import { registerLabelsTools } from "../src/tools/labels.tools.js";
 import { registerPartialsTools } from "../src/tools/partials.tools.js";
 import { registerPromptsTools } from "../src/tools/prompts.tools.js";
 import { registerProvidersTools } from "../src/tools/providers.tools.js";
-import { registerToolCallbacks } from "./helpers/tool-registry.js";
+import {
+	parseToolResult,
+	registerToolCallbacks,
+} from "./helpers/tool-registry.js";
 
 // ---------------------------------------------------------------------------
 // Shared test helpers (mirrors the pattern in unit.test.ts)
@@ -1531,5 +1534,399 @@ describe("providers tools — periodic_reset_days", () => {
 				}),
 			/mutually exclusive/,
 		);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// providers.tools.ts: guard-mutant kills (MT16)
+// ---------------------------------------------------------------------------
+
+function providerCallbacks(providers: Record<string, unknown>) {
+	return registerToolCallbacks((server) => {
+		registerProvidersTools(server as never, { providers } as never);
+	});
+}
+
+async function rejectionIssues(
+	run: () => Promise<unknown>,
+): Promise<Array<{ path: PropertyKey[]; message: string }> | undefined> {
+	try {
+		await run();
+	} catch (error) {
+		return (
+			error as { issues?: Array<{ path: PropertyKey[]; message: string }> }
+		).issues;
+	}
+	return undefined;
+}
+
+const PROVIDER_BOUNDS = [
+	{ field: "credit_limit", ok: [0.5, 1], bad: [0, -1] },
+	{ field: "alert_threshold", ok: [0, 100], bad: [-1, 101] },
+	{ field: "usage_limit_type", ok: ["cost", "tokens"], bad: ["bogus"] },
+	{ field: "periodic_reset", ok: ["monthly", "weekly"], bad: ["yearly"] },
+	{ field: "periodic_reset_days", ok: [1, 365], bad: [0, 366, 1.5] },
+	{
+		field: "rate_limit_value",
+		extra: { rate_limit_unit: "rpm" },
+		ok: [0.5, 1],
+		bad: [0, -1],
+	},
+	{
+		field: "rate_limit_unit",
+		extra: { rate_limit_value: 5 },
+		ok: ["rpm", "rph", "rpd"],
+		bad: ["rpw"],
+	},
+] as const;
+
+describe("providers tools — create_provider schema bounds", () => {
+	for (const { field, ok, bad, ...rest } of PROVIDER_BOUNDS) {
+		const extra = "extra" in rest ? rest.extra : {};
+		it(`enforces the ${field} enum or numeric bounds`, async () => {
+			const created: unknown[] = [];
+			const cb = providerCallbacks({
+				createProvider: async (payload: unknown) => {
+					created.push(payload);
+					return { id: "prov_b", slug: "bounds" };
+				},
+			}).get("create_provider");
+			assert.ok(cb);
+			const base = { name: "Bounds", integration_id: "openai", ...extra };
+
+			for (const value of bad) {
+				await assert.rejects(
+					async () => cb({ ...base, [field]: value }),
+					(error) => error instanceof Error,
+					`${field}=${String(value)} must be rejected`,
+				);
+			}
+			assert.equal(created.length, 0);
+
+			for (const value of ok) {
+				await cb({ ...base, [field]: value });
+			}
+			assert.equal(created.length, ok.length);
+		});
+	}
+
+	it("rejects both reset cadences with the exclusivity issue", async () => {
+		let created = 0;
+		const cb = providerCallbacks({
+			createProvider: async () => {
+				created += 1;
+				return { id: "prov_x", slug: "x" };
+			},
+		}).get("create_provider");
+		assert.ok(cb);
+
+		const issues = await rejectionIssues(async () =>
+			cb({
+				name: "Both",
+				integration_id: "openai",
+				periodic_reset: "weekly",
+				periodic_reset_days: 3,
+			}),
+		);
+		assert.deepEqual(
+			issues?.map((issue) => ({ path: issue.path, message: issue.message })),
+			[
+				{
+					path: ["periodic_reset_days"],
+					message:
+						"periodic_reset and periodic_reset_days are mutually exclusive",
+				},
+			],
+		);
+		assert.equal(created, 0);
+	});
+
+	it("reports a half rate-limit pair on rate_limit_unit", async () => {
+		const cb = providerCallbacks({}).get("create_provider");
+		assert.ok(cb);
+		const issues = await rejectionIssues(async () =>
+			cb({ name: "Half", integration_id: "openai", rate_limit_value: 9 }),
+		);
+		assert.deepEqual(
+			issues?.map((issue) => ({ path: issue.path, message: issue.message })),
+			[
+				{
+					path: ["rate_limit_unit"],
+					message:
+						"rate_limit_value and rate_limit_unit must be provided together",
+				},
+			],
+		);
+	});
+
+	it("returns only the message, id and slug and never the raw response", async () => {
+		const cb = providerCallbacks({
+			createProvider: async () => ({
+				id: "id-created",
+				slug: "slug-created",
+				api_key: "sk-do-not-leak",
+				configurations: { api_key: "sk-do-not-leak-2" },
+			}),
+		}).get("create_provider");
+		assert.ok(cb);
+
+		const result = await cb({
+			name: "Display Name",
+			integration_id: "int-openai",
+		});
+		const payload = parseToolResult(result);
+		assert.deepEqual(payload, {
+			message: 'Successfully created provider "Display Name"',
+			id: "id-created",
+			slug: "slug-created",
+		});
+		assert.doesNotMatch(JSON.stringify(result), /sk-do-not-leak/);
+	});
+});
+
+describe("providers tools — update_provider schema bounds", () => {
+	for (const { field, ok, bad, ...rest } of PROVIDER_BOUNDS) {
+		const extra = "extra" in rest ? rest.extra : {};
+		it(`enforces the ${field} enum or numeric bounds`, async () => {
+			let updates = 0;
+			const cb = providerCallbacks({
+				getProvider: async () => ({ usage_limits: null }),
+				updateProvider: async (slug: string) => {
+					updates += 1;
+					return { id: "prov_b", slug };
+				},
+			}).get("update_provider");
+			assert.ok(cb);
+			const base = { slug: "bounds", ...extra };
+
+			for (const value of bad) {
+				await assert.rejects(
+					async () => cb({ ...base, [field]: value }),
+					(error) => error instanceof Error,
+					`${field}=${String(value)} must be rejected`,
+				);
+			}
+			assert.equal(updates, 0);
+
+			for (const value of ok) {
+				await cb({ ...base, [field]: value });
+			}
+			assert.equal(updates, ok.length);
+		});
+	}
+
+	it("reports a half rate-limit pair on rate_limit_unit", async () => {
+		const cb = providerCallbacks({}).get("update_provider");
+		assert.ok(cb);
+		const issues = await rejectionIssues(async () =>
+			cb({ slug: "half", rate_limit_unit: "rpd" }),
+		);
+		assert.deepEqual(
+			issues?.map((issue) => ({ path: issue.path, message: issue.message })),
+			[
+				{
+					path: ["rate_limit_unit"],
+					message:
+						"rate_limit_value and rate_limit_unit must be provided together",
+				},
+			],
+		);
+	});
+
+	it("reports both reset cadences on periodic_reset_days", async () => {
+		const cb = providerCallbacks({}).get("update_provider");
+		assert.ok(cb);
+		const issues = await rejectionIssues(async () =>
+			cb({ slug: "both", periodic_reset: "monthly", periodic_reset_days: 2 }),
+		);
+		assert.deepEqual(
+			issues?.map((issue) => ({ path: issue.path, message: issue.message })),
+			[
+				{
+					path: ["periodic_reset_days"],
+					message:
+						"periodic_reset and periodic_reset_days are mutually exclusive",
+				},
+			],
+		);
+	});
+});
+
+describe("providers tools — update_provider wiring and response", () => {
+	it("reads limits by slug and workspace, merges supplied days, and returns the slug message", async () => {
+		const reads: unknown[][] = [];
+		const updates: unknown[][] = [];
+		const cb = providerCallbacks({
+			getProvider: async (...args: unknown[]) => {
+				reads.push(args);
+				return {
+					usage_limits: {
+						type: "cost",
+						credit_limit: 10,
+						periodic_reset: "weekly",
+					},
+				};
+			},
+			updateProvider: async (...args: unknown[]) => {
+				updates.push(args);
+				return {
+					id: "id-updated",
+					slug: "slug-updated",
+					api_key: "sk-do-not-leak",
+				};
+			},
+		}).get("update_provider");
+		assert.ok(cb);
+
+		const result = await cb({
+			slug: "target-slug",
+			workspace_id: "ws-target",
+			name: "New Name",
+			periodic_reset_days: 14,
+		});
+
+		assert.deepEqual(reads, [["target-slug", "ws-target"]]);
+		assert.deepEqual(
+			JSON.parse(JSON.stringify((updates[0] as unknown[])[1])).usage_limits,
+			{ type: "cost", credit_limit: 10, periodic_reset_days: 14 },
+		);
+		assert.deepEqual(parseToolResult(result), {
+			message: 'Successfully updated provider "target-slug"',
+			id: "id-updated",
+			slug: "slug-updated",
+		});
+		assert.doesNotMatch(JSON.stringify(result), /sk-do-not-leak/);
+	});
+});
+
+describe("providers tools — delete_provider response", () => {
+	it("deletes by slug in the given workspace and reports the slug", async () => {
+		const deletes: unknown[][] = [];
+		const cb = providerCallbacks({
+			deleteProvider: async (...args: unknown[]) => {
+				deletes.push(args);
+			},
+		}).get("delete_provider");
+		assert.ok(cb);
+
+		const result = await cb({ slug: "del-slug", workspace_id: "ws-del" });
+
+		assert.deepEqual(deletes, [["del-slug", "ws-del"]]);
+		assert.deepEqual(parseToolResult(result), {
+			message: 'Successfully deleted provider "del-slug"',
+			success: true,
+		});
+	});
+});
+
+const FULL_PROVIDER = {
+	name: "Prod OpenAI",
+	slug: "prod-openai",
+	integration_id: "int-openai",
+	status: "active",
+	note: "main key",
+	usage_limits: {
+		type: "tokens",
+		credit_limit: 1000,
+		alert_threshold: 90,
+		periodic_reset: null,
+		periodic_reset_days: 14,
+		next_usage_reset_at: "2027-02-01T00:00:00.000Z",
+	},
+	rate_limits: [{ type: "requests", unit: "rph", value: 600 }],
+	reset_usage: true,
+	expires_at: "2027-03-01T00:00:00.000Z",
+	created_at: "2026-01-02T00:00:00.000Z",
+};
+
+const LEAKY_EXTRAS = {
+	api_key: "sk-do-not-leak",
+	secret_mappings: [{ secret_key: "sk-do-not-leak" }],
+	configurations: { api_key: "sk-do-not-leak" },
+	object: "provider",
+};
+
+describe("providers tools — list_providers and get_provider curated output", () => {
+	it("list_providers maps every field and never forwards raw extras", async () => {
+		const requests: unknown[] = [];
+		const cb = providerCallbacks({
+			listProviders: async (params: unknown) => {
+				requests.push(params);
+				return {
+					total: 7,
+					data: [
+						{ ...FULL_PROVIDER, ...LEAKY_EXTRAS },
+						{
+							name: "Bare",
+							slug: "bare",
+							integration_id: "int-bare",
+							status: "exhausted",
+							note: null,
+							reset_usage: null,
+							expires_at: null,
+							created_at: "2026-02-02T00:00:00.000Z",
+						},
+					],
+				};
+			},
+		}).get("list_providers");
+		assert.ok(cb);
+
+		const result = await cb({ current_page: 3, page_size: 2 });
+		const payload = parseToolResult(result);
+
+		assert.deepEqual(requests, [
+			{ current_page: 3, page_size: 2, workspace_id: undefined },
+		]);
+		assert.equal(payload.total, 7);
+		assert.deepEqual(payload.providers, [
+			FULL_PROVIDER,
+			{
+				name: "Bare",
+				slug: "bare",
+				integration_id: "int-bare",
+				status: "exhausted",
+				note: null,
+				usage_limits: null,
+				rate_limits: null,
+				reset_usage: null,
+				expires_at: null,
+				created_at: "2026-02-02T00:00:00.000Z",
+			},
+		]);
+		assert.doesNotMatch(JSON.stringify(result), /sk-do-not-leak/);
+	});
+
+	it("get_provider maps every field, forwards slug and workspace, and never forwards raw extras", async () => {
+		const reads: unknown[][] = [];
+		const cb = providerCallbacks({
+			getProvider: async (...args: unknown[]) => {
+				reads.push(args);
+				return { ...FULL_PROVIDER, ...LEAKY_EXTRAS };
+			},
+		}).get("get_provider");
+		assert.ok(cb);
+
+		const result = await cb({ slug: "slug-get", workspace_id: "ws-get" });
+
+		assert.deepEqual(reads, [["slug-get", "ws-get"]]);
+		assert.deepEqual(parseToolResult(result), FULL_PROVIDER);
+		assert.doesNotMatch(JSON.stringify(result), /sk-do-not-leak/);
+	});
+
+	it("get_provider returns null limits when the provider has none", async () => {
+		const cb = providerCallbacks({
+			getProvider: async () => ({
+				name: "Bare",
+				slug: "bare",
+				integration_id: "int-bare",
+				status: "active",
+			}),
+		}).get("get_provider");
+		assert.ok(cb);
+
+		const payload = parseToolResult(await cb({ slug: "bare" }));
+		assert.equal(payload.usage_limits, null);
+		assert.equal(payload.rate_limits, null);
 	});
 });

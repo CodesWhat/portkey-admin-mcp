@@ -155,6 +155,91 @@ describe("getServerConfig", () => {
 			caPath: "/tmp/server-ca.pem",
 		});
 	});
+
+	it("trims the transport and falls back to the default when it is blank", () => {
+		process.env.MCP_TRANSPORT = "  http  ";
+		assert.equal(getServerConfig().transport, "http");
+		process.env.MCP_TRANSPORT = "";
+		assert.equal(getServerConfig().transport, "stdio");
+	});
+
+	it("trims MCP_PORT when PORT is unset", () => {
+		delete process.env.PORT;
+		process.env.MCP_PORT = "  4000  ";
+		assert.equal(getServerConfig().port, 4000);
+	});
+
+	it("rejects an empty MCP_HOST and returns the host trimmed", () => {
+		process.env.MCP_HOST = "";
+		assert.throws(() => getServerConfig(), /Invalid MCP_HOST value/);
+		process.env.MCP_HOST = "  0.0.0.0  ";
+		assert.equal(getServerConfig().host, "0.0.0.0");
+	});
+
+	it("uses the default shutdown timeout for an empty value and trims a set one", () => {
+		process.env.MCP_SHUTDOWN_TIMEOUT_MS = "";
+		assert.equal(getServerConfig().shutdownTimeout, 10_000);
+		process.env.MCP_SHUTDOWN_TIMEOUT_MS = "  2500  ";
+		assert.equal(getServerConfig().shutdownTimeout, 2500);
+	});
+
+	it("throws when only a TLS key path is set, in both directions", () => {
+		process.env.MCP_TLS_KEY_PATH = "/tmp/key.pem";
+		delete process.env.MCP_TLS_CERT_PATH;
+		assert.throws(() => getServerConfig(), /must both be set/);
+		delete process.env.MCP_TLS_KEY_PATH;
+		process.env.MCP_TLS_CERT_PATH = "/tmp/cert.pem";
+		assert.throws(() => getServerConfig(), /must both be set/);
+	});
+
+	it("trims TLS paths and treats blank ones as unset", () => {
+		process.env.MCP_TLS_KEY_PATH = "  /tmp/key.pem  ";
+		process.env.MCP_TLS_CERT_PATH = "  /tmp/cert.pem  ";
+		process.env.MCP_TLS_CA_PATH = "  /tmp/ca.pem  ";
+		assert.deepEqual(getServerConfig().tls, {
+			enabled: true,
+			keyPath: "/tmp/key.pem",
+			certPath: "/tmp/cert.pem",
+			caPath: "/tmp/ca.pem",
+		});
+
+		process.env.MCP_TLS_KEY_PATH = "";
+		process.env.MCP_TLS_CERT_PATH = "   ";
+		process.env.MCP_TLS_CA_PATH = " ";
+		const config = getServerConfig();
+		assert.equal(config.protocol, "http");
+		assert.deepEqual(config.tls, {
+			enabled: false,
+			keyPath: undefined,
+			certPath: undefined,
+			caPath: undefined,
+		});
+	});
+
+	it("warns about a retired setting that is set but empty, and stays quiet with none", (t) => {
+		const retired = [
+			"MCP_SESSION_MODE",
+			"MCP_SESSION_TIMEOUT",
+			"MCP_EVENT_STORE",
+			"MCP_EVENT_TTL_SECONDS",
+			"MCP_EVENT_STORE_MAX_EVENTS",
+			"MCP_EVENT_STORE_MAX_BYTES",
+			"MCP_EVENT_STORE_COMMAND_TIMEOUT_MS",
+			"MCP_EVENT_ENCRYPTION_KEY",
+			"MCP_REDIS_KEY_PREFIX",
+		];
+		for (const name of retired) delete process.env[name];
+		const warn = t.mock.method(Logger, "warn", () => {});
+		getServerConfig();
+		assert.equal(warn.mock.callCount(), 0);
+
+		process.env.MCP_EVENT_STORE = "";
+		getServerConfig();
+		assert.equal(warn.mock.callCount(), 1);
+		assert.ok(
+			JSON.stringify(warn.mock.calls[0]?.arguments).includes("MCP_EVENT_STORE"),
+		);
+	});
 });
 
 // FZ7 seeded corpus for parseStrictInteger, seen through PORT,
@@ -354,5 +439,97 @@ describe("Logger level filtering", () => {
 		assert.equal(entries[0]?.requestId, "request-1");
 		assert.equal(entries.at(-1)?.message, "error message");
 		assert.equal(entries.at(-1)?.error, "upstream failure");
+	});
+
+	// The level is cached when logger.ts loads, so each case imports a fresh
+	// copy of the module under its own LOG_LEVEL.
+	let loads = 0;
+	async function emitAll(level: string | undefined): Promise<string[]> {
+		if (level === undefined) {
+			delete process.env.LOG_LEVEL;
+		} else {
+			process.env.LOG_LEVEL = level;
+		}
+		loads += 1;
+		const { Logger: fresh } = (await import(
+			`../src/lib/logger.js?load=${loads}`
+		)) as typeof import("../src/lib/logger.js");
+		const originalWrite = process.stderr.write;
+		const writes: string[] = [];
+		process.stderr.write = ((chunk: string | Uint8Array) => {
+			writes.push(String(chunk));
+			return true;
+		}) as typeof process.stderr.write;
+		try {
+			fresh.debug("d");
+			fresh.info("i");
+			fresh.warn("w");
+			fresh.error("e");
+		} finally {
+			process.stderr.write = originalWrite;
+		}
+		return writes;
+	}
+
+	function levelsOf(writes: string[]): unknown[] {
+		return writes.map(
+			(write) => (JSON.parse(write) as { level: unknown }).level,
+		);
+	}
+
+	it("emits only entries at or above each configured level", async () => {
+		const expected: Record<string, string[]> = {
+			debug: ["debug", "info", "warn", "error"],
+			info: ["info", "warn", "error"],
+			warn: ["warn", "error"],
+			error: ["error"],
+		};
+		for (const [level, levels] of Object.entries(expected)) {
+			assert.deepEqual(levelsOf(await emitAll(level)), levels, level);
+		}
+	});
+
+	it("reads the level case-insensitively", async () => {
+		assert.deepEqual(levelsOf(await emitAll("DEBUG")), [
+			"debug",
+			"info",
+			"warn",
+			"error",
+		]);
+		assert.deepEqual(levelsOf(await emitAll("Warn")), ["warn", "error"]);
+	});
+
+	it("falls back to info when LOG_LEVEL is unset or not a level", async () => {
+		for (const level of [undefined, "", "verbose", "trace"]) {
+			assert.deepEqual(
+				levelsOf(await emitAll(level)),
+				["info", "warn", "error"],
+				String(level),
+			);
+		}
+	});
+
+	it("falls back to info when LOG_LEVEL names a prototype property", async () => {
+		for (const level of ["constructor", "__proto__"]) {
+			assert.deepEqual(
+				levelsOf(await emitAll(level)),
+				["info", "warn", "error"],
+				level,
+			);
+		}
+	});
+
+	it("writes one newline-terminated JSON line with a current ISO timestamp", async () => {
+		const before = Date.now();
+		const [line] = await emitAll("error");
+		const after = Date.now();
+
+		assert.ok(line?.endsWith("}\n"));
+		assert.equal(line.indexOf("\n"), line.length - 1);
+		const entry = JSON.parse(line) as { timestamp: string; message: string };
+		assert.equal(entry.message, "e");
+		assert.equal(new Date(entry.timestamp).toISOString(), entry.timestamp);
+		const stamped = Date.parse(entry.timestamp);
+		assert.ok(stamped >= before && stamped <= after, entry.timestamp);
 	});
 });

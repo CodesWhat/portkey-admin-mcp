@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import {
 	assertResetCadenceExclusive,
 	buildRateLimits,
@@ -34,7 +35,10 @@ import {
 	registerLoggingTools,
 } from "../src/tools/logging.tools.js";
 import { registerTracingTools } from "../src/tools/tracing.tools.js";
-import { registerToolCallbacks } from "./helpers/tool-registry.js";
+import {
+	parseToolResult,
+	registerToolCallbacks,
+} from "./helpers/tool-registry.js";
 
 // ---------------------------------------------------------------------------
 // Helpers (mirrored from unit.test.ts)
@@ -1418,6 +1422,678 @@ describe("download_log_export returns signed URL", () => {
 			typeof payload.signed_url === "string" &&
 				payload.signed_url.startsWith("https://"),
 		);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// logging.tools.ts — guard coverage found by hand-mutation (MT13)
+// ---------------------------------------------------------------------------
+
+function loggingTool(logging: Record<string, unknown>, name: string) {
+	const callback = registerToolCallbacks((server) => {
+		registerLoggingTools(server as never, { logging } as never);
+	}).get(name);
+	assert.ok(callback, `expected ${name} to be registered`);
+	return callback;
+}
+
+function loggingRegistrations() {
+	const configs = new Map<
+		string,
+		{ annotations?: unknown; inputSchema?: z.ZodRawShape }
+	>();
+	registerLoggingTools(
+		{
+			registerTool(
+				name: string,
+				config: { annotations?: unknown; inputSchema?: z.ZodRawShape },
+			) {
+				configs.set(name, config);
+				return {};
+			},
+		} as never,
+		{} as never,
+	);
+	return configs;
+}
+
+const LOG_EXPORT_BASE = {
+	time_min: "2026-01-01",
+	time_max: "2026-01-31",
+	requested_fields: ["id"],
+};
+
+const LOG_EXPORT_INT_KEYS = [
+	"total_units_min",
+	"total_units_max",
+	"prompt_token_min",
+	"prompt_token_max",
+	"completion_token_min",
+	"completion_token_max",
+	"page_size",
+	"current_page",
+] as const;
+
+const LOG_EXPORT_FLOAT_KEYS = [
+	"cost_min",
+	"cost_max",
+	"weighted_feedback_min",
+	"weighted_feedback_max",
+] as const;
+
+describe("get_log guards", () => {
+	it("rejects v2 without created_at on the created_at path and never reaches the service", async () => {
+		let calls = 0;
+		const callback = loggingTool(
+			{
+				getLog: async () => {
+					calls += 1;
+					return {};
+				},
+			},
+			"get_log",
+		);
+
+		await assert.rejects(
+			() => callback({ log_id: "log-1", path_format: "v2" }),
+			(error) => {
+				assert.ok(error instanceof z.ZodError);
+				assert.deepEqual(
+					error.issues.map((issue) => issue.path),
+					[["created_at"]],
+				);
+				return true;
+			},
+		);
+		assert.equal(calls, 0);
+	});
+
+	it("accepts v1 and v2 path formats, offset timestamps, and nothing else", () => {
+		const schema = z.object(
+			loggingRegistrations().get("get_log")?.inputSchema ?? {},
+		);
+		const ok = (input: Record<string, unknown>) =>
+			schema.safeParse({ log_id: "log-1", ...input }).success;
+
+		assert.ok(ok({ path_format: "v1" }));
+		assert.ok(ok({ path_format: "v2" }));
+		assert.equal(ok({ path_format: "v3" }), false);
+		assert.ok(ok({ created_at: "2026-08-09T12:00:00+02:00" }));
+		assert.ok(ok({ type: "hooks" }));
+		assert.equal(ok({ type: "other" }), false);
+		assert.equal(schema.safeParse({}).success, false);
+	});
+
+	it("returns the service result unchanged", async () => {
+		const callback = loggingTool(
+			{ getLog: async () => ({ id: "log-1", request: { model: "gpt-4o" } }) },
+			"get_log",
+		);
+		assert.deepEqual(parseToolResult(await callback({ log_id: "log-1" })), {
+			id: "log-1",
+			request: { model: "gpt-4o" },
+		});
+	});
+
+	it("keeps the read-only annotations and titles", () => {
+		const configs = loggingRegistrations();
+		assert.deepEqual(configs.get("get_log")?.annotations, {
+			title: "Get Gateway Log",
+			readOnlyHint: true,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: true,
+		});
+		assert.deepEqual(
+			configs.get("get_log_export_field_restrictions")?.annotations,
+			{
+				title: "Get Log Export Field Restrictions",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: true,
+			},
+		);
+	});
+});
+
+describe("get_log_export_field_restrictions guards", () => {
+	it("forwards the workspace and returns the service result unchanged", async () => {
+		const calls: unknown[] = [];
+		const callback = loggingTool(
+			{
+				getLogExportFieldRestrictions: async (params: unknown) => {
+					calls.push(params);
+					return { restricted_fields: ["request", "response"] };
+				},
+			},
+			"get_log_export_field_restrictions",
+		);
+		const result = parseToolResult(await callback({ workspace_id: "ws-9" }));
+		assert.deepEqual(calls, [{ workspace_id: "ws-9" }]);
+		assert.deepEqual(result, { restricted_fields: ["request", "response"] });
+	});
+});
+
+describe("insert_log guards", () => {
+	it("maps every flat param to its own request, response, and metadata slot", async () => {
+		const entries: unknown[] = [];
+		const callback = loggingTool(
+			{
+				insertLog: async (entry: unknown) => {
+					entries.push(entry);
+					return { success: false };
+				},
+			},
+			"insert_log",
+		);
+
+		const result = parseToolResult(
+			await callback({
+				request_url: "https://llm.example.com/v1/chat",
+				request_provider: "anthropic",
+				request_method: "put",
+				request_headers: { "x-req": "1" },
+				request_body: { prompt: "hi" },
+				response_status: 502,
+				response_headers: { "x-res": "2" },
+				response_body: { error: "bad gateway" },
+				response_time: 1234,
+				streaming_mode: true,
+				metadata_organization: "org-1",
+				metadata_user: "user-1",
+				metadata_trace_id: "trace-1",
+				metadata_span_id: "span-1",
+				metadata_span_name: "span-name",
+				metadata_parent_span_id: "span-0",
+				metadata_custom: { env: "prod" },
+			}),
+		);
+
+		assert.deepEqual(entries, [
+			{
+				request: {
+					url: "https://llm.example.com/v1/chat",
+					provider: "anthropic",
+					method: "put",
+					headers: { "x-req": "1" },
+					body: { prompt: "hi" },
+				},
+				response: {
+					status: 502,
+					headers: { "x-res": "2" },
+					body: { error: "bad gateway" },
+					response_time: 1234,
+					streamingMode: true,
+				},
+				metadata: {
+					organization: "org-1",
+					user: "user-1",
+					traceId: "trace-1",
+					spanId: "span-1",
+					spanName: "span-name",
+					parentSpanId: "span-0",
+					env: "prod",
+				},
+			},
+		]);
+		assert.deepEqual(result, {
+			message: "Successfully inserted log entry",
+			success: false,
+		});
+	});
+
+	it("lets metadata_custom keys override the named metadata slots", async () => {
+		const entries: Array<{ metadata: Record<string, unknown> }> = [];
+		const callback = loggingTool(
+			{
+				insertLog: async (entry: { metadata: Record<string, unknown> }) => {
+					entries.push(entry);
+					return { success: true };
+				},
+			},
+			"insert_log",
+		);
+		await callback({
+			metadata_trace_id: "from-param",
+			metadata_custom: { traceId: "from-custom" },
+		});
+		assert.equal(entries[0]?.metadata.traceId, "from-custom");
+	});
+
+	it("defaults the method, status, and streaming flag and coerces numeric strings", () => {
+		const schema = z.object(LOGGING_TOOL_SCHEMAS.insertLog);
+		assert.deepEqual(schema.parse({}), {
+			request_method: "post",
+			response_status: 200,
+			streaming_mode: false,
+		});
+		const coerced = schema.parse({
+			response_status: "404",
+			response_time: "12",
+		});
+		assert.equal(coerced.response_status, 404);
+		assert.equal(coerced.response_time, 12);
+	});
+});
+
+describe("log export schema guards", () => {
+	const createSchema = z.object(LOGGING_TOOL_SCHEMAS.createLogExport);
+	const updateSchema = z.object(LOGGING_TOOL_SCHEMAS.updateLogExport);
+
+	it("requires the time range and requested fields on create", () => {
+		assert.ok(createSchema.safeParse(LOG_EXPORT_BASE).success);
+		for (const key of Object.keys(LOG_EXPORT_BASE)) {
+			const { [key as keyof typeof LOG_EXPORT_BASE]: _omitted, ...rest } =
+				LOG_EXPORT_BASE;
+			assert.equal(
+				createSchema.safeParse(rest).success,
+				false,
+				`create ${key}`,
+			);
+		}
+	});
+
+	it("accepts exactly the twenty documented export fields", () => {
+		const fields = [
+			"id",
+			"trace_id",
+			"created_at",
+			"request",
+			"response",
+			"is_success",
+			"ai_org",
+			"ai_model",
+			"req_units",
+			"res_units",
+			"total_units",
+			"request_url",
+			"cost",
+			"cost_currency",
+			"response_time",
+			"response_status_code",
+			"mode",
+			"config",
+			"prompt_slug",
+			"metadata",
+		];
+		assert.ok(
+			createSchema.safeParse({ ...LOG_EXPORT_BASE, requested_fields: fields })
+				.success,
+		);
+		assert.ok(
+			updateSchema.safeParse({ export_id: "e", requested_fields: fields })
+				.success,
+		);
+		for (const field of ["user_id", "password", ""]) {
+			assert.equal(
+				createSchema.safeParse({
+					...LOG_EXPORT_BASE,
+					requested_fields: [field],
+				}).success,
+				false,
+				`create ${field}`,
+			);
+			assert.equal(
+				updateSchema.safeParse({ export_id: "e", requested_fields: [field] })
+					.success,
+				false,
+				`update ${field}`,
+			);
+		}
+	});
+
+	it("keeps requested_fields optional on update and export_id required", () => {
+		assert.ok(updateSchema.safeParse({ export_id: "e" }).success);
+		assert.equal(updateSchema.safeParse({}).success, false);
+	});
+
+	it("coerces numeric strings and rejects fractional integers in the filters", () => {
+		for (const [name, schema, base] of [
+			["create", createSchema, LOG_EXPORT_BASE],
+			["update", updateSchema, { export_id: "e" }],
+		] as const) {
+			for (const key of LOG_EXPORT_INT_KEYS) {
+				const parsed = schema.parse({ ...base, [key]: "5" }) as Record<
+					string,
+					unknown
+				>;
+				assert.equal(parsed[key], 5, `${name} ${key} coerces`);
+				assert.equal(
+					schema.safeParse({ ...base, [key]: 1.5 }).success,
+					false,
+					`${name} ${key} is an integer`,
+				);
+			}
+			for (const key of LOG_EXPORT_FLOAT_KEYS) {
+				const parsed = schema.parse({ ...base, [key]: "0.5" }) as Record<
+					string,
+					unknown
+				>;
+				assert.equal(parsed[key], 0.5, `${name} ${key} coerces`);
+			}
+			assert.ok(schema.safeParse({ ...base, ai_model: ["a", "b"] }).success);
+			assert.ok(schema.safeParse({ ...base, ai_model: "a" }).success);
+			assert.equal(schema.safeParse({ ...base, ai_model: 3 }).success, false);
+		}
+	});
+
+	it("requires export_id and workspace_id wherever the tool needs them", () => {
+		const required: Array<[string, z.ZodRawShape, string]> = [
+			["getLogExport", LOGGING_TOOL_SCHEMAS.getLogExport, "export_id"],
+			["startLogExport", LOGGING_TOOL_SCHEMAS.startLogExport, "export_id"],
+			["cancelLogExport", LOGGING_TOOL_SCHEMAS.cancelLogExport, "export_id"],
+			[
+				"downloadLogExport",
+				LOGGING_TOOL_SCHEMAS.downloadLogExport,
+				"export_id",
+			],
+			["updateLogExport", LOGGING_TOOL_SCHEMAS.updateLogExport, "export_id"],
+			["listLogExports", LOGGING_TOOL_SCHEMAS.listLogExports, "workspace_id"],
+			[
+				"getLogExportFieldRestrictions",
+				LOGGING_TOOL_SCHEMAS.getLogExportFieldRestrictions,
+				"workspace_id",
+			],
+		];
+		for (const [name, shape, key] of required) {
+			const schema = z.object(shape);
+			assert.equal(schema.safeParse({}).success, false, `${name} needs ${key}`);
+			assert.ok(
+				schema.safeParse({ [key]: "x" }).success,
+				`${name} accepts ${key}`,
+			);
+		}
+	});
+});
+
+describe("create_log_export guards", () => {
+	it("forwards description and keeps falsy filter values such as page zero", async () => {
+		const payloads: unknown[] = [];
+		const callback = loggingTool(
+			{
+				createLogExport: async (payload: unknown) => {
+					payloads.push(payload);
+					return { id: "exp_1", total: 3, object: "export" };
+				},
+			},
+			"create_log_export",
+		);
+
+		const result = parseToolResult(
+			await callback({
+				...LOG_EXPORT_BASE,
+				workspace_id: "ws-1",
+				description: "January export",
+				current_page: 0,
+				cost_min: 0,
+				weighted_feedback_min: 0,
+				status_code: "",
+				ai_model: ["a", "b"],
+				trace_id: undefined,
+			}),
+		);
+
+		assert.deepEqual(payloads, [
+			{
+				workspace_id: "ws-1",
+				description: "January export",
+				filters: {
+					time_of_generation_min: "2026-01-01",
+					time_of_generation_max: "2026-01-31",
+					current_page: 0,
+					cost_min: 0,
+					weighted_feedback_min: 0,
+					status_code: "",
+					ai_model: ["a", "b"],
+				},
+				requested_data: ["id"],
+			},
+		]);
+		assert.deepEqual(result, {
+			message: "Successfully created log export",
+			id: "exp_1",
+			total: 3,
+			object: "export",
+		});
+	});
+
+	it("keeps an empty time bound instead of dropping it", async () => {
+		const payloads: Array<{ filters: Record<string, unknown> }> = [];
+		const callback = loggingTool(
+			{
+				createLogExport: async (payload: {
+					filters: Record<string, unknown>;
+				}) => {
+					payloads.push(payload);
+					return { id: "e", total: 0, object: "export" };
+				},
+			},
+			"create_log_export",
+		);
+		await callback({ ...LOG_EXPORT_BASE, time_min: "" });
+		assert.equal(payloads[0]?.filters.time_of_generation_min, "");
+	});
+});
+
+describe("log export read and lifecycle guards", () => {
+	it("lists a workspace's exports with the curated fields and no organisation id", async () => {
+		const calls: unknown[] = [];
+		const callback = loggingTool(
+			{
+				listLogExports: async (params: unknown) => {
+					calls.push(params);
+					return {
+						total: 5,
+						object: "list",
+						data: [
+							{
+								id: "exp_1",
+								status: "completed",
+								description: "Jan export",
+								filters: { time_of_generation_min: "2026-01-01" },
+								requested_data: ["id", "cost"],
+								workspace_id: "ws_1",
+								organisation_id: "org_1",
+								created_at: "2026-01-01T00:00:00.000Z",
+								last_updated_at: "2026-01-02T00:00:00.000Z",
+								created_by: "user_1",
+								signed_url: "https://storage.example.com/private",
+							},
+						],
+					};
+				},
+			},
+			"list_log_exports",
+		);
+
+		const result = parseToolResult(await callback({ workspace_id: "ws_1" }));
+		assert.deepEqual(calls, [{ workspace_id: "ws_1" }]);
+		assert.deepEqual(result, {
+			total: 5,
+			exports: [
+				{
+					id: "exp_1",
+					status: "completed",
+					description: "Jan export",
+					filters: { time_of_generation_min: "2026-01-01" },
+					requested_data: ["id", "cost"],
+					workspace_id: "ws_1",
+					created_at: "2026-01-01T00:00:00.000Z",
+					last_updated_at: "2026-01-02T00:00:00.000Z",
+					created_by: "user_1",
+				},
+			],
+		});
+	});
+
+	it("returns one export with every curated field and nothing extra", async () => {
+		const callback = loggingTool(
+			{
+				getLogExport: async (id: string) => ({
+					id,
+					status: "completed",
+					description: "Jan export",
+					filters: { time_of_generation_min: "2026-01-01" },
+					requested_data: ["id", "cost"],
+					organisation_id: "org_1",
+					workspace_id: "ws_1",
+					created_at: "2026-01-01T00:00:00.000Z",
+					last_updated_at: "2026-01-02T00:00:00.000Z",
+					created_by: "user_1",
+					signed_url: "https://storage.example.com/private",
+				}),
+			},
+			"get_log_export",
+		);
+		assert.deepEqual(parseToolResult(await callback({ export_id: "exp_1" })), {
+			id: "exp_1",
+			status: "completed",
+			description: "Jan export",
+			filters: { time_of_generation_min: "2026-01-01" },
+			requested_data: ["id", "cost"],
+			organisation_id: "org_1",
+			workspace_id: "ws_1",
+			created_at: "2026-01-01T00:00:00.000Z",
+			last_updated_at: "2026-01-02T00:00:00.000Z",
+			created_by: "user_1",
+		});
+	});
+
+	it("echoes the service message and export id when starting and cancelling", async () => {
+		const callbacks = registerToolCallbacks((server) => {
+			registerLoggingTools(
+				server as never,
+				{
+					logging: {
+						startLogExport: async () => ({ message: "queued upstream" }),
+						cancelLogExport: async () => ({ message: "stopped upstream" }),
+					},
+				} as never,
+			);
+		});
+		const start = callbacks.get("start_log_export");
+		const cancel = callbacks.get("cancel_log_export");
+		assert.ok(start && cancel);
+
+		assert.deepEqual(parseToolResult(await start({ export_id: "exp_7" })), {
+			message: "queued upstream",
+			export_id: "exp_7",
+			status: "started",
+		});
+		assert.deepEqual(parseToolResult(await cancel({ export_id: "exp_8" })), {
+			message: "stopped upstream",
+			export_id: "exp_8",
+			status: "cancelled",
+		});
+	});
+
+	it("hands back the full signed link untouched and nothing else from the service", async () => {
+		const calls: string[] = [];
+		const signedUrl =
+			"https://storage.example.com/exports/exp_1.csv?X-Signature=abc123&Expires=1767225600";
+		const callback = loggingTool(
+			{
+				downloadLogExport: async (id: string) => {
+					calls.push(id);
+					return {
+						signed_url: signedUrl,
+						bucket: "internal-bucket",
+						object_key: "org/exp_1.csv",
+					};
+				},
+			},
+			"download_log_export",
+		);
+
+		const result = parseToolResult(await callback({ export_id: "exp_1" }));
+		assert.deepEqual(calls, ["exp_1"]);
+		assert.deepEqual(result, {
+			message: "Download URL generated successfully",
+			export_id: "exp_1",
+			signed_url: signedUrl,
+		});
+	});
+});
+
+describe("update_log_export guards", () => {
+	it("reports the update with message, id, total, and object", async () => {
+		const callback = loggingTool(
+			{
+				updateLogExport: async () => ({
+					id: "exp_1",
+					total: 9,
+					object: "export",
+				}),
+			},
+			"update_log_export",
+		);
+		assert.deepEqual(parseToolResult(await callback({ export_id: "exp_1" })), {
+			message: "Successfully updated log export",
+			id: "exp_1",
+			total: 9,
+			object: "export",
+		});
+	});
+
+	it("omits an empty workspace id but forwards an empty field list", async () => {
+		const calls: unknown[] = [];
+		const callback = loggingTool(
+			{
+				updateLogExport: async (id: string, params: unknown) => {
+					calls.push([id, params]);
+					return { id, total: 0, object: "export" };
+				},
+			},
+			"update_log_export",
+		);
+		await callback({
+			export_id: "exp_1",
+			workspace_id: "",
+			requested_fields: [],
+		});
+		assert.deepEqual(calls, [["exp_1", { requested_data: [] }]]);
+	});
+
+	it("keeps falsy filters and empty time bounds and drops explicitly undefined ones", async () => {
+		const calls: unknown[] = [];
+		const callback = loggingTool(
+			{
+				updateLogExport: async (id: string, params: unknown) => {
+					calls.push([id, params]);
+					return { id, total: 0, object: "export" };
+				},
+			},
+			"update_log_export",
+		);
+		await callback({
+			export_id: "exp_1",
+			current_page: 0,
+			cost_max: 0,
+			status_code: "",
+			time_of_generation_min: "",
+			trace_id: undefined,
+			time_of_generation_max: undefined,
+		});
+		await callback({
+			export_id: "exp_2",
+			cost_min: undefined,
+			time_of_generation_min: undefined,
+		});
+		assert.deepEqual(calls, [
+			[
+				"exp_1",
+				{
+					filters: {
+						time_of_generation_min: "",
+						current_page: 0,
+						cost_max: 0,
+						status_code: "",
+					},
+				},
+			],
+			["exp_2", {}],
+		]);
 	});
 });
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { z } from "zod";
 import { registerConfigsTools } from "../src/tools/configs.tools.js";
 import { registerPromptsTools } from "../src/tools/prompts.tools.js";
 import {
@@ -1136,6 +1137,576 @@ describe("configuration mutation tools", () => {
 		]);
 	});
 });
+
+function configToolRegistration(name: string): {
+	inputSchema: z.ZodRawShape;
+	annotations?: Record<string, unknown>;
+} {
+	const registered = new Map<
+		string,
+		{ inputSchema: z.ZodRawShape; annotations?: Record<string, unknown> }
+	>();
+	registerConfigsTools(
+		{
+			registerTool: (
+				toolName: string,
+				config: {
+					inputSchema: z.ZodRawShape;
+					annotations?: Record<string, unknown>;
+				},
+			) => {
+				registered.set(toolName, config);
+			},
+		} as never,
+		{ configs: {} } as never,
+	);
+	const tool = registered.get(name);
+	assert.ok(tool, `expected ${name} to be registered`);
+	return tool;
+}
+
+function configInputSchema(name: string): z.ZodType {
+	return z.object(configToolRegistration(name).inputSchema);
+}
+
+function parsedData(
+	schema: z.ZodType,
+	input: unknown,
+): Record<string, unknown> {
+	const result = schema.safeParse(input);
+	assert.ok(result.success, JSON.stringify(result.error?.issues));
+	return result.data as Record<string, unknown>;
+}
+
+function issueMessages(schema: z.ZodType, input: unknown): string[] {
+	const result = schema.safeParse(input);
+	assert.equal(result.success, false, JSON.stringify(input));
+	return (result.error?.issues ?? []).map((issue) => issue.message);
+}
+
+const TARGET_MESSAGE = "Each target must have at least provider or virtual_key";
+
+describe("configuration tool input schemas", () => {
+	for (const [tool, required, base] of [
+		["create_config", "name", { name: "Production" }],
+		["update_config", "slug", { slug: "production" }],
+	] as const) {
+		describe(tool, () => {
+			const schema = configInputSchema(tool);
+
+			it("requires only the identifying field", () => {
+				const result = schema.safeParse({});
+				assert.equal(result.success, false);
+				assert.deepEqual(
+					result.error?.issues.map((issue) => issue.path),
+					[[required]],
+				);
+				assert.ok(schema.safeParse(base).success);
+			});
+
+			it("accepts each enum value and rejects others", () => {
+				for (const cache_mode of ["simple", "semantic"]) {
+					assert.equal(
+						parsedData(schema, { ...base, cache_mode }).cache_mode,
+						cache_mode,
+					);
+				}
+				for (const strategy_mode of ["loadbalance", "fallback"]) {
+					assert.equal(
+						parsedData(schema, { ...base, strategy_mode }).strategy_mode,
+						strategy_mode,
+					);
+				}
+				assert.equal(
+					schema.safeParse({ ...base, cache_mode: "exact" }).success,
+					false,
+				);
+				assert.equal(
+					schema.safeParse({ ...base, strategy_mode: "single" }).success,
+					false,
+				);
+			});
+
+			it("coerces numeric strings and enforces the numeric bounds", () => {
+				assert.equal(
+					parsedData(schema, { ...base, cache_max_age: "30" }).cache_max_age,
+					30,
+				);
+				assert.equal(
+					schema.safeParse({ ...base, cache_max_age: 0 }).success,
+					false,
+				);
+				assert.equal(
+					schema.safeParse({ ...base, cache_max_age: -1 }).success,
+					false,
+				);
+
+				assert.equal(
+					parsedData(schema, { ...base, retry_attempts: "5" }).retry_attempts,
+					5,
+				);
+				assert.equal(
+					parsedData(schema, { ...base, retry_attempts: 1 }).retry_attempts,
+					1,
+				);
+				assert.equal(
+					schema.safeParse({ ...base, retry_attempts: 6 }).success,
+					false,
+				);
+				assert.equal(
+					schema.safeParse({ ...base, retry_attempts: 0 }).success,
+					false,
+				);
+				assert.equal(
+					schema.safeParse({ ...base, retry_attempts: "many" }).success,
+					false,
+				);
+
+				assert.deepEqual(
+					parsedData(schema, { ...base, retry_on_status_codes: ["429", 503] })
+						.retry_on_status_codes,
+					[429, 503],
+				);
+			});
+
+			it("accepts targets with either routing field and rejects an empty one", () => {
+				const targets = [
+					{ provider: "openai" },
+					{ virtual_key: "vk-1" },
+					{ provider: "anthropic", virtual_key: "vk-2" },
+				];
+				assert.deepEqual(
+					parsedData(schema, { ...base, targets }).targets,
+					targets,
+				);
+				assert.deepEqual(issueMessages(schema, { ...base, targets: [{}] }), [
+					TARGET_MESSAGE,
+				]);
+			});
+		});
+	}
+
+	it("update_config accepts both status values and optional name", () => {
+		const schema = configInputSchema("update_config");
+		for (const status of ["active", "inactive"]) {
+			assert.equal(
+				parsedData(schema, { slug: "production", status }).status,
+				status,
+			);
+		}
+		assert.equal(
+			schema.safeParse({ slug: "production", status: "paused" }).success,
+			false,
+		);
+		assert.equal(
+			parsedData(schema, { slug: "production", name: "Renamed" }).name,
+			"Renamed",
+		);
+		assert.equal(
+			parsedData(schema, { slug: "production", auto_caching: false })
+				.auto_caching,
+			false,
+		);
+	});
+
+	it("create_config treats workspace_id and auto_caching as optional", () => {
+		const schema = configInputSchema("create_config");
+		const data = parsedData(schema, {
+			name: "Production",
+			workspace_id: "workspace-1",
+			auto_caching: true,
+		});
+		assert.equal(data.workspace_id, "workspace-1");
+		assert.equal(data.auto_caching, true);
+	});
+
+	it("requires a slug on get, delete and version listing", () => {
+		for (const tool of [
+			"get_config",
+			"delete_config",
+			"list_config_versions",
+		]) {
+			const schema = configInputSchema(tool);
+			assert.equal(schema.safeParse({}).success, false, tool);
+			assert.equal(
+				parsedData(schema, { slug: "production" }).slug,
+				"production",
+				tool,
+			);
+		}
+	});
+
+	it("declares update_config as a non-read-only, non-idempotent, closed-world write", () => {
+		assert.deepEqual(configToolRegistration("update_config").annotations, {
+			readOnlyHint: false,
+			idempotentHint: false,
+			openWorldHint: false,
+		});
+	});
+});
+
+describe("configuration tool guard mutants", () => {
+	it("create_config reports the exact validation messages without calling the service", async () => {
+		let createCalls = 0;
+		const callback = configCallbacks({
+			createConfig: async () => {
+				createCalls += 1;
+				return { id: "config-1" };
+			},
+		}).get("create_config");
+		assert.ok(callback, "expected create_config to be registered");
+
+		const messagesFor = async (input: unknown) => {
+			const error = (await callback(input).then(
+				() => undefined,
+				(caught: unknown) => caught,
+			)) as { issues?: Array<{ message: string }> } | undefined;
+			return error?.issues?.map((issue) => issue.message);
+		};
+		assert.deepEqual(await messagesFor({ name: "Empty" }), [
+			"At least one config setting (auto_caching, cache_mode, retry_attempts, strategy_mode, or targets) must be provided",
+		]);
+		assert.deepEqual(await messagesFor({ name: "Bad", targets: [{}] }), [
+			TARGET_MESSAGE,
+		]);
+		assert.equal(createCalls, 0);
+	});
+
+	it("create_config accepts a single setting of any kind", async () => {
+		const payloads: unknown[] = [];
+		const callback = configCallbacks({
+			createConfig: async (payload: unknown) => {
+				payloads.push(payload);
+				return { id: "config-1", version_id: "version-1" };
+			},
+		}).get("create_config");
+		assert.ok(callback, "expected create_config to be registered");
+
+		const settings: Array<[Record<string, unknown>, Record<string, unknown>]> =
+			[
+				[{ auto_caching: false }, { auto_caching: false }],
+				[{ cache_max_age: 30 }, { cache: { max_age: 30 } }],
+				[
+					{ retry_on_status_codes: [429] },
+					{ retry: { on_status_codes: [429] } },
+				],
+				[
+					{ strategy_mode: "loadbalance" },
+					{ strategy: { mode: "loadbalance" } },
+				],
+				[
+					{ targets: [{ provider: "openai" }] },
+					{ targets: [{ provider: "openai" }] },
+				],
+				[
+					{ targets: [{ virtual_key: "vk-1" }] },
+					{ targets: [{ virtual_key: "vk-1" }] },
+				],
+			];
+		for (const [input, expected] of settings) {
+			await callback({ name: "Solo", ...input });
+			const sent = payloads.at(-1) as {
+				name: string;
+				config: Record<string, unknown>;
+			};
+			assert.equal(sent.name, "Solo");
+			assert.deepEqual(JSON.parse(JSON.stringify(sent.config)), expected);
+		}
+		assert.equal(payloads.length, settings.length);
+	});
+
+	it("create_config echoes the exact message and only includes a non-empty note", async () => {
+		const results: Array<Record<string, unknown>> = [
+			{
+				id: "config-1",
+				version_id: "version-1",
+				note: "Use list_config_versions",
+			},
+			{ id: "config-2", version_id: "version-2" },
+			{ id: "config-3", version_id: "version-3", note: "" },
+		];
+		const callback = configCallbacks({
+			createConfig: async () => results.shift(),
+		}).get("create_config");
+		assert.ok(callback, "expected create_config to be registered");
+
+		const withNote = parseToolResult(
+			await callback({ name: "Production", auto_caching: true }),
+		);
+		assert.deepEqual(withNote, {
+			message: 'Successfully created configuration "Production"',
+			id: "config-1",
+			version_id: "version-1",
+			note: "Use list_config_versions",
+		});
+		const withoutNote = parseToolResult(
+			await callback({ name: "Staging", auto_caching: true }),
+		);
+		assert.deepEqual(withoutNote, {
+			message: 'Successfully created configuration "Staging"',
+			id: "config-2",
+			version_id: "version-2",
+		});
+		const emptyNote = parseToolResult(
+			await callback({ name: "Dev", auto_caching: true }),
+		);
+		assert.equal("note" in emptyNote, false);
+	});
+
+	it("update_config reads then writes the full merged config (D12 current behaviour)", async () => {
+		const current = {
+			config: {
+				auto_caching: true,
+				request_timeout: 3000,
+				cache: { mode: "simple", max_age: 60, namespace: "ns" },
+				retry: { attempts: 3, on_status_codes: [500] },
+				strategy: { mode: "fallback", on_status_codes: [429] },
+				targets: [{ provider: "openai" }, { provider: "anthropic" }],
+			},
+		};
+		const settings = updateRecorder(current);
+		await settings.callback({ slug: "production", retry_attempts: 2 });
+		// A partial settings update still PUTs the whole config: every untouched
+		// key, including ones this tool never exposes, is sent back unchanged.
+		assert.deepEqual(settings.gets, ["production"]);
+		assert.deepEqual(settings.puts, [
+			{
+				slug: "production",
+				payload: {
+					config: {
+						...current.config,
+						retry: { attempts: 2, on_status_codes: [500] },
+					},
+				},
+			},
+		]);
+
+		// A name or status only update never reads the config and sends no config
+		// key, so whether Portkey keeps the stored config for such a PUT is a
+		// live API question (roadmap D12), not something this suite can settle.
+		const nameOnly = updateRecorder(current);
+		await nameOnly.callback({ slug: "production", name: "Renamed" });
+		assert.deepEqual(nameOnly.gets, []);
+		assert.equal(nameOnly.puts.length, 1);
+		assert.deepEqual(nameOnly.puts[0], {
+			slug: "production",
+			payload: { name: "Renamed" },
+		});
+		assert.equal("config" in (nameOnly.puts[0].payload as object), false);
+	});
+
+	it("update_config replaces targets and keeps unrelated settings when only targets change", async () => {
+		const recorder = updateRecorder({
+			config: {
+				cache: { mode: "simple" },
+				strategy: { mode: "fallback" },
+				targets: [{ provider: "openai" }],
+			},
+		});
+		await recorder.callback({
+			slug: "production",
+			targets: [{ virtual_key: "vk-new" }],
+		});
+		assert.deepEqual(recorder.gets, ["production"]);
+		assert.deepEqual(recorder.puts, [
+			{
+				slug: "production",
+				payload: {
+					config: {
+						cache: { mode: "simple" },
+						strategy: { mode: "fallback" },
+						targets: [{ virtual_key: "vk-new" }],
+					},
+				},
+			},
+		]);
+	});
+
+	it("update_config sets auto_caching to the requested value in both directions", async () => {
+		const turnOff = updateRecorder({ config: { auto_caching: true } });
+		await turnOff.callback({ slug: "production", auto_caching: false });
+		assert.deepEqual(turnOff.puts[0].payload, {
+			config: { auto_caching: false },
+		});
+
+		const turnOn = updateRecorder({ config: { auto_caching: false } });
+		await turnOn.callback({ slug: "production", auto_caching: true });
+		assert.deepEqual(turnOn.puts[0].payload, {
+			config: { auto_caching: true },
+		});
+	});
+
+	it("update_config builds the settings from an empty config when the read returns none", async () => {
+		const recorder = updateRecorder({});
+		await recorder.callback({
+			slug: "production",
+			cache_mode: "semantic",
+			retry_attempts: 2,
+			strategy_mode: "fallback",
+		});
+		assert.deepEqual(recorder.puts[0].payload, {
+			config: {
+				cache: { mode: "semantic" },
+				retry: { attempts: 2 },
+				strategy: { mode: "fallback" },
+			},
+		});
+	});
+
+	it("update_config forwards an empty name and sends no config for it", async () => {
+		const recorder = updateRecorder({ config: {} });
+		await recorder.callback({ slug: "production", name: "" });
+		assert.deepEqual(recorder.gets, []);
+		assert.deepEqual(recorder.puts[0].payload, { name: "" });
+	});
+
+	it("update_config reports the slug, the service success flag, and a non-empty note", async () => {
+		const results: Array<Record<string, unknown>> = [
+			{
+				success: false,
+				version_id: "version-9",
+				note: "Check list_config_versions",
+			},
+			{ success: true, version_id: "version-10" },
+			{ success: true, version_id: "version-11", note: "" },
+		];
+		const callback = configCallbacks({
+			updateConfig: async () => results.shift(),
+		}).get("update_config");
+		assert.ok(callback, "expected update_config to be registered");
+
+		assert.deepEqual(
+			parseToolResult(await callback({ slug: "production", name: "A" })),
+			{
+				message: 'Successfully updated configuration "production"',
+				success: false,
+				version_id: "version-9",
+				note: "Check list_config_versions",
+			},
+		);
+		assert.deepEqual(
+			parseToolResult(await callback({ slug: "staging", name: "B" })),
+			{
+				message: 'Successfully updated configuration "staging"',
+				success: true,
+				version_id: "version-10",
+			},
+		);
+		assert.equal(
+			"note" in parseToolResult(await callback({ slug: "dev", name: "C" })),
+			false,
+		);
+	});
+
+	it("delete_config reports the exact message and a failed service result", async () => {
+		const callback = configCallbacks({
+			deleteConfig: async () => ({ success: false }),
+		}).get("delete_config");
+		assert.ok(callback, "expected delete_config to be registered");
+		assert.deepEqual(parseToolResult(await callback({ slug: "production" })), {
+			message: 'Successfully deleted configuration "production"',
+			success: false,
+		});
+	});
+
+	it("returns empty collections when the service omits data", async () => {
+		const callbacks = configCallbacks({
+			listConfigs: async () => ({ total: 0 }),
+			listConfigVersions: async () => ({ total: 0 }),
+		});
+		const list = callbacks.get("list_configs");
+		const versions = callbacks.get("list_config_versions");
+		assert.ok(list && versions, "expected both tools to be registered");
+
+		assert.deepEqual(parseToolResult(await list({})), {
+			total: 0,
+			configurations: [],
+		});
+		assert.deepEqual(parseToolResult(await versions({ slug: "production" })), {
+			total: 0,
+			versions: [],
+		});
+	});
+
+	it("get_config echoes identifiers and strips unknown nested fields", async () => {
+		const callback = configCallbacks({
+			getConfig: async () => ({
+				id: "config-1",
+				slug: "production",
+				name: "Production",
+				status: "active",
+				config: {
+					auto_caching: false,
+					request_timeout: 3000,
+					cache: { mode: "simple", max_age: 60, namespace: "ns" },
+					retry: { attempts: 2, on_status_codes: [429], backoff: "exp" },
+					strategy: {
+						mode: "fallback",
+						on_status_codes: [500],
+						conditions: [],
+					},
+					targets: [{ provider: "openai", virtual_key: "vk-1", weight: 2 }],
+				},
+			}),
+		}).get("get_config");
+		assert.ok(callback, "expected get_config to be registered");
+
+		assert.deepEqual(parseToolResult(await callback({ slug: "production" })), {
+			id: "config-1",
+			slug: "production",
+			name: "Production",
+			status: "active",
+			config: {
+				auto_caching: false,
+				cache: { mode: "simple", max_age: 60 },
+				retry: { attempts: 2, on_status_codes: [429] },
+				strategy: { mode: "fallback" },
+				targets: [{ provider: "openai", virtual_key: "vk-1" }],
+			},
+		});
+	});
+
+	it("get_config returns an empty config object when no settings exist", async () => {
+		const callback = configCallbacks({
+			getConfig: async () => ({
+				id: "config-2",
+				slug: "bare",
+				name: "Bare",
+				status: "inactive",
+				config: {},
+			}),
+		}).get("get_config");
+		assert.ok(callback, "expected get_config to be registered");
+
+		assert.deepEqual(parseToolResult(await callback({ slug: "bare" })), {
+			id: "config-2",
+			slug: "bare",
+			name: "Bare",
+			status: "inactive",
+			config: {},
+		});
+	});
+});
+
+function updateRecorder(
+	current: unknown,
+	result: unknown = { success: true, version_id: "version-2" },
+) {
+	const gets: string[] = [];
+	const puts: Array<{ slug: string; payload: unknown }> = [];
+	const callback = configCallbacks({
+		getConfig: async (slug: string) => {
+			gets.push(slug);
+			return current;
+		},
+		updateConfig: async (slug: string, payload: unknown) => {
+			puts.push({ slug, payload });
+			return result;
+		},
+	}).get("update_config");
+	assert.ok(callback, "expected update_config to be registered");
+	return { callback, gets, puts };
+}
 
 describe("prompt version label ids", () => {
 	it("surfaces prompt_version_label_id from get_prompt and get_prompt_version", async () => {

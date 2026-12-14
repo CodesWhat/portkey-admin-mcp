@@ -41,6 +41,9 @@ when its release scope is assigned, rather than from an assumed next version.
 - Run Biome rather than hand-formatting TypeScript or JSON.
 - Add automated tests for major new functionality and regression tests for bug
   fixes where a stable reproducer is possible.
+- Parsers that take untrusted input get a fast-check property in
+  `tests/property-parsers.test.ts` (fixed seed; a failure prints the seed and
+  path to replay).
 - Update `ENDPOINTS.md`, the README, roadmap, or deployment documentation when
   public behavior changes.
 - Never commit API keys, tokens, `.env` files, production data, or Vercel
@@ -79,6 +82,31 @@ or the [public API](https://api.qlty.sh/openapi.json), so local enforcement does
 not refresh the official maintainability badge. Keeping that badge current
 still requires Cloud analysis. See the [analysis-minute billing rules](https://docs.qlty.sh/cloud/billing/analysis-minutes).
 The required check names remain `actionlint`, `dependency-review`, and `checks`.
+
+## Mutation testing
+
+Stryker mutates the security-critical core (`src/lib/auth.ts`, `security.ts`,
+`http-app.ts`, `credential-redaction.ts`, `limits.ts`, `request-path.ts`,
+`path-segment.ts` and `src/services/base.service.ts`) and reports which mutants
+the tests miss. The `Mutation` workflow runs it weekly and on manual dispatch,
+not on pull requests, and publishes the score in the job summary and a
+`mutation-report` artifact. The score has no failing threshold yet.
+
+To run it locally, mutate one small file at a time and keep the concurrency low:
+
+```sh
+npx stryker run --mutate src/lib/request-path.ts --concurrency 2
+```
+
+`npm run test:mutation` runs the full file list and takes much longer, so leave
+that to CI. Reports land in `reports/mutation/`, which Git ignores. The
+[configuration](stryker.config.mjs) explains the runner choice.
+
+Tests that spawn a child process, like `tests/http-server.test.ts` running
+`src/server.ts`, count too. The child inherits the active mutant through the
+environment, and `scripts/stryker-child-coverage.mjs` reports which mutants the
+child reached back to the test process during the dry run. If you spawn another
+child in a test, pass `...process.env` to it so the mutant stays active.
 
 ## Commit messages
 

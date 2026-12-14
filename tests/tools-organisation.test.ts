@@ -421,6 +421,20 @@ describe("organisation request validation", () => {
 		);
 		assert.equal(parses("delete_auth_domain", {}), false);
 	});
+	it("does not count the id as a field and reports the documented messages", () => {
+		const id = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+		const messages = (tool: string, args: unknown) => {
+			const result = organisationTools()(tool).schema.safeParse(args);
+			assert.equal(result.success, false, tool);
+			return result.error?.issues.map((issue) => issue.message);
+		};
+		assert.deepEqual(messages("update_auth_domain", { id }), [
+			"Provide at least one field to update",
+		]);
+		assert.deepEqual(messages("verify_auth_domain", { id }), [
+			"Provide email to request a code or verification_code to confirm it",
+		]);
+	});
 	it("validates SCIM settings and group mapping requests", () => {
 		const id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 		assert.ok(parses("update_scim_settings", { scim_enabled: true }));

@@ -1177,6 +1177,57 @@ describe("PromptsService.validateBillingMetadata", () => {
 		assert.deepEqual(result.errors, []);
 		assert.deepEqual(result.warnings, []);
 	});
+
+	it("rejects metadata missing any single required field", () => {
+		const service = new PromptsService("test-dummy-key");
+		const complete = {
+			client_id: "test-client",
+			app: "support-console",
+			env: "qa",
+			project_id: "project-1",
+		};
+		for (const field of ["client_id", "app", "env"] as const) {
+			const result = service.validateBillingMetadata({
+				...complete,
+				[field]: undefined,
+			});
+			assert.equal(result.valid, false, field);
+			assert.deepEqual(result.errors, [`Missing required field: ${field}`]);
+			assert.deepEqual(result.warnings, []);
+		}
+	});
+
+	it("lists every missing field in order and warns about a missing project_id", () => {
+		const result = new PromptsService("test-dummy-key").validateBillingMetadata(
+			{},
+		);
+
+		assert.equal(result.valid, false);
+		assert.deepEqual(result.errors, [
+			"Missing required field: client_id",
+			"Missing required field: app",
+			"Missing required field: env",
+		]);
+		assert.deepEqual(result.warnings, [
+			"Missing recommended field: project_id (helps with billing attribution)",
+		]);
+	});
+
+	it("keeps valid metadata valid and only warns when project_id is missing", () => {
+		const result = new PromptsService("test-dummy-key").validateBillingMetadata(
+			{
+				client_id: "test-client",
+				app: "support-console",
+				env: "qa",
+			},
+		);
+
+		assert.equal(result.valid, true);
+		assert.deepEqual(result.errors, []);
+		assert.deepEqual(result.warnings, [
+			"Missing recommended field: project_id (helps with billing attribution)",
+		]);
+	});
 });
 
 // ---------------------------------------------------------------------------
