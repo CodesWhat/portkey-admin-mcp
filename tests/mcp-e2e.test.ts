@@ -184,6 +184,7 @@ describe("modern stdio protocol", () => {
 				...cleanEnv,
 				PORTKEY_API_KEY: "x",
 				PORTKEY_TOOLS: " list_prompts , get_config ,",
+				LOG_LEVEL: "info",
 			},
 			stderr: "pipe",
 		});
