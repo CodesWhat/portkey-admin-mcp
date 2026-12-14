@@ -154,6 +154,90 @@ describe("redactAuditRequestHeaders", () => {
 	});
 });
 
+describe("isCredentialHeaderName without a listed word", () => {
+	const credentialNames = [
+		"Ocp-Apim-Subscription-Key",
+		"x-auth-key",
+		"x-functions-key",
+		"x-goog-api-key",
+		"x-ms-encryption-key",
+		"x-amz-server-side-encryption-customer-key",
+		"apikey",
+		"APIKEY",
+		"x-apikey",
+		"x-access-key",
+		"x_access_key",
+		"x-subscriptionkey",
+		"key",
+		"Key",
+		"x-signature",
+		"x-hub-signature-256",
+		"X-Amz-Signature",
+		"x-session-id",
+		"Mcp-Session-Id",
+		"x-session",
+		"x-cookie",
+		"cookie2",
+		"x-cloud-cookie",
+	];
+	const plainNames = [
+		"x-idempotency-key",
+		"Idempotency-Key",
+		"x-cache-key",
+		"x_partition_key",
+		"x-sort-key",
+		"x-routing-key",
+		"x-shard-key",
+		"x-monkey",
+		"keyboard-layout",
+		"x-key-id",
+		"x-keyed-by",
+		"x-request-id",
+		"x-portkey-config",
+		"x-portkey-trace-id",
+	];
+
+	it("masks names whose last word is key, or that join to a key phrase", () => {
+		for (const name of credentialNames) {
+			assert.equal(isCredentialHeaderName(name), true, name);
+			assert.equal(isCredentialHeaderName(name.toUpperCase()), true, name);
+		}
+	});
+
+	it("leaves non-secret key headers and look-alikes alone", () => {
+		for (const name of plainNames) {
+			assert.equal(isCredentialHeaderName(name), false, name);
+			assert.equal(isCredentialHeaderName(name.toUpperCase()), false, name);
+		}
+	});
+
+	it("still masks an idempotency or cache name that also names a credential", () => {
+		for (const name of [
+			"x-idempotency-api-key",
+			"x-cache-secret-key",
+			"x-cache-access-key",
+			"x-partition-token",
+		]) {
+			assert.equal(isCredentialHeaderName(name), true, name);
+		}
+	});
+
+	it("masks them in a header map and keeps the other headers", () => {
+		const headers = {
+			"Ocp-Apim-Subscription-Key": "SECRET-APIM",
+			"x-functions-key": "SECRET-FN",
+			"x-idempotency-key": "idem-1",
+			"x-request-id": "req-1",
+		};
+		assert.deepEqual(redactCredentialHeaders(headers), {
+			"Ocp-Apim-Subscription-Key": MASK,
+			"x-functions-key": MASK,
+			"x-idempotency-key": "idem-1",
+			"x-request-id": "req-1",
+		});
+	});
+});
+
 describe("x-portkey-config header", () => {
 	const inlineConfig = {
 		strategy: { mode: "fallback" },
