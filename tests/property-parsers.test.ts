@@ -84,6 +84,8 @@ function oracleHost(host: string): boolean {
 }
 
 function oracleOrigin(origin: string): boolean {
+	// An empty Origin means the header is absent, which validateOrigin allows.
+	if (origin === "") return true;
 	try {
 		const url = new URL(origin);
 		return ENTRIES.some(
@@ -529,6 +531,25 @@ function assertContract(
 	}
 }
 
+// The status the parser should report for a body as received on the wire: a
+// finite top-level status_code in a JSON object wins, otherwise the HTTP status.
+function expectedStatus(text: string, status: number): number {
+	try {
+		const parsed: unknown = JSON.parse(text);
+		if (
+			typeof parsed === "object" &&
+			parsed !== null &&
+			!Array.isArray(parsed)
+		) {
+			const code = (parsed as Record<string, unknown>).status_code;
+			if (typeof code === "number" && Number.isFinite(code)) return code;
+		}
+	} catch {
+		// Not JSON: the HTTP status stands.
+	}
+	return status;
+}
+
 describe("parseErrorResponse (properties)", () => {
 	it("never throws and always returns a typed, non-empty message for any text", async () => {
 		await fc.assert(
@@ -538,7 +559,7 @@ describe("parseErrorResponse (properties)", () => {
 				async (status, text) => {
 					const result = await parseErrorResponse(respond(status, text));
 					assertContract(result, JSON.stringify(text));
-					assert.equal(result.status_code, status);
+					assert.equal(result.status_code, expectedStatus(text, status));
 				},
 			),
 		);
@@ -557,7 +578,9 @@ describe("parseErrorResponse (properties)", () => {
 				async (status, body) => {
 					const result = await parseErrorResponse(respond(status, body));
 					assertContract(result, String(body));
-					assert.equal(result.status_code, status);
+					const text =
+						typeof body === "string" ? body : new TextDecoder().decode(body);
+					assert.equal(result.status_code, expectedStatus(text, status));
 				},
 			),
 		);
@@ -592,11 +615,9 @@ describe("parseErrorResponse (properties)", () => {
 					typeof code === "string" ? code : undefined,
 					raw,
 				);
-				assert.equal(
-					result.status_code,
-					typeof body.status_code === "number" ? body.status_code : status,
-					raw,
-				);
+				// Compare against what the parser receives: serialization turns
+				// -0 into 0.
+				assert.equal(result.status_code, expectedStatus(raw, status), raw);
 			}),
 		);
 	});
