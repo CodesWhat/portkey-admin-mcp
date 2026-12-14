@@ -157,6 +157,85 @@ export function assertNoRedactedMarkers(value: unknown): void {
 	);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * True when an HTTP header name carries a credential. Names are matched like
+ * `isCredentialKey` (so Authorization, Proxy-Authorization, Cookie, Set-Cookie,
+ * x-api-key, api-key, x-portkey-api-key and any name with secret, password or
+ * token in it), plus Portkey's `x-portkey-virtual-key`. Header names are case
+ * insensitive, and so is this.
+ */
+export function isCredentialHeaderName(name: string): boolean {
+	return isCredentialKey(name) || normalizeKey(name).includes("virtualkey");
+}
+
+/**
+ * Masks the values of credential-named headers in a header map and leaves every
+ * other header, and the original spelling of every name, as it was. Unlike
+ * `redactCredentials`, which masks every value under a `headers` key, this is
+ * for logs, where Content-Type and trace headers are worth reading. A value
+ * that isn't a plain object comes back unchanged.
+ */
+export function redactCredentialHeaders(headers: unknown): unknown {
+	if (!isPlainObject(headers)) return headers;
+	return Object.fromEntries(
+		Object.entries(headers).map(([name, value]) => [
+			name,
+			isCredentialHeaderName(name) ? REDACTED : value,
+		]),
+	);
+}
+
+/** Keys that hold a header map in a gateway log. */
+function isLogHeaderMapKey(key: string): boolean {
+	const normalized = normalizeKey(key);
+	return normalized === "headers" || normalized === "portkeyheaders";
+}
+
+/**
+ * Masks credential-named headers everywhere in a gateway log: `request`,
+ * `response`, the debug snapshots, and any other `headers` or `portkeyHeaders`
+ * map. Every `body` is left alone, whatever it holds.
+ */
+export function redactLogHeaders(log: unknown): unknown {
+	if (Array.isArray(log)) return log.map(redactLogHeaders);
+	if (!isPlainObject(log)) return log;
+	return Object.fromEntries(
+		Object.entries(log).map(([key, value]) => {
+			if (key === "body") return [key, value];
+			if (isLogHeaderMapKey(key) && isPlainObject(value)) {
+				return [key, redactCredentialHeaders(value)];
+			}
+			return [key, redactLogHeaders(value)];
+		}),
+	);
+}
+
+/**
+ * Masks credential-named headers in an audit record's `request_headers`, which
+ * Portkey returns as a JSON string. A string that doesn't parse to an object,
+ * or that holds no credential header, comes back exactly as it was. A header
+ * map that arrives already parsed is masked as is.
+ */
+export function redactAuditRequestHeaders(raw: unknown): unknown {
+	if (typeof raw !== "string") return redactCredentialHeaders(raw);
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return raw;
+	}
+	if (!isPlainObject(parsed)) return raw;
+	const redacted = redactCredentialHeaders(parsed) as Record<string, unknown>;
+	const masked = Object.keys(parsed).some((name) =>
+		isCredentialHeaderName(name),
+	);
+	return masked ? JSON.stringify(redacted) : raw;
+}
+
 /**
  * Recursively masks credential-named values in objects and arrays. Values under
  * a header map (`custom_headers` or `headers`) are always masked, whatever
