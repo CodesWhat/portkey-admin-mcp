@@ -278,6 +278,7 @@ describe("BaseService HTTP lifecycle", () => {
 			"/model-configs/pricing/openai/gpt-5",
 		);
 		assert.equal(capturedUrl(0).searchParams.get("currency"), "USD");
+		assert.equal(capturedFetches[0]?.init?.method, "GET");
 		assert.deepEqual(capturedHeaders(0), { Accept: "application/json" });
 	});
 
@@ -951,5 +952,155 @@ describe("path segment hardening", () => {
 		for (const good of ["ws-1", "my.slug", "guard_abc", "a b"]) {
 			assert.equal(PathIdSchema.safeParse(good).success, true, good);
 		}
+	});
+});
+
+describe("validateUrl override flags and hints", () => {
+	it("names the override variable in each refusal", () => {
+		delete process.env.PORTKEY_ALLOW_PRIVATE_BASE_URL;
+		delete process.env.PORTKEY_ALLOW_INSECURE_HTTP;
+		assert.throws(
+			() => validateUrl("https://127.0.0.1/v1"),
+			(error: unknown) =>
+				error instanceof Error &&
+				error.message ===
+					"Refusing to use a loopback or private-network PORTKEY_BASE_URL host: 127.0.0.1. Set PORTKEY_ALLOW_PRIVATE_BASE_URL=true to allow self-hosted gateways on loopback or private networks.",
+		);
+		assert.throws(
+			() => validateUrl("http://gateway.example.com/v1"),
+			(error: unknown) =>
+				error instanceof Error &&
+				error.message ===
+					"Refusing insecure HTTP PORTKEY_BASE_URL: http://gateway.example.com. Set PORTKEY_ALLOW_INSECURE_HTTP=true only for a trusted self-hosted gateway when TLS is unavailable.",
+		);
+	});
+
+	it("honours an override only when the whole value is 1, true or yes", () => {
+		for (const value of ["1", "true", "yes", "YES", " True "]) {
+			process.env.PORTKEY_ALLOW_PRIVATE_BASE_URL = value;
+			assert.doesNotThrow(() => validateUrl("https://127.0.0.1/v1"), value);
+			process.env.PORTKEY_ALLOW_INSECURE_HTTP = value;
+			assert.doesNotThrow(
+				() => validateUrl("http://gateway.example.com/v1"),
+				value,
+			);
+		}
+		for (const value of ["not-true", "no1", "truthy", "yesterday", "10", ""]) {
+			process.env.PORTKEY_ALLOW_PRIVATE_BASE_URL = value;
+			assert.throws(
+				() => validateUrl("https://127.0.0.1/v1"),
+				/Refusing to use a loopback or private-network/,
+				value,
+			);
+			process.env.PORTKEY_ALLOW_INSECURE_HTTP = value;
+			assert.throws(
+				() => validateUrl("http://gateway.example.com/v1"),
+				/Refusing insecure HTTP/,
+				value,
+			);
+		}
+	});
+});
+
+describe("isPrivateOrLocalHost host parsing", () => {
+	it("anchors the dotted-quad match to the whole host", () => {
+		assert.equal(isPrivateOrLocalHost("10.0.0.1.nip.io"), false);
+		assert.equal(isPrivateOrLocalHost("evil.10.0.0.1"), false);
+		assert.equal(isPrivateOrLocalHost("10.0.0.1"), true);
+	});
+
+	it("trims, lowercases and strips only the outer brackets", () => {
+		assert.equal(isPrivateOrLocalHost("  10.0.0.1 "), true);
+		assert.equal(isPrivateOrLocalHost(" LocalHost "), true);
+		assert.equal(isPrivateOrLocalHost("[::1]"), true);
+		assert.equal(isPrivateOrLocalHost("[fe80::1]"), true);
+		assert.equal(isPrivateOrLocalHost("10.[0.0.1"), false);
+		assert.equal(isPrivateOrLocalHost("10.0.0].1"), false);
+		assert.equal(isPrivateOrLocalHost("[10.0.0.1"), true);
+		assert.equal(isPrivateOrLocalHost("10.0.0.1]"), true);
+	});
+
+	// new URL() canonicalises hostnames, so validateUrl never hands the parser a
+	// malformed literal. The parser still has to reject one rather than guess at a
+	// private address, so these call the export directly.
+	it("treats an IPv4 octet above 255 as not an address", () => {
+		for (const host of [
+			"10.256.0.1",
+			"127.0.0.256",
+			"192.168.300.1",
+			"172.16.0.999",
+			"0.0.0.256",
+			"::ffff:10.0.0.300",
+		]) {
+			assert.equal(isPrivateOrLocalHost(host), false, host);
+		}
+		assert.equal(isPrivateOrLocalHost("10.255.0.1"), true);
+		assert.equal(isPrivateOrLocalHost("::ffff:10.0.0.255"), true);
+	});
+
+	it("rejects an IPv6 literal with more than one '::'", () => {
+		for (const host of ["::1::", "fe80::1::2", "::ffff::a00:1"]) {
+			assert.equal(isPrivateOrLocalHost(host), false, host);
+		}
+		assert.equal(isPrivateOrLocalHost("fe80::1"), true);
+	});
+
+	it("rejects IPv6 groups that are not 1 to 4 hex digits", () => {
+		for (const host of [
+			"fe80::zz",
+			"fe80::1:zz",
+			"fe80::zz1",
+			"fe80::1zz",
+			"fe80::12345",
+			"fe80:::1",
+			"zz::1",
+		]) {
+			assert.equal(isPrivateOrLocalHost(host), false, host);
+		}
+		assert.equal(isPrivateOrLocalHost("fe80::1234"), true);
+		assert.equal(isPrivateOrLocalHost("fe80::a"), true);
+	});
+
+	it("requires exactly eight groups when there is no '::'", () => {
+		for (const host of ["fe80:1", "fe80:0:0:0:0:0:1", "fe80:0:0:0:0:0:0:0:1"]) {
+			assert.equal(isPrivateOrLocalHost(host), false, host);
+		}
+		assert.equal(isPrivateOrLocalHost("fe80:0:0:0:0:0:0:1"), true);
+	});
+
+	it("lets '::' stand for exactly one group but not for none", () => {
+		// Eight written groups plus "::" leaves nothing for "::" to expand to.
+		assert.equal(isPrivateOrLocalHost("fe80:2:3:4::5:6:7:8"), false);
+		assert.equal(isPrivateOrLocalHost("fe80:2:3::4:5:6:7"), true);
+		assert.equal(isPrivateOrLocalHost("fe80::2:3:4:5:6:7"), true);
+		// Nine written groups would leave a negative expansion.
+		assert.equal(isPrivateOrLocalHost("fe80:2:3:4::5:6:7:8:9"), false);
+	});
+
+	it("only treats ::1 as loopback when the first seven groups are zero", () => {
+		assert.equal(isPrivateOrLocalHost("::1"), true);
+		assert.equal(isPrivateOrLocalHost("0:0:0:0:0:0:0:1"), true);
+		assert.equal(isPrivateOrLocalHost("2001:db8:1:2:3:4:5:1"), false);
+		assert.equal(isPrivateOrLocalHost("1:2:3:4:5:6:7:1"), false);
+		assert.equal(isPrivateOrLocalHost("2001:db8::1"), false);
+	});
+
+	it("only unwraps IPv4-mapped and IPv4-compatible hosts with a zero fifth group", () => {
+		assert.equal(isPrivateOrLocalHost("::ffff:a00:1"), true);
+		assert.equal(isPrivateOrLocalHost("::a00:1"), true);
+		// A non-zero fifth group is neither form, so the embedded 10.0.0.1 is inert.
+		assert.equal(isPrivateOrLocalHost("::1:ffff:a00:1"), false);
+		assert.equal(isPrivateOrLocalHost("::1:0:a00:1"), false);
+		// A sixth group that is neither 0 nor ffff is not a mapped form either.
+		assert.equal(isPrivateOrLocalHost("::5:a00:1"), false);
+		assert.equal(isPrivateOrLocalHost("::1:5:a00:1"), false);
+	});
+
+	it("only unwraps NAT64 hosts whose middle four groups are all zero", () => {
+		assert.equal(isPrivateOrLocalHost("64:ff9b::a00:1"), true);
+		assert.equal(isPrivateOrLocalHost("64:ff9b:0:0:0:0:a00:1"), true);
+		assert.equal(isPrivateOrLocalHost("64:ff9b:1::a00:1"), false);
+		assert.equal(isPrivateOrLocalHost("64:ff9b::1:0:a00:1"), false);
+		assert.equal(isPrivateOrLocalHost("64:ff9b:1:2:3:4:a00:1"), false);
 	});
 });
