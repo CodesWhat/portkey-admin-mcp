@@ -35,6 +35,7 @@ import { assertByteLimitsConfigured } from "./fetch.js";
 import { Logger } from "./logger.js";
 import {
 	createMcpServer,
+	logReadOnlyMode,
 	parseConfiguredToolDomains,
 	resolveToolDomains,
 } from "./mcp-server.js";
@@ -552,6 +553,9 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 	// it per request, so an invalid value would otherwise pass /ready while every
 	// /mcp request returned 500.
 	parseConfiguredToolDomains();
+	// Same for PORTKEY_READ_ONLY: a typo must stop startup rather than serve
+	// write tools. This also logs the read-only notice once.
+	logReadOnlyMode();
 	assertByteLimitsConfigured();
 	const readyCheckMode = getReadyCheckMode();
 	const requestBodyLimit = process.env.MCP_MAX_REQUEST_SIZE?.trim() || "1mb";

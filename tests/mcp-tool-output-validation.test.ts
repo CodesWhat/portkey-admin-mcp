@@ -195,6 +195,50 @@ describe("organisation open-object output validation", () => {
 	}
 });
 
+describe("read-only mode tool calls", () => {
+	async function withReadOnlyClient<T>(
+		run: (client: Client) => Promise<T>,
+	): Promise<T> {
+		process.env.PORTKEY_READ_ONLY = "true";
+		const { server } = createMcpServer();
+		const client = new Client({ name: "read-only-calls", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		try {
+			await server.connect(serverTransport);
+			await client.connect(clientTransport);
+			return await run(client);
+		} finally {
+			await Promise.allSettled([client.close(), server.close()]);
+		}
+	}
+
+	it("answers a write tool name with the unknown-tool error and never reaches upstream", async () => {
+		upstreamBody = {};
+		await withReadOnlyClient(async (client) => {
+			for (const [name, args] of [
+				["create_config", { name: "x", config: {} }],
+				["delete_api_key", { id: API_KEY_ID }],
+				["rotate_api_key", { id: API_KEY_ID }],
+				["update_access_policy", {}],
+			] as const) {
+				await assert.rejects(
+					() => client.callTool({ name, arguments: args }),
+					new RegExp(`Tool ${name} not found`),
+					name,
+				);
+			}
+			assert.equal(upstreamCalls.length, 0);
+
+			// Control: a read tool still reaches the upstream stub.
+			upstreamBody = { data: [], total: 0 };
+			await client.callTool({ name: "list_configs", arguments: {} });
+			assert.equal(upstreamCalls.length, 1);
+			assert.equal(upstreamCalls[0]?.method, "GET");
+		});
+	});
+});
+
 describe("governance update output validation", () => {
 	const POLICY_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 	for (const [name, args, body] of [
