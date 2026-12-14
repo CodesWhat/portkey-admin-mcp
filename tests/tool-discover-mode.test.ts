@@ -1036,7 +1036,7 @@ describe("search_tools", () => {
 			);
 			assert.ok(hit.summary.length > 0, hit.name);
 			assert.equal(typeof hit.readOnly, "boolean");
-			assert.equal(hit.summary.isWellFormed(), true, hit.name);
+			assert.doesNotMatch(hit.summary, /\p{Cs}/u, hit.name);
 		}
 
 		// A truncated summary is a prefix of the description and stops at a word
@@ -1191,7 +1191,6 @@ describe("search ranking and summaries on a fixed registry", () => {
 		const cut = summarizeDescription(emoji.repeat(161));
 		assert.equal(cut, `${emoji.repeat(159)}…`);
 		assert.equal(chars(cut), 160);
-		assert.equal(cut.isWellFormed(), true);
 		assert.doesNotMatch(cut, /\p{Cs}/u);
 
 		const long = summarizeDescription(`${"word ".repeat(60)}end.`);
