@@ -616,6 +616,17 @@ function measureToolResultBytes(result: CallToolResult): number {
 	return Buffer.byteLength(JSON.stringify(text)) + Buffer.byteLength(text);
 }
 
+/** Read tools that accept include_bodies, so their cap error can point at it. */
+const BODY_OMITTING_TOOLS: ReadonlySet<string> = new Set(["get_log"]);
+
+function hasBodiesOmitted(input: unknown): boolean {
+	return (
+		typeof input === "object" &&
+		input !== null &&
+		(input as { include_bodies?: unknown }).include_bodies === false
+	);
+}
+
 /**
  * Replace an oversized result with a small explicit error. A truncated JSON
  * payload would look valid and mislead the caller, so nothing is cut.
@@ -623,16 +634,22 @@ function measureToolResultBytes(result: CallToolResult): number {
 function enforceToolResultLimit(
 	toolName: string,
 	result: CallToolResult,
+	input?: unknown,
 ): CallToolResult {
 	const limit = getMaxToolResultBytes();
 	const bytes = measureToolResultBytes(result);
 	if (bytes <= limit) return result;
 
+	const bodyHint =
+		BODY_OMITTING_TOOLS.has(toolName) && !hasBodiesOmitted(input)
+			? " Retry with include_bodies: false to replace the request and response bodies with { omitted: true, bytes } markers."
+			: "";
+
 	return normalizeToolResult({
 		content: [
 			{
 				type: "text",
-				text: `Tool "${toolName}" produced a ${bytes}-byte result, over the ${limit}-byte limit (${MAX_TOOL_RESULT_BYTES_ENV}). Nothing was truncated. Narrow the request with filters, a smaller page_size or a shorter time range, or raise the limit.`,
+				text: `Tool "${toolName}" produced a ${bytes}-byte result, over the ${limit}-byte limit (${MAX_TOOL_RESULT_BYTES_ENV}). Nothing was truncated. Narrow the request with filters, a smaller page_size or a shorter time range, or raise the limit.${bodyHint}`,
 			},
 		],
 		isError: true,
@@ -648,6 +665,7 @@ function wrapToolCallback(
 			return enforceToolResultLimit(
 				toolName,
 				normalizeToolResult((await callback(...args)) as CallToolResult),
+				args[0],
 			);
 		} catch (error) {
 			const message = getToolErrorMessage(error);

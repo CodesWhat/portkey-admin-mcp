@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- `get_log` takes an optional `include_bodies` boolean. It defaults to `true`, so existing calls return the same payload. Set it to `false` and the request and response bodies, plus the debug `finalUntransformedRequest`, `originalResponse` and `transformedRequest` bodies, come back as `{ omitted: true, bytes }`, where `bytes` is the UTF-8 length of the JSON body that was left out. Headers, metrics and every other field stay intact. Portkey's `GET /logs/{logId}` has no field selection, so the trim happens after the fetch and before the result size check, which lets a log with a multi-megabyte body fit under `PORTKEY_MAX_TOOL_RESULT_BYTES`. The oversized-result error for `get_log` now suggests `include_bodies: false`.
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.
