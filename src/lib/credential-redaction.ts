@@ -171,27 +171,29 @@ const HEADER_CREDENTIAL_PHRASES = [
 	"signature",
 	"session",
 ];
-// A word before a trailing `key` that makes it an identifier, not a secret:
-// `Idempotency-Key`, `x-cache-key`, `x-partition-key`.
-const NON_SECRET_KEY_QUALIFIERS = new Set([
-	"idempotency",
-	"cache",
-	"partition",
-	"sort",
-	"shard",
-	"routing",
-]);
+// Trailing `key` names that are identifiers, not secrets: `Idempotency-Key`,
+// `x-cache-key`, `x-partition-key`.
+const NON_SECRET_KEY_SUFFIXES = [
+	"idempotencykey",
+	"cachekey",
+	"partitionkey",
+	"sortkey",
+	"shardkey",
+	"routingkey",
+];
 
 /**
- * True when a header name ends in the word `key` (`x-functions-key`,
- * `x-auth-key`, `x-ms-encryption-key`), unless the word before it marks an
- * identifier such as an idempotency or cache key.
+ * True when a header name ends in `key` (`x-functions-key`, `x-auth-key`,
+ * `x-ms-encryption-key`), unless it ends in a known identifier such as an
+ * idempotency or cache key. Works on the lower-cased name with separators
+ * removed: header names are case insensitive, so a capital letter inside a word
+ * (`x-functions-kEy`) is not a word boundary.
  */
-function endsInSecretKeyWord(name: string): boolean {
-	const words = keyWords(name);
-	if (words.at(-1) !== "key") return false;
-	const qualifier = words.at(-2);
-	return qualifier === undefined || !NON_SECRET_KEY_QUALIFIERS.has(qualifier);
+function endsInSecretKey(normalized: string): boolean {
+	return (
+		normalized.endsWith("key") &&
+		!NON_SECRET_KEY_SUFFIXES.some((suffix) => normalized.endsWith(suffix))
+	);
 }
 
 /**
@@ -199,19 +201,21 @@ function endsInSecretKeyWord(name: string): boolean {
  * `isCredentialKey` (so Authorization, Proxy-Authorization, Cookie, Set-Cookie,
  * x-api-key, api-key, x-portkey-api-key and any name with secret, password or
  * token in it), plus Portkey's `x-portkey-virtual-key`, any name with
- * signature, session or subscription key in it, and any name whose last word
- * is `key` (Ocp-Apim-Subscription-Key, x-auth-key, x-functions-key). Of the
+ * signature, session or subscription key in it, and any name that ends in
+ * `key` (Ocp-Apim-Subscription-Key, x-auth-key, x-functions-key). Of the
  * trailing-key names, only well-known identifiers (Idempotency-Key, x-cache-key
  * and the like) stay readable. Any other unknown `*-key` header is masked:
  * over-masking a log header is cheaper than leaking a credential. Header names
- * are case insensitive, and so is this.
+ * are case insensitive, and so is this: the name is lower-cased first, so a
+ * capital inside a word is never read as a word boundary.
  */
 export function isCredentialHeaderName(name: string): boolean {
-	if (isCredentialKey(name)) return true;
-	const normalized = normalizeKey(name);
+	const lowered = name.toLowerCase();
+	if (isCredentialKey(lowered)) return true;
+	const normalized = normalizeKey(lowered);
 	return (
 		HEADER_CREDENTIAL_PHRASES.some((phrase) => normalized.includes(phrase)) ||
-		endsInSecretKeyWord(name)
+		endsInSecretKey(normalized)
 	);
 }
 

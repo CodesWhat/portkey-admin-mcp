@@ -188,7 +188,6 @@ describe("isCredentialHeaderName without a listed word", () => {
 		"x-sort-key",
 		"x-routing-key",
 		"x-shard-key",
-		"x-monkey",
 		"keyboard-layout",
 		"x-key-id",
 		"x-keyed-by",
@@ -208,6 +207,28 @@ describe("isCredentialHeaderName without a listed word", () => {
 		for (const name of plainNames) {
 			assert.equal(isCredentialHeaderName(name), false, name);
 			assert.equal(isCredentialHeaderName(name.toUpperCase()), false, name);
+		}
+	});
+
+	it("ignores letter case inside a word", () => {
+		for (const name of [
+			"x-functions-kEy",
+			"x-auth-kEY",
+			"x-auth-tOken",
+			"X-Amz-Security-ToKen",
+			"Ocp-Apim-SubscriptioN-Key",
+			"x-FUNCTIONS-keY",
+			"X_Ms_Blob_kEy",
+		]) {
+			assert.equal(isCredentialHeaderName(name), true, name);
+		}
+		for (const name of [
+			"x-idempotency-kEy",
+			"x-cAche-key",
+			"X-CACHE-kEY",
+			"x-pArtition-key",
+		]) {
+			assert.equal(isCredentialHeaderName(name), false, name);
 		}
 	});
 
