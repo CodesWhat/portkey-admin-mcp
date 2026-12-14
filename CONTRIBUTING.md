@@ -102,6 +102,12 @@ npx stryker run --mutate src/lib/request-path.ts --concurrency 2
 that to CI. Reports land in `reports/mutation/`, which Git ignores. The
 [configuration](stryker.config.mjs) explains the runner choice.
 
+Tests that spawn a child process, like `tests/http-server.test.ts` running
+`src/server.ts`, count too. The child inherits the active mutant through the
+environment, and `scripts/stryker-child-coverage.mjs` reports which mutants the
+child reached back to the test process during the dry run. If you spawn another
+child in a test, pass `...process.env` to it so the mutant stays active.
+
 ## Commit messages
 
 Use Conventional Commits:

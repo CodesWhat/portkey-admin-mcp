@@ -24,12 +24,16 @@ export default {
 		// Without it Stryker can't parse results and reports test failures as errors.
 		// The second --import drops the hook's signal listeners so the HTTP shutdown
 		// tests can emit SIGTERM and SIGINT; see scripts/stryker-keep-signals.mjs.
+		// The third --import carries coverage out of child processes the tests
+		// spawn; see scripts/stryker-child-coverage.mjs.
 		nodeArgs: [
 			"--test-reporter=tap",
 			"--import",
 			"tsx",
 			"--import",
 			"./scripts/stryker-keep-signals.mjs",
+			"--import",
+			"./scripts/stryker-child-coverage.mjs",
 		],
 	},
 	mutate: [
@@ -42,11 +46,10 @@ export default {
 		"src/lib/path-segment.ts",
 		"src/services/base.service.ts",
 	],
-	// Known gap: tests/http-server.test.ts runs src/server.ts in a child
-	// process without Stryker's hook, so no mutant is ever active there and
-	// that suite can't kill mutants under any coverage mode. http-app.ts is
-	// exercised in-process by http-app-guards and http-edge-runtime, which do
-	// count. Activating mutants in spawned children is tracked on the roadmap.
+	// tests/http-server.test.ts runs src/server.ts in a child process. The child
+	// inherits the active mutant through the environment, so it can kill mutants.
+	// Coverage needed help: scripts/stryker-child-coverage.mjs reports what the
+	// child reached back to the test process, so perTest attributes it.
 	coverageAnalysis: "perTest",
 	ignoreStatic: true,
 	incremental: false,
