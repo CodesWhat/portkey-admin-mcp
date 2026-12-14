@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { omitLogBodies } from "../lib/log-bodies.js";
 import type { PortkeyService } from "../services/index.js";
 import type { LogExportField } from "../services/logging.service.js";
 import { jsonResult } from "./utils.js";
@@ -42,6 +43,13 @@ const getLogShape = {
 		.enum(["hooks"])
 		.optional()
 		.describe("Set to hooks when retrieving a hook execution log"),
+	include_bodies: z
+		.boolean()
+		.optional()
+		.default(true)
+		.describe(
+			"Include the request and response bodies (default true). Set false to replace each body with { omitted: true, bytes } so a large log fits the tool result limit; headers, metrics and every other field stay intact.",
+		),
 };
 
 // Registered as the raw shape so the cross-field rule runs inside the handler,
@@ -302,7 +310,7 @@ export function registerLoggingTools(
 		"get_log",
 		{
 			description:
-				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp.",
+				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers.",
 			inputSchema: getLogShape,
 			annotations: {
 				title: "Get Gateway Log",
@@ -319,7 +327,7 @@ export function registerLoggingTools(
 				created_at: params.created_at,
 				type: params.type,
 			});
-			return jsonResult(result);
+			return jsonResult(params.include_bodies ? result : omitLogBodies(result));
 		},
 	);
 
