@@ -692,6 +692,7 @@ function wrapToolCallback(
 					content: [{ type: "text", text }],
 					isError: true,
 				} satisfies CallToolResult),
+				args[0],
 			);
 		}
 	};
