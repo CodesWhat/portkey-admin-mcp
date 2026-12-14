@@ -718,6 +718,25 @@ describe("get_log include_bodies", () => {
 		assert.ok(!text.includes("include_bodies"));
 	});
 
+	it("does not suggest include_bodies on an oversized error when it is already false", async () => {
+		process.env.PORTKEY_MAX_TOOL_RESULT_BYTES = "100";
+		globalThis.fetch = (async () =>
+			new Response(JSON.stringify({ message: "e".repeat(500) }), {
+				status: 500,
+				headers: { "content-type": "application/json" },
+			})) as typeof globalThis.fetch;
+		const result = await callTool(
+			"get_log",
+			{ log_id: "log-1", include_bodies: false },
+			["logging"],
+		);
+
+		assert.equal(result.isError, true);
+		const text = JSON.stringify(result.content);
+		assert.match(text, /over the 100-byte limit/);
+		assert.ok(!text.includes("include_bodies"));
+	});
+
 	it("returns small bodies unchanged when include_bodies is true", async () => {
 		const small = {
 			_id: "log-2",
