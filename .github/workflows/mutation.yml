@@ -1,0 +1,63 @@
+name: Mutation
+
+# Weekly Stryker run over the security-critical core modules (roadmap ST2; the
+# list lives in stryker.config.mjs). Deliberately not on pull_request: a full run
+# takes a long time and the CodesWhat repos share one Actions runner pool. The
+# mutation threshold has no break value yet, so this reports a score and never
+# fails the build on it. Read the score from the job summary or the artifact.
+
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mutation-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Mutation tests
+        run: npm run test:mutation
+
+      - name: Mutation score summary
+        if: always()
+        run: |
+          set -euo pipefail
+          report=reports/mutation/mutation.json
+          if [ -f "$report" ]; then
+            node scripts/mutation-summary.mjs "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No mutation report was written." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: reports/mutation/
+          retention-days: 30
+          if-no-files-found: warn

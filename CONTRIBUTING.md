@@ -80,6 +80,25 @@ not refresh the official maintainability badge. Keeping that badge current
 still requires Cloud analysis. See the [analysis-minute billing rules](https://docs.qlty.sh/cloud/billing/analysis-minutes).
 The required check names remain `actionlint`, `dependency-review`, and `checks`.
 
+## Mutation testing
+
+Stryker mutates the security-critical core (`src/lib/auth.ts`, `security.ts`,
+`http-app.ts`, `credential-redaction.ts`, `limits.ts`, `request-path.ts`,
+`path-segment.ts` and `src/services/base.service.ts`) and reports which mutants
+the tests miss. The `Mutation` workflow runs it weekly and on manual dispatch,
+not on pull requests, and publishes the score in the job summary and a
+`mutation-report` artifact. The score has no failing threshold yet.
+
+To run it locally, mutate one small file at a time and keep the concurrency low:
+
+```sh
+npx stryker run --mutate src/lib/request-path.ts --concurrency 2
+```
+
+`npm run test:mutation` runs the full file list and takes much longer, so leave
+that to CI. Reports land in `reports/mutation/`, which Git ignores. The
+[configuration](stryker.config.mjs) explains the runner choice.
+
 ## Commit messages
 
 Use Conventional Commits:
