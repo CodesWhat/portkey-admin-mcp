@@ -127,14 +127,17 @@ export async function fetchWithTimeout(
 }
 
 /**
- * Build query string from params object, filtering undefined values
+ * Build query string from params object, filtering undefined and null values,
+ * including inside arrays
  */
 export function buildQueryString(params?: object): string {
 	if (!params) return "";
 	const entries = Object.entries(params).flatMap(([key, value]) => {
 		if (value === undefined || value === null) return [];
 		if (Array.isArray(value)) {
-			return value.map((item) => [key, String(item)] as [string, string]);
+			return value
+				.filter((item) => item !== undefined && item !== null)
+				.map((item) => [key, String(item)] as [string, string]);
 		}
 		return [[key, String(value)] as [string, string]];
 	});

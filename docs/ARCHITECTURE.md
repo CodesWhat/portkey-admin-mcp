@@ -26,7 +26,10 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 
 1. An MCP client connects through dual-era `serveStdio` or `createMcpHandler` via the Node HTTP adapter.
 2. `createMcpServer()` registers all 22 tool domains, or the subset allowed by
-   `PORTKEY_TOOL_DOMAINS`.
+   `PORTKEY_TOOL_DOMAINS`. `PORTKEY_TOOLS` (allowlist) and `PORTKEY_TOOLS_EXCLUDE`
+   (denylist, wins) then filter by exact tool name, and with `PORTKEY_READ_ONLY=true`
+   only the tools whose resolved `readOnlyHint` annotation is `true` remain. Names are
+   validated against the full catalog at startup, so an unknown name stops the server.
 3. The MCP SDK enforces a 10,000-element budget across nested array elements and
    object members before validating a tool call against its Zod input schema.
    The shared tool wrapper adds the standard success/error envelope and annotations.

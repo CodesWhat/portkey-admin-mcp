@@ -132,21 +132,33 @@ export function toPromptToolChoice(
 
 // ===== Pagination Schemas =====
 
-export const CurrentPageSchema = z.coerce
-	.number()
-	.int()
-	.nonnegative()
-	.optional()
-	.describe("Zero-based page number; the first page is 0");
+const DIGIT_STRING = /^\s*\d+\s*$/;
+
+/**
+ * Pagination arguments arrive from clients that sometimes stringify numbers,
+ * so a plain decimal digit string is converted. `z.coerce` would also turn
+ * booleans, empty strings, arrays, hex and exponent strings into numbers, so
+ * this converts only digit strings and lets everything else fail validation.
+ * `null` means "not set".
+ */
+function numberOrDigitString<T extends z.ZodType>(schema: T) {
+	return z.preprocess((value) => {
+		if (value === null) return undefined;
+		if (typeof value === "string" && DIGIT_STRING.test(value)) {
+			return Number(value);
+		}
+		return value;
+	}, schema);
+}
+
+export const CurrentPageSchema = numberOrDigitString(
+	z.number().int().nonnegative().optional(),
+).describe("Zero-based page number; the first page is 0");
 
 export function pageSizeSchema(max = 100) {
-	return z.coerce
-		.number()
-		.int()
-		.positive()
-		.max(max)
-		.optional()
-		.describe(`Results per page (max ${max})`);
+	return numberOrDigitString(
+		z.number().int().positive().max(max).optional(),
+	).describe(`Results per page (max ${max})`);
 }
 
 export const PageSizeSchema = pageSizeSchema();

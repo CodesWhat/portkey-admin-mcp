@@ -6,12 +6,12 @@
 		"url": "https://github.com/CodesWhat/portkey-admin-mcp",
 		"source": "github"
 	},
-	"version": "0.16.17",
+	"version": "0.16.18",
 	"packages": [
 		{
 			"registryType": "npm",
 			"identifier": "portkey-admin-mcp",
-			"version": "0.16.17",
+			"version": "0.16.18",
 			"transport": {
 				"type": "stdio"
 			},
@@ -26,6 +26,27 @@
 				{
 					"name": "PORTKEY_TOOL_DOMAINS",
 					"description": "Optional comma-separated tool domains to expose, for example prompts,analytics",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
+					"name": "PORTKEY_READ_ONLY",
+					"description": "Set to true to register only read tools (readOnlyHint=true). Accepts true, false, 1 or 0; any other value stops startup",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
+					"name": "PORTKEY_TOOLS",
+					"description": "Optional comma-separated allowlist of exact tool names, for example list_prompts,get_prompt. An unknown name stops startup",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
+					"name": "PORTKEY_TOOLS_EXCLUDE",
+					"description": "Optional comma-separated denylist of exact tool names. Wins over PORTKEY_TOOLS. An unknown name stops startup",
 					"isRequired": false,
 					"format": "string",
 					"isSecret": false

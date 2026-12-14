@@ -1,6 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactCredentials } from "../lib/credential-redaction.js";
+import {
+	assertNoRedactedMarkers,
+	redactCredentials,
+} from "../lib/credential-redaction.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type { SecretManagerType } from "../services/secret-references.service.js";
@@ -464,6 +467,7 @@ export function registerSecretReferencesTools(
 			},
 		},
 		async (params) => {
+			assertNoRedactedMarkers(params);
 			validateWorkspaceAccess(params);
 			validateManagerAuth(params.manager_type, params.auth_config);
 			const result =
@@ -537,7 +541,7 @@ export function registerSecretReferencesTools(
 		"update_secret_reference",
 		{
 			description:
-				"Update at least one selected field on a Secret Reference. auth_config is merged into the existing manager-specific configuration. allowed_workspaces replaces all workspace mappings and sets allow_all_workspaces=false; allow_all_workspaces=true removes workspace-specific mappings. Credential values are sent to Portkey and exposed to the MCP transcript.",
+				"Update at least one selected field on a Secret Reference. auth_config is merged into the existing manager-specific configuration. allowed_workspaces replaces all workspace mappings and sets allow_all_workspaces=false; allow_all_workspaces=true removes workspace-specific mappings. Credential values are sent to Portkey and exposed to the MCP transcript. get_secret_reference masks credentials as [REDACTED], so a payload containing that marker is rejected; send real values or omit the field.",
 			inputSchema: SECRET_REFERENCE_TOOL_SCHEMAS.update,
 			annotations: {
 				title: "Update Secret Reference",
@@ -548,6 +552,9 @@ export function registerSecretReferencesTools(
 			},
 		},
 		async ({ id, ...updates }) => {
+			// get_secret_reference masks auth_config, and the update merges it into
+			// the stored one, so a marker would overwrite a stored credential.
+			assertNoRedactedMarkers(updates);
 			validateWorkspaceAccess(updates);
 			if (Object.keys(updates).length === 0) {
 				throw new Error("Provide at least one field to update");

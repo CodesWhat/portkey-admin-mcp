@@ -11,6 +11,28 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.18] - 2026-12-14
+
+Read tools no longer hand credentials to the model: guardrail checks, config versions, virtual key model configs, integration model headers, and log and audit headers are now masked, and write tools reject the masked marker so a read-then-write can't overwrite a stored secret. This release also adds read-only mode, per-tool allow and deny lists, `get_log` `include_bodies`, and `dry_run` for config and guardrail updates, plus coverage-guided fuzzing.
+
+### Added
+
+- `PORTKEY_READ_ONLY=true` registers only the tools whose `readOnlyHint` annotation is `true` (112 of 226), in both stdio and HTTP. Write tools never appear in `tools/list`, and calling one returns the normal unknown-tool error. A tool whose annotations omit `readOnlyHint` or fail validation keeps the hint inferred from its name (`get_`, `list_`, `validate_`, `render_` and `download_` infer `true`, everything else `false`), and the filter runs after `PORTKEY_TOOL_DOMAINS` and `?tools=`, so they intersect. `true`, `false`, `1` and `0` are accepted in any case; unset or empty is off, and any other value stops startup with an error. The server instructions say it's in read-only mode, and startup logs how many tools are registered. The LobeHub manifest generator and the tool-quality check strip the variable so a stray export can't truncate their output.
+- `PORTKEY_TOOLS` (allowlist) and `PORTKEY_TOOLS_EXCLUDE` (denylist) take comma-separated exact tool names, in both stdio and HTTP. Spaces and empty entries are ignored, and unset or empty means the list is off. They combine with `PORTKEY_TOOL_DOMAINS`, `?tools=` and `PORTKEY_READ_ONLY` as an intersection: exclude wins over the allowlist, and read-only wins over both, so the allowlist can't re-add a write tool. Names are checked against the full catalog at startup: an unknown name stops startup with an error that lists it, and so does a combination that leaves no tools. A name outside the enabled domains, or a write tool under read-only mode, is just not registered. When a list is set the server instructions say only a subset of tools is enabled, and startup logs how many tools registered and which filters are on. The generator and tool-quality scripts strip both variables.
+- `get_log` takes an optional `include_bodies` boolean. It defaults to `true`, so existing calls return the same payload. Set it to `false` and the request and response bodies, plus the debug `finalUntransformedRequest`, `originalResponse` and `transformedRequest` bodies, come back as `{ omitted: true, bytes }`, where `bytes` is the UTF-8 length of the JSON body that was left out. Headers, metrics and every other field stay intact. Portkey's `GET /logs/{logId}` has no field selection, so the trim happens after the fetch and before the result size check, which lets a log with a multi-megabyte body fit under `PORTKEY_MAX_TOOL_RESULT_BYTES`. The oversized-result error for `get_log` now suggests `include_bodies: false`.
+- `update_config` and `update_guardrail` take `dry_run`. With it set, the tool reads the current resource, builds the exact request body the real call would send, and returns `dry_run: true`, `would_send`, `current` and a `changes` list of structural diff entries (`path`, `op` of `add`, `remove` or `replace`, plus `before` and `after`), without sending a PUT. `update_config` diffs the parsed config even when Portkey returns it as a JSON string, and credential-like values are masked as `[REDACTED]` in the output. A change to a credential still gets a `changes` entry, with both values masked.
+
+### Security
+
+- `get_guardrail` returned every check's `parameters` as Portkey sent them, so a webhook check's `headers` values and any `api_key` came back in the clear. `list_config_versions` returned each version's config the same way, with target `api_key`, `custom_headers` and `override_params` credentials, `get_virtual_key` and `list_virtual_keys` did the same for `model_config`, and `list_integration_models` for each model's `custom_headers`. All five now mask credential-named keys and every value under `headers` or `custom_headers` as `[REDACTED]`, as `get_integration` and `get_secret_reference` already did. Other fields are unchanged.
+- Sending a masked value back would have overwritten the stored credential with the literal `[REDACTED]`. `update_guardrail`, `create_guardrail`, `update_config`, `create_config`, `update_integration`, `create_integration`, `update_integration_models`, `update_secret_reference` and `create_secret_reference` now reject any payload that carries that exact string, naming each path (for example `checks[0].parameters.headers.Authorization`) before any request is made. `dry_run` rejects it too. A marker under any key of a config target is caught, and only `provider` and `virtual_key` are sent for each target.
+- `get_log` returned request and response headers as Portkey stored them, and `list_audit_logs` returned `request_headers` the same way, so an `Authorization`, `Cookie`, `x-api-key` or `x-portkey-api-key` value could come back in the clear. Both tools now mask the value of any credential-named header as `[REDACTED]`, matched without regard to case, in every `headers`, `portkeyHeaders`, `request_headers` and `response_headers` value of a log and inside the audit `request_headers`. A name counts as a credential when it holds `secret`, `password`, `cookie`, `authorization`, `auth`, `bearer`, `token`, `signature`, `session`, `apikey`, `accesskey`, `subscriptionkey`, `virtualkey`, `pwd`, `pass`, `csrf`, `xsrf`, `sas` or `dpop`, or when it ends in `key`, which covers `Ocp-Apim-Subscription-Key`, `x-auth-key`, `x-functions-key` and `x-ms-*-key`. Identifier headers such as `Idempotency-Key` and `x-cache-key` stay readable, and any other `*-key` header is masked on purpose. An inline JSON `x-portkey-config` has its `api_key`, `custom_headers` and other credential values masked inside it, while a config id such as `pc-abc123` is left alone. The headers can be a map, a JSON string, an array of `[name, value]` pairs, or an array of `{ name, value }` or `{ key, value }` objects (the keys can be capitalised, as in `{ Name, Value }`), and every one of those shapes is masked. Other headers, header-name spelling and every body are unchanged, and `include_bodies` behaves as before. A `request_headers` string that isn't valid JSON, such as a truncated one, can't be searched, so it's now masked whole as `[REDACTED]`, unless it's empty. A value in any other shape is returned as is.
+
+### Tests
+
+- The weekly `Mutation` workflow now fails below an 85% mutation score. The first full Stryker run scored 88.82% over the core modules.
+- Coverage-guided fuzzing with Jazzer.js (`@jazzer.js/core`, pinned to 4.0.0) on the request-path classifiers, the Host and Origin allow-list, the private-host guard, credential redaction, the log and audit header redaction, `buildQueryString` and `diffJson`. Each target in `fuzz/` checks its invariants against the oracles the property tests use and has a seed corpus and dictionary. `npm run fuzz -- <target>` runs one, `npm run fuzz:smoke` runs all seven for 10 seconds each, and the weekly `Fuzz` workflow runs each for 10 minutes and uploads any crash input. Not part of per-PR CI.
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.
@@ -21,6 +43,8 @@ GitHub Releases now carry the npm tarball and an SBOM, both with build attestati
 
 ### Fixed
 
+- Pagination arguments (`current_page`, `page_size`) now reject booleans, empty or blank strings, arrays, and hex or exponent strings such as `"0x10"` and `"1e2"`, which `z.coerce` used to turn into numbers silently. JSON numbers and plain digit strings (surrounding whitespace trimmed) still work, and `null` still means "not set".
+- `buildQueryString` sent the literal strings `undefined` and `null` for an `undefined` or `null` item inside an array value. Those items are now dropped, the same as a top-level `undefined` or `null`.
 - `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.
 - `redactCredentials` left a `custom.headers` object unmasked, because the `custom_headers` check didn't strip dots the way the credential-key check does. Both now share one key normaliser.
@@ -29,6 +53,7 @@ GitHub Releases now carry the npm tarball and an SBOM, both with build attestati
 ### Tests
 
 - Property tests (fast-check, fixed seed) for the request path classifiers, `isAllowedHost`, `validateOrigin`, `parseErrorResponse` and `redactCredentials`, checked against WHATWG URL, `net.BlockList`, a reference pattern and metamorphic relations. They caught the empty-message bug above.
+- Property tests (fast-check, fixed seed) for `buildQueryString`, checked against `URLSearchParams`, and for the `current_page` and `page_size` schemas, checked against a reference for which inputs are page numbers. They caught the `null` array item bug above.
 - Stryker mutation testing over the auth, security, HTTP app, credential redaction, limits and request path modules plus the base service. A weekly `Mutation` workflow (also manual dispatch) publishes the score and an HTML/JSON report. It doesn't run on pull requests and has no failing threshold yet.
 - Hand guard-mutation suites for the limits, organisation, config and user tools, the prompts service, and the limits, config, fetch, credential redaction, health and logger modules.
 - Stryker now counts the HTTP server suite, which spawns the server as a child process, by collecting that child's coverage during the dry run.
@@ -1264,7 +1289,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.17...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...HEAD
+[0.16.18]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.17...v0.16.18
 [0.16.17]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...v0.16.17
 [0.16.16]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.15...v0.16.16
 [0.16.15]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.14...v0.16.15
