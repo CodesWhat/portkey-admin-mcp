@@ -1,13 +1,29 @@
 import assert from "node:assert/strict";
 import { BlockList } from "node:net";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
+import type { McpServer } from "@modelcontextprotocol/server";
 import fc from "fast-check";
 import { redactCredentials } from "../src/lib/credential-redaction.js";
 import { parseErrorResponse } from "../src/lib/fetch.js";
+import { Logger } from "../src/lib/logger.js";
+import {
+	logToolFilter,
+	parseReadOnlyMode,
+	parseToolAllowlist,
+	parseToolExcludelist,
+	resolveToolNameFilter,
+} from "../src/lib/mcp-server.js";
 import {
 	isHealthOrReadyPath,
 	isMcpRequestPath,
 } from "../src/lib/request-path.js";
+import type { PortkeyService } from "../src/services/index.js";
+import {
+	type RegisterAllToolsOptions,
+	registerAllTools,
+	TOOL_DOMAIN_NAMES,
+	type ToolDomain,
+} from "../src/tools/index.js";
 
 // Property-based tests for the request and response parsers. The seeded corpus
 // tests (host-origin-differential, error-path-differential,
@@ -968,5 +984,378 @@ describe("redactCredentials (key guards)", () => {
 		assert.equal(out.custom_headers, null);
 		assert.ok("customHeaders" in out);
 		assert.equal(out.customHeaders, undefined);
+	});
+});
+
+// Tool name filters: PORTKEY_TOOLS, PORTKEY_TOOLS_EXCLUDE and PORTKEY_READ_ONLY.
+// The references below are written from the documented behavior, not from the
+// implementation. The registered-tool oracle is a full catalog listing taken
+// once, with each tool's resolved readOnlyHint and its domain. Registration is
+// still fast here, so every property uses the file's global numRuns.
+const FILTER_ENV_VARS = [
+	"PORTKEY_TOOLS",
+	"PORTKEY_TOOLS_EXCLUDE",
+	"PORTKEY_READ_ONLY",
+	"PORTKEY_TOOL_DOMAINS",
+	"MCP_TOOL_DOMAINS",
+] as const;
+
+type FilterEnv = Partial<Record<(typeof FILTER_ENV_VARS)[number], string>>;
+
+function setFilterEnv(values: FilterEnv): void {
+	for (const name of FILTER_ENV_VARS) {
+		const value = values[name];
+		if (value === undefined) {
+			delete process.env[name];
+		} else {
+			process.env[name] = value;
+		}
+	}
+}
+
+// Independent reference: split on ",", trim, drop empties, dedupe in order.
+function referenceNameList(raw: string): string[] | undefined {
+	const names = raw
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
+	const unique = names.filter((name, i) => names.indexOf(name) === i);
+	return unique.length > 0 ? unique : undefined;
+}
+
+function registerOnStub(options: RegisterAllToolsOptions = {}): {
+	hints: Map<string, unknown>;
+	count: number;
+} {
+	const hints = new Map<string, unknown>();
+	const stub = {
+		registerTool: (
+			name: string,
+			config: { annotations?: { readOnlyHint?: unknown } },
+		) => {
+			hints.set(name, config.annotations?.readOnlyHint);
+			return undefined;
+		},
+	} as unknown as McpServer;
+	const count = registerAllTools(stub, {} as PortkeyService, options);
+	return { hints, count };
+}
+
+const whitespacePad = fc
+	.array(fc.constantFrom(" ", "\t", "\n", "\r", "  "), { maxLength: 3 })
+	.map((parts) => parts.join(""));
+const noListSeparators = (value: string): boolean => !/[,;]/.test(value);
+
+// Raw list text from entries, each wrapped in whitespace and joined with commas.
+function rawListOf(entry: fc.Arbitrary<string>): fc.Arbitrary<string> {
+	return fc
+		.array(fc.tuple(whitespacePad, entry, whitespacePad), { maxLength: 10 })
+		.map((parts) => parts.map(([lead, name, tail]) => lead + name + tail))
+		.map((parts) => parts.join(","));
+}
+
+describe("tool name filters (properties)", () => {
+	const savedEnv: FilterEnv = {};
+	// name -> resolved readOnlyHint and domain, from one unfiltered listing.
+	const catalog = new Map<string, { readOnly: boolean; domain: ToolDomain }>();
+	let pool: string[] = [];
+
+	before(() => {
+		for (const name of FILTER_ENV_VARS) {
+			savedEnv[name] = process.env[name];
+		}
+		setFilterEnv({});
+
+		const full = registerOnStub();
+		assert.equal(full.count, full.hints.size);
+		for (const domain of TOOL_DOMAIN_NAMES) {
+			for (const name of registerOnStub({ domains: [domain] }).hints.keys()) {
+				assert.ok(!catalog.has(name), `${name} registered by two domains`);
+				catalog.set(name, {
+					readOnly: full.hints.get(name) === true,
+					domain,
+				});
+			}
+		}
+		assert.equal(catalog.size, full.hints.size);
+		assert.ok(catalog.size > 100);
+		// A fixed spread over the sorted catalog: reads and writes, many domains.
+		pool = [...catalog.keys()].sort().filter((_, i) => i % 4 === 0);
+		assert.ok(pool.some((name) => catalog.get(name)?.readOnly));
+		assert.ok(pool.some((name) => !catalog.get(name)?.readOnly));
+	});
+
+	after(() => {
+		setFilterEnv(savedEnv);
+	});
+
+	it("parses tool name lists like split, trim, drop empties, dedupe", () => {
+		const entry = fc.oneof(
+			fc.constantFrom("get_log", "list_configs", "x", "A", "a"),
+			fc.string({ maxLength: 10 }).filter(noListSeparators),
+			fc.constant(""),
+		);
+		fc.assert(
+			fc.property(rawListOf(entry), (raw) => {
+				const expected = referenceNameList(raw);
+				assert.deepEqual(parseToolAllowlist(raw), expected);
+				assert.deepEqual(parseToolExcludelist(raw), expected);
+			}),
+		);
+	});
+
+	it("treats unset, blank and separator-only input as off", () => {
+		setFilterEnv({});
+		assert.equal(parseToolAllowlist(undefined), undefined);
+		assert.equal(parseToolExcludelist(undefined), undefined);
+		const blank = fc
+			.array(fc.constantFrom(" ", "\t", "\n", "\r", ","), { maxLength: 12 })
+			.map((parts) => parts.join(""));
+		fc.assert(
+			fc.property(blank, (raw) => {
+				assert.equal(parseToolAllowlist(raw), undefined);
+				assert.equal(parseToolExcludelist(raw), undefined);
+			}),
+		);
+	});
+
+	it("keeps names case-sensitive", () => {
+		fc.assert(
+			fc.property(
+				fc.constantFrom("get_log", "List_Configs", "x"),
+				whitespacePad,
+				(name, pad) => {
+					const raw = `${pad}${name},${name.toUpperCase()}${pad}`;
+					const expected = [...new Set([name, name.toUpperCase()])];
+					assert.deepEqual(parseToolAllowlist(raw), expected);
+				},
+			),
+		);
+	});
+
+	it("throws on unknown names, and only for exactly those names", () => {
+		const real = fc.constantFrom(...pool);
+		const caseChanged = fc
+			.oneof(
+				real.map((name) => name.toUpperCase()),
+				real.map((name) => name[0]?.toUpperCase() + name.slice(1)),
+			)
+			.filter((name) => !catalog.has(name));
+		const entry = fc.oneof(
+			{ weight: 4, arbitrary: real },
+			{
+				weight: 2,
+				arbitrary: fc
+					.string({ minLength: 1, maxLength: 12 })
+					.filter(noListSeparators),
+			},
+			{ weight: 1, arbitrary: caseChanged },
+			{ weight: 1, arbitrary: fc.constant("") },
+		);
+		const lists = fc.record({
+			allow: fc.option(rawListOf(entry), { nil: undefined }),
+			exclude: fc.option(rawListOf(entry), { nil: undefined }),
+		});
+		let threw = 0;
+		let passed = 0;
+		fc.assert(
+			fc.property(lists, ({ allow, exclude }) => {
+				setFilterEnv({
+					PORTKEY_TOOLS: allow,
+					PORTKEY_TOOLS_EXCLUDE: exclude,
+				});
+				const allowNames = referenceNameList(allow ?? "");
+				const excludeNames = referenceNameList(exclude ?? "");
+				const unknown = {
+					PORTKEY_TOOLS: (allowNames ?? []).filter((n) => !catalog.has(n)),
+					PORTKEY_TOOLS_EXCLUDE: (excludeNames ?? []).filter(
+						(n) => !catalog.has(n),
+					),
+				};
+				if (
+					unknown.PORTKEY_TOOLS.length === 0 &&
+					unknown.PORTKEY_TOOLS_EXCLUDE.length === 0
+				) {
+					passed += 1;
+					assert.deepEqual(resolveToolNameFilter(), {
+						...(allowNames ? { allowTools: allowNames } : {}),
+						...(excludeNames ? { excludeTools: excludeNames } : {}),
+					});
+					return;
+				}
+				threw += 1;
+				let message = "";
+				try {
+					resolveToolNameFilter();
+				} catch (error) {
+					message = error instanceof Error ? error.message : String(error);
+				}
+				const match =
+					/^Unknown tool names in (.*)\. Names must match a tool exactly$/s.exec(
+						message,
+					);
+				assert.ok(match, `expected an unknown-names error, got: ${message}`);
+				const listed: Record<string, string[]> = {};
+				for (const segment of (match[1] ?? "").split("; ")) {
+					const parts = /^(PORTKEY_TOOLS|PORTKEY_TOOLS_EXCLUDE): (.*)$/s.exec(
+						segment,
+					);
+					assert.ok(parts, `unparsable segment: ${segment}`);
+					listed[parts[1] ?? ""] = (parts[2] ?? "").split(", ");
+				}
+				const expected: Record<string, string[]> = {};
+				for (const [envName, names] of Object.entries(unknown)) {
+					if (names.length > 0) {
+						expected[envName] = names;
+					}
+				}
+				assert.deepEqual(listed, expected);
+			}),
+		);
+		assert.ok(threw > 0 && passed > 0, `threw ${threw}, passed ${passed}`);
+	});
+
+	it("registers domain, allow, exclude and read-only as an intersection", () => {
+		const names = (max: number) =>
+			fc.option(
+				fc.uniqueArray(fc.constantFrom(...pool), {
+					minLength: 1,
+					maxLength: max,
+				}),
+				{ nil: undefined },
+			);
+		const scenario = fc.record({
+			domains: fc.subarray([...TOOL_DOMAIN_NAMES], { minLength: 1 }),
+			allow: names(24),
+			exclude: names(12),
+			readOnly: fc.boolean(),
+		});
+		let empty = 0;
+		let nonEmpty = 0;
+		let readOnlyDropped = 0;
+		fc.assert(
+			fc.property(scenario, ({ domains, allow, exclude, readOnly }) => {
+				const expected = new Set<string>();
+				for (const [name, info] of catalog) {
+					if (
+						domains.includes(info.domain) &&
+						(!allow || allow.includes(name)) &&
+						!exclude?.includes(name) &&
+						(!readOnly || info.readOnly)
+					) {
+						expected.add(name);
+					}
+				}
+				if (readOnly) {
+					const withoutReadOnly = [...catalog].filter(
+						([name, info]) =>
+							domains.includes(info.domain) &&
+							(!allow || allow.includes(name)) &&
+							!exclude?.includes(name) &&
+							!info.readOnly,
+					);
+					readOnlyDropped += withoutReadOnly.length > 0 ? 1 : 0;
+				}
+				if (expected.size === 0) {
+					empty += 1;
+				} else {
+					nonEmpty += 1;
+				}
+
+				const { hints, count } = registerOnStub({
+					domains,
+					allowTools: allow,
+					excludeTools: exclude,
+					readOnly,
+				});
+				assert.deepEqual([...hints.keys()].sort(), [...expected].sort());
+				assert.equal(count, expected.size);
+				for (const name of hints.keys()) {
+					assert.ok(!exclude?.includes(name), `${name} is excluded`);
+					assert.ok(!allow || allow.includes(name), `${name} not allowed`);
+					assert.ok(
+						!readOnly || catalog.get(name)?.readOnly,
+						`${name} is a write tool in read-only mode`,
+					);
+				}
+
+				// Server-wide config path: the same scenario through the env vars.
+				setFilterEnv({
+					PORTKEY_TOOL_DOMAINS: domains.join(","),
+					PORTKEY_READ_ONLY: readOnly ? "true" : "false",
+					PORTKEY_TOOLS: allow?.join(", "),
+					PORTKEY_TOOLS_EXCLUDE: exclude?.join(" , "),
+				});
+				const info = mock.method(Logger, "info", () => {});
+				try {
+					if (expected.size === 0 && (allow || exclude)) {
+						assert.throws(() => logToolFilter(), /leave no tools registered/);
+					} else {
+						assert.doesNotThrow(() => logToolFilter());
+					}
+				} finally {
+					info.mock.restore();
+				}
+			}),
+		);
+		assert.ok(
+			empty > 0 && nonEmpty > 0,
+			`empty ${empty}, nonEmpty ${nonEmpty}`,
+		);
+		assert.ok(readOnlyDropped > 0, "read-only never dropped a listed tool");
+	});
+
+	it("parses PORTKEY_READ_ONLY as true/1, false/0/empty, else throws", () => {
+		setFilterEnv({});
+		assert.equal(parseReadOnlyMode(undefined), false);
+		const nearMiss = fc.constantFrom(
+			"tru",
+			"truee",
+			"yes",
+			"y",
+			"no",
+			"on",
+			"off",
+			"01",
+			"00",
+			"1.0",
+			"0.0",
+			"-1",
+			"2",
+			"t",
+			"f",
+			"fals",
+			"true false",
+			"1 0",
+			"null",
+			"undefined",
+		);
+		const token = fc.constantFrom("true", "false", "1", "0", "");
+		const input = fc.oneof(
+			fc.string({ maxLength: 12 }),
+			fc.string({ unit: "binary", maxLength: 12 }),
+			nearMiss,
+			fc
+				.tuple(whitespacePad, nearMiss, whitespacePad, caseMask)
+				.map(([lead, text, tail, mask]) => lead + applyCase(text, mask) + tail),
+			fc
+				.tuple(whitespacePad, token, whitespacePad, caseMask)
+				.map(([lead, text, tail, mask]) => lead + applyCase(text, mask) + tail),
+		);
+		fc.assert(
+			fc.property(input, (raw) => {
+				const normalized = raw.trim().toLowerCase();
+				if (normalized === "true" || normalized === "1") {
+					assert.equal(parseReadOnlyMode(raw), true);
+				} else if (["false", "0", ""].includes(normalized)) {
+					assert.equal(parseReadOnlyMode(raw), false);
+				} else {
+					assert.throws(
+						() => parseReadOnlyMode(raw),
+						/Invalid PORTKEY_READ_ONLY value/,
+					);
+				}
+			}),
+		);
 	});
 });
