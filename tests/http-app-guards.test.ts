@@ -562,7 +562,11 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 				runtime.setServerReady(true);
 				const response = await fetch(`${baseUrl}/ready`);
 				assert.equal(response.status, 503);
-				const body = (await response.json()) as { reason?: string };
+				const body = (await response.json()) as {
+					reason?: string;
+					status?: string;
+				};
+				assert.equal(body.status, "not_ready");
 				assert.equal(body.reason, "PORTKEY_API_KEY is not configured");
 			},
 		);
