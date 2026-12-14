@@ -31,6 +31,13 @@
 					"isSecret": false
 				},
 				{
+					"name": "PORTKEY_READ_ONLY",
+					"description": "Set to true to register only read tools (readOnlyHint=true). Accepts true, false, 1 or 0; any other value stops startup",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
 					"name": "PORTKEY_BASE_URL",
 					"description": "Portkey Admin API base URL. Defaults to https://api.portkey.ai/v1; a Prisma AIRS or Strata Cloud Manager URL is not compatible",
 					"isRequired": false,

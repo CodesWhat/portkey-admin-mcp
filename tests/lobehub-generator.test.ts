@@ -191,6 +191,7 @@ async function runGenerator(fixtureRoot: string): Promise<CommandResult> {
 			env: {
 				...process.env,
 				MCP_TOOL_DOMAINS: "users",
+				PORTKEY_READ_ONLY: "true",
 				PORTKEY_TOOL_DOMAINS: "users",
 			},
 		},
@@ -200,6 +201,7 @@ async function runGenerator(fixtureRoot: string): Promise<CommandResult> {
 async function readActualCapabilities(): Promise<Capabilities> {
 	const {
 		MCP_TOOL_DOMAINS: _mcpDomains,
+		PORTKEY_READ_ONLY: _readOnly,
 		PORTKEY_TOOL_DOMAINS: _portkeyDomains,
 		...cleanEnv
 	} = process.env;

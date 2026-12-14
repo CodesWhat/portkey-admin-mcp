@@ -14,6 +14,7 @@ release until that reference and the release notes say so.
 ### Added
 
 - Three runbook MCP prompts for common admin flows: `rotate_api_key_runbook` (confirm the key, check usage, rotate, verify, then update consumers before `key_transition_expires_at`), `audit_workspace_runbook` (read-only audit of members, keys, limits, configs, guardrails and audit logs, ending in a findings report) and `investigate_errors_runbook` (error rate, status codes and stacks, then localise by provider and model). Each prompt validates its arguments, names only tools that exist, and tells the agent to stay within the configured tool domains.
+- `PORTKEY_READ_ONLY=true` registers only the tools whose `readOnlyHint` annotation is `true` (112 of 226), in both stdio and HTTP. Write tools never appear in `tools/list`, and calling one returns the normal unknown-tool error. A tool with a missing or malformed hint is left out, and the filter runs after `PORTKEY_TOOL_DOMAINS` and `?tools=`, so they intersect. `true`, `false`, `1` and `0` are accepted in any case; unset or empty is off, and any other value stops startup with an error. The server instructions say it's in read-only mode, and startup logs how many tools are registered. The LobeHub manifest generator and the tool-quality check strip the variable so a stray export can't truncate their output.
 
 ## [0.16.17] - 2026-12-14
 
