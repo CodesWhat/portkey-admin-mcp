@@ -487,6 +487,62 @@ describe("x-portkey-config header", () => {
 		);
 	});
 
+	it("masks an inline config in every element of an array value", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const rawMasked = JSON.stringify(maskedConfig);
+		const result = redactCredentialHeaders({
+			"x-portkey-config": ["pc-abc", raw, inlineConfig],
+		}) as { "x-portkey-config": unknown[] };
+
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.equal(result["x-portkey-config"][0], "pc-abc");
+		assert.deepEqual(
+			JSON.parse(result["x-portkey-config"][1] as string),
+			JSON.parse(rawMasked),
+		);
+		assert.deepEqual(result["x-portkey-config"][2], maskedConfig);
+	});
+
+	it("masks an inline config in any value of a [name, ...values] pair", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const result = redactCredentialHeaders([
+			["x-portkey-config", "pc-abc", raw],
+		]) as [string, string, string][];
+
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.equal(result[0]?.[1], "pc-abc");
+		assert.deepEqual(JSON.parse(result[0]?.[2] as string), maskedConfig);
+	});
+
+	it("masks an inline config in an array value of a {name, value} entry", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const log = redactLogHeaders({
+			request: { headers: [{ name: "x-portkey-config", value: [raw] }] },
+		}) as { request: { headers: { name: string; value: string[] }[] } };
+
+		assert.ok(!JSON.stringify(log).includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(log.request.headers[0]?.value[0] as string),
+			maskedConfig,
+		);
+	});
+
+	it("masks a config that is a JSON array, and keeps one with nothing to mask", () => {
+		const raw = JSON.stringify([inlineConfig]);
+		const result = redactCredentialHeaders({
+			"x-portkey-config": raw,
+		}) as Record<string, string>;
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.deepEqual(JSON.parse(result["x-portkey-config"] as string), [
+			maskedConfig,
+		]);
+
+		const plain = JSON.stringify([1, 2, "pc-abc"], null, 2);
+		assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": plain }), {
+			"x-portkey-config": plain,
+		});
+	});
+
 	it("keeps a credential-free inline config byte for byte", () => {
 		const pretty = JSON.stringify({ strategy: { mode: "single" } }, null, 2);
 		assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": pretty }), {

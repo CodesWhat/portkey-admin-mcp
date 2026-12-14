@@ -228,13 +228,20 @@ function isPortkeyConfigHeaderName(name: string): boolean {
 }
 
 /**
- * Masks credentials inside an inline `x-portkey-config` value. A JSON object
- * (as a string or already parsed) goes through `redactCredentials`. A config id,
- * a string that isn't a JSON object, and an inline config that holds nothing to
- * mask come back exactly as they were.
+ * Masks credentials inside an inline `x-portkey-config` value. A JSON object or
+ * array (as a string or already parsed) goes through `redactCredentials`. An
+ * array of values, which is how a repeated header arrives, is masked element by
+ * element. A config id, a string that isn't a JSON object or array, and an
+ * inline config that holds nothing to mask come back exactly as they were.
  */
 function redactPortkeyConfigValue(value: unknown): unknown {
 	if (isPlainObject(value)) return redactCredentials(value);
+	if (Array.isArray(value)) {
+		const redacted = value.map(redactPortkeyConfigValue);
+		return redacted.every((item, index) => item === value[index])
+			? value
+			: redacted;
+	}
 	if (typeof value !== "string") return value;
 	let parsed: unknown;
 	try {
@@ -242,7 +249,7 @@ function redactPortkeyConfigValue(value: unknown): unknown {
 	} catch {
 		return value;
 	}
-	if (!isPlainObject(parsed)) return value;
+	if (!isPlainObject(parsed) && !Array.isArray(parsed)) return value;
 	const redacted = JSON.stringify(redactCredentials(parsed));
 	return redacted === JSON.stringify(parsed) ? value : redacted;
 }
@@ -265,8 +272,10 @@ function redactHeaderListEntry(entry: unknown): unknown {
 		if (isCredentialHeaderName(name)) {
 			return [name, ...values.map(() => REDACTED)];
 		}
-		const first = redactHeaderValue(name, values[0]);
-		return first === values[0] ? entry : [name, first, ...values.slice(1)];
+		const redacted = values.map((value) => redactHeaderValue(name, value));
+		return redacted.every((value, index) => value === values[index])
+			? entry
+			: [name, ...redacted];
 	}
 	if (!isPlainObject(entry) || !Object.hasOwn(entry, "value")) return entry;
 	const name =
