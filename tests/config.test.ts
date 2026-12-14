@@ -440,4 +440,96 @@ describe("Logger level filtering", () => {
 		assert.equal(entries.at(-1)?.message, "error message");
 		assert.equal(entries.at(-1)?.error, "upstream failure");
 	});
+
+	// The level is cached when logger.ts loads, so each case imports a fresh
+	// copy of the module under its own LOG_LEVEL.
+	let loads = 0;
+	async function emitAll(level: string | undefined): Promise<string[]> {
+		if (level === undefined) {
+			delete process.env.LOG_LEVEL;
+		} else {
+			process.env.LOG_LEVEL = level;
+		}
+		loads += 1;
+		const { Logger: fresh } = (await import(
+			`../src/lib/logger.js?load=${loads}`
+		)) as typeof import("../src/lib/logger.js");
+		const originalWrite = process.stderr.write;
+		const writes: string[] = [];
+		process.stderr.write = ((chunk: string | Uint8Array) => {
+			writes.push(String(chunk));
+			return true;
+		}) as typeof process.stderr.write;
+		try {
+			fresh.debug("d");
+			fresh.info("i");
+			fresh.warn("w");
+			fresh.error("e");
+		} finally {
+			process.stderr.write = originalWrite;
+		}
+		return writes;
+	}
+
+	function levelsOf(writes: string[]): unknown[] {
+		return writes.map(
+			(write) => (JSON.parse(write) as { level: unknown }).level,
+		);
+	}
+
+	it("emits only entries at or above each configured level", async () => {
+		const expected: Record<string, string[]> = {
+			debug: ["debug", "info", "warn", "error"],
+			info: ["info", "warn", "error"],
+			warn: ["warn", "error"],
+			error: ["error"],
+		};
+		for (const [level, levels] of Object.entries(expected)) {
+			assert.deepEqual(levelsOf(await emitAll(level)), levels, level);
+		}
+	});
+
+	it("reads the level case-insensitively", async () => {
+		assert.deepEqual(levelsOf(await emitAll("DEBUG")), [
+			"debug",
+			"info",
+			"warn",
+			"error",
+		]);
+		assert.deepEqual(levelsOf(await emitAll("Warn")), ["warn", "error"]);
+	});
+
+	it("falls back to info when LOG_LEVEL is unset or not a level", async () => {
+		for (const level of [undefined, "", "verbose", "trace"]) {
+			assert.deepEqual(
+				levelsOf(await emitAll(level)),
+				["info", "warn", "error"],
+				String(level),
+			);
+		}
+	});
+
+	it("falls back to info when LOG_LEVEL names a prototype property", async () => {
+		for (const level of ["constructor", "__proto__"]) {
+			assert.deepEqual(
+				levelsOf(await emitAll(level)),
+				["info", "warn", "error"],
+				level,
+			);
+		}
+	});
+
+	it("writes one newline-terminated JSON line with a current ISO timestamp", async () => {
+		const before = Date.now();
+		const [line] = await emitAll("error");
+		const after = Date.now();
+
+		assert.ok(line?.endsWith("}\n"));
+		assert.equal(line.indexOf("\n"), line.length - 1);
+		const entry = JSON.parse(line) as { timestamp: string; message: string };
+		assert.equal(entry.message, "e");
+		assert.equal(new Date(entry.timestamp).toISOString(), entry.timestamp);
+		const stamped = Date.parse(entry.timestamp);
+		assert.ok(stamped >= before && stamped <= after, entry.timestamp);
+	});
 });

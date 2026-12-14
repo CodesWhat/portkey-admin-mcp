@@ -832,3 +832,141 @@ describe("redactCredentials (properties)", () => {
 		);
 	});
 });
+
+describe("redactCredentials (key guards)", () => {
+	it("keeps a token key that is followed by a setting or locator word", () => {
+		for (const word of [
+			"limit",
+			"count",
+			"budget",
+			"endpoint",
+			"url",
+			"uri",
+			"type",
+			"id",
+		]) {
+			for (const key of [`token_${word}`, `token-${word}`, `TOKEN_${word}`]) {
+				assert.deepEqual(redactCredentials({ [key]: 7 }), { [key]: 7 }, key);
+			}
+		}
+		assert.deepEqual(redactCredentials({ tokenUrl: "u", tokenId: "i" }), {
+			tokenUrl: "u",
+			tokenId: "i",
+		});
+	});
+
+	it("keeps a singular token key that follows a max or min word", () => {
+		for (const key of [
+			"max_token",
+			"min_token",
+			"maxToken",
+			"minToken",
+			"min-token",
+			"MAXToken",
+			"MINToken",
+			"max.token",
+		]) {
+			assert.deepEqual(redactCredentials({ [key]: 5 }), { [key]: 5 }, key);
+		}
+	});
+
+	it("masks a token key when max or min only comes after it", () => {
+		assert.deepEqual(redactCredentials({ token_max: "S", token_min: "S" }), {
+			token_max: "[REDACTED]",
+			token_min: "[REDACTED]",
+		});
+	});
+
+	it("splits repeated separators so a qualifier still follows the token", () => {
+		assert.deepEqual(
+			redactCredentials({ token__limit: 1, "token--count": 2 }),
+			{ token__limit: 1, "token--count": 2 },
+		);
+	});
+
+	it("masks short joined and prefixed token spellings", () => {
+		assert.deepEqual(
+			redactCredentials({
+				xtoken: "S",
+				mytoken: "S",
+				accesstoken: "S",
+				tokenizer: "plain",
+			}),
+			{
+				xtoken: "[REDACTED]",
+				mytoken: "[REDACTED]",
+				accesstoken: "[REDACTED]",
+				tokenizer: "plain",
+			},
+		);
+	});
+
+	it("masks credential keys spelled with spaces or dots", () => {
+		assert.deepEqual(
+			redactCredentials({
+				"api key": "S",
+				"access.key": "S",
+				"private key": "S",
+				"auth.token": "S",
+			}),
+			{
+				"api key": "[REDACTED]",
+				"access.key": "[REDACTED]",
+				"private key": "[REDACTED]",
+				"auth.token": "[REDACTED]",
+			},
+		);
+	});
+
+	it("masks every leaf under custom_headers, including nulls, and keeps shape", () => {
+		assert.deepEqual(
+			redactCredentials({
+				custom_headers: {
+					a: null,
+					b: [null, 0, "S", { c: undefined, d: false }],
+					e: { f: 1 },
+				},
+			}),
+			{
+				custom_headers: {
+					a: "[REDACTED]",
+					b: [
+						"[REDACTED]",
+						"[REDACTED]",
+						"[REDACTED]",
+						{ c: "[REDACTED]", d: "[REDACTED]" },
+					],
+					e: { f: "[REDACTED]" },
+				},
+			},
+		);
+	});
+
+	it("masks custom headers spelled with a dot separator", () => {
+		assert.deepEqual(
+			redactCredentials({
+				"custom.headers": { "x-api-key": "secret", "x-trace": "S" },
+			}),
+			{
+				"custom.headers": {
+					"x-api-key": "[REDACTED]",
+					"x-trace": "[REDACTED]",
+				},
+			},
+		);
+	});
+
+	it("masks custom headers spelled with a space and leaves absent ones alone", () => {
+		assert.deepEqual(
+			redactCredentials({ "custom headers": { "x-trace": "S" } }),
+			{ "custom headers": { "x-trace": "[REDACTED]" } },
+		);
+		const out = redactCredentials({
+			custom_headers: null,
+			customHeaders: undefined,
+		}) as Record<string, unknown>;
+		assert.equal(out.custom_headers, null);
+		assert.ok("customHeaders" in out);
+		assert.equal(out.customHeaders, undefined);
+	});
+});

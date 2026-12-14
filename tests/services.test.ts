@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FetchError } from "../src/lib/fetch.js";
+import { Logger } from "../src/lib/logger.js";
 import { AnalyticsService } from "../src/services/analytics.service.js";
 import {
 	BaseService,
@@ -2498,6 +2499,102 @@ describe("HealthService cache behavior", () => {
 			true,
 		);
 		assert.equal(capturedFetches.length, 1);
+	});
+
+	it("serves the cache until the 10s TTL elapses exactly", async () => {
+		const originalNow = Date.now;
+		let now = 1_000;
+		Date.now = () => now;
+		const service = new HealthService("test-key", BASE_URL);
+		try {
+			assert.equal((await service.ping()).cached, undefined);
+
+			now = 1_000 + 9_999;
+			assert.equal((await service.ping()).cached, true);
+			assert.equal(capturedFetches.length, 1);
+
+			now = 1_000 + 10_000;
+			assert.equal((await service.ping()).cached, undefined);
+			assert.equal(capturedFetches.length, 2);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	it("retries a failed probe once the 1s failure window elapses exactly", async () => {
+		const originalNow = Date.now;
+		let now = 1_000;
+		Date.now = () => now;
+		const service = new HealthService("test-key", BASE_URL);
+		try {
+			enqueueError(new Error("network unavailable"));
+			await assert.rejects(service.ping(), /network unavailable/);
+
+			now = 1_000 + 999;
+			await assert.rejects(service.ping(), /network unavailable/);
+			assert.equal(capturedFetches.length, 1);
+
+			now = 1_000 + 1_000;
+			enqueue({ object: "list", data: [] });
+			assert.equal((await service.ping()).status, "ok");
+			assert.equal(capturedFetches.length, 2);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	it("reports the latency of successful and failed probes", async (t) => {
+		t.mock.method(Logger, "error", () => {});
+		const originalNow = Date.now;
+		let now = 5_000;
+		Date.now = () => now;
+		const baseFetch = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			now += 250;
+			return baseFetch(input, init);
+		}) as typeof globalThis.fetch;
+		try {
+			assert.deepEqual(await new HealthService("test-key", BASE_URL).ping(), {
+				status: "ok",
+				latency_ms: 250,
+			});
+
+			enqueueError(new Error("network unavailable"));
+			await assert.rejects(new HealthService("test-key", BASE_URL).ping(), {
+				message: "Health check failed: network unavailable (250ms)",
+			});
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	it("reports an unknown error when the failure is not an Error", async (t) => {
+		t.mock.method(Logger, "error", () => {});
+		const service = new HealthService("test-key", BASE_URL);
+		enqueueError("connection reset");
+		await assert.rejects(service.ping(), (error: unknown) => {
+			assert.ok(error instanceof Error);
+			assert.match(
+				error.message,
+				/^Health check failed: Unknown error \(\d+ms\)$/,
+			);
+			assert.equal(error.cause, "connection reset");
+			return true;
+		});
+	});
+
+	it("probes GET /configs with a 5s timeout", async (t) => {
+		const timeouts: number[] = [];
+		const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+		t.mock.method(AbortSignal, "timeout", (ms: number) => {
+			timeouts.push(ms);
+			return originalTimeout(ms);
+		});
+
+		await new HealthService("test-key", BASE_URL).ping();
+
+		assertRoutes([["GET", "/v1/configs"]]);
+		assert.deepEqual(timeouts, [5_000]);
 	});
 });
 
