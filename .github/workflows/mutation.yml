@@ -3,8 +3,9 @@ name: Mutation
 # Weekly Stryker run over the security-critical core modules (roadmap ST2; the
 # list lives in stryker.config.mjs). Deliberately not on pull_request: a full run
 # takes a long time and the CodesWhat repos share one Actions runner pool. The
-# mutation threshold has no break value yet, so this reports a score and never
-# fails the build on it. Read the score from the job summary or the artifact.
+# run fails when the score drops below the break threshold in stryker.config.mjs
+# (85%; the first full run scored 88.82%). Read the score from the job summary
+# or the artifact.
 
 on:
   schedule:
