@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Fixed
+
+- `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
+
 ## [0.16.16] - 2026-12-13
 
 Rate-limit settings now reject integers too large to represent exactly. More generated and mutation tests.

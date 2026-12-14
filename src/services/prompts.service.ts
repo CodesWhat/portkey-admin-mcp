@@ -481,6 +481,7 @@ export class PromptsService extends BaseService {
 		}
 
 		if (
+			!sourceVersion.string ||
 			!(
 				sourceVersion.model ||
 				sourceVersion.ai_model_id ||

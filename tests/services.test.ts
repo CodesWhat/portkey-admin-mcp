@@ -1879,6 +1879,19 @@ describe("PromptsService request and response guards", () => {
 			);
 		});
 
+		it("rejects an empty source template for a new target without creating a prompt", async () => {
+			await assert.rejects(
+				promoteToNew({ string: "" }),
+				new Error(
+					"Cannot promote prompt: source version needs a string, a model (model, ai_model_id or finetune_id) and a virtual_key (or a virtual_key override)",
+				),
+			);
+			const createCalls = capturedFetches.filter(
+				(call) => call.init?.method === "POST",
+			).length;
+			assert.equal(createCalls, 0);
+		});
+
 		it("replaces an existing target with every source field and promotion metadata", async () => {
 			const result = await promoteToExisting();
 			const body = capturedBody(2) as Record<string, unknown>;
