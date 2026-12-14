@@ -9,6 +9,7 @@ import {
 import net from "node:net";
 import { afterEach, describe, it, mock } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 
 // The logger reads LOG_LEVEL once at load. Debug level makes the log capture
 // below see every line the server can write, not only warnings and errors.
@@ -28,6 +29,7 @@ const { Logger } = await import("../src/lib/logger.js");
 const { createMcpServer } = await import("../src/lib/mcp-server.js");
 const { resetSecurityStateForTest } = await import("../src/lib/security.js");
 const { getSharedPortkeyService } = await import("../src/services/index.js");
+const { registerAllTools } = await import("../src/tools/index.js");
 const { MISSING_API_KEY_PLACEHOLDER } = await import(
 	"../src/services/base.service.js"
 );
@@ -779,5 +781,84 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 				restore();
 			}
 		});
+	});
+});
+
+type ToolHandler = (args: unknown, extra: unknown) => Promise<CallToolResult>;
+
+const RESULT_LIMIT_ENV = "PORTKEY_MAX_TOOL_RESULT_BYTES";
+const INHERITED_RESULT_LIMIT = process.env[RESULT_LIMIT_ENV];
+
+/**
+ * Register the real tool wrappers against a recording server, with the given
+ * values scrubbed from results, and return the egress-entry handler. The
+ * service stub hands back `payload`, or throws `failure` when one is given.
+ */
+function redactingTool(
+	redactValues: readonly string[],
+	payload: unknown,
+	failure?: Error,
+): ToolHandler {
+	let handler: ToolHandler | undefined;
+	const server = {
+		registerTool(name: string, _config: unknown, callback: ToolHandler) {
+			if (name === "get_egress_allowlist_entry") {
+				handler = callback;
+			}
+			return {};
+		},
+	} as unknown as McpServer;
+	const service = {
+		egressAllowlist: {
+			getEgressAllowlistEntry: async () => {
+				if (failure) {
+					throw failure;
+				}
+				return payload;
+			},
+		},
+	};
+	registerAllTools(server, service as never, { redactValues });
+	assert.ok(handler, "get_egress_allowlist_entry was not registered");
+	return handler;
+}
+
+/** Bytes the response cap counts for a result, the way it counts them. */
+function capBytes(result: CallToolResult): number {
+	const first = result.content[0];
+	const text = first?.type === "text" ? first.text : "";
+	return Buffer.byteLength(JSON.stringify(text)) + Buffer.byteLength(text);
+}
+
+describe("redaction of tool results", { concurrency: false }, () => {
+	afterEach(() => {
+		if (INHERITED_RESULT_LIMIT === undefined) {
+			delete process.env[RESULT_LIMIT_ENV];
+		} else {
+			process.env[RESULT_LIMIT_ENV] = INHERITED_RESULT_LIMIT;
+		}
+	});
+
+	it("enforces the response cap on the redacted result, not the original", async () => {
+		// "[REDACTED]" is longer than a one-character value, so scrubbing can grow
+		// a result that sat exactly at the cap.
+		delete process.env[RESULT_LIMIT_ENV];
+		const payload = { id: "kkkkkkkkkk" };
+		const original = await redactingTool([], payload)({ id: "e" }, {});
+		const limit = capBytes(original);
+
+		process.env[RESULT_LIMIT_ENV] = String(limit);
+		const redacted = await redactingTool(["k"], payload)({ id: "e" }, {});
+		if (redacted.isError !== true) {
+			assert.ok(
+				capBytes(redacted) <= limit,
+				`returned ${capBytes(redacted)} bytes against a ${limit}-byte cap`,
+			);
+		} else {
+			assert.match(
+				(redacted.content[0] as { text: string }).text,
+				/over the \d+-byte limit/,
+			);
+		}
 	});
 });

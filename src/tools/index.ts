@@ -699,12 +699,14 @@ function wrapToolCallback(
 ): ToolCallback {
 	return async (...args) => {
 		try {
-			return redactResultValues(
-				enforceToolResultLimit(
-					toolName,
+			// Scrub before the size check: "[REDACTED]" can be longer than the
+			// value it replaces, and the cap has to hold for what is returned.
+			return enforceToolResultLimit(
+				toolName,
+				redactResultValues(
 					normalizeToolResult((await callback(...args)) as CallToolResult),
+					redactValues,
 				),
-				redactValues,
 			);
 		} catch (error) {
 			const message = redactStringValues(
