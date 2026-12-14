@@ -329,6 +329,16 @@ describe("parseErrorResponse corpus", () => {
 			type: undefined,
 		});
 	});
+
+	it("falls back to the HTTP status when the upstream message is an empty string", async () => {
+		const response = new Response(
+			serialize({ error: { message: "", code: "E_EMPTY" } }),
+			{ status: 503 },
+		);
+		const result = await parseErrorResponse(response);
+		assert.equal(result.message, "HTTP error! status: 503 (E_EMPTY)");
+		assert.equal(result.code, "E_EMPTY");
+	});
 });
 
 // ---------------------------------------------------------------------------

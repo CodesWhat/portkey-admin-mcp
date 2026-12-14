@@ -8,6 +8,8 @@ yarn-error.log*
 build/
 dist/
 coverage/
+reports/
+.stryker-tmp/
 
 # Environment variables
 .env
