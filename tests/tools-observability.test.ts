@@ -2426,7 +2426,7 @@ describe("list_audit_logs masks credential headers", () => {
 		);
 	});
 
-	it("leaves an unparseable or non-object request_headers string alone", async () => {
+	it("masks an unparseable request_headers string whole and leaves valid JSON alone", async () => {
 		const result = await listWith([
 			{ request_headers: "Authorization: SECRET-RAW {not json" },
 			{ request_headers: '["a","b"]' },
@@ -2436,10 +2436,7 @@ describe("list_audit_logs masks credential headers", () => {
 		]);
 
 		const logs = result.structuredContent?.audit_logs ?? [];
-		assert.equal(
-			logs[0]?.request_headers,
-			"Authorization: SECRET-RAW {not json",
-		);
+		assert.equal(logs[0]?.request_headers, "[REDACTED]");
 		assert.equal(logs[1]?.request_headers, '["a","b"]');
 		assert.equal(logs[2]?.request_headers, "null");
 		assert.equal(logs[3]?.request_headers, "");

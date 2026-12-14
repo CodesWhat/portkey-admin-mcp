@@ -164,12 +164,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 // Joined phrases that name a credential inside a header name, whatever the
 // separators around them: Portkey's `x-portkey-virtual-key`, Azure's
 // `Ocp-Apim-Subscription-Key`, signed-request headers such as `X-Amz-Signature`
-// and `X-Hub-Signature-256`, and session ids such as `Mcp-Session-Id`.
+// and `X-Hub-Signature-256`, session ids such as `Mcp-Session-Id`, and the
+// short forms `X-Auth`, `x-pwd`, `x-pass`, `x-csrf`, `x-xsrf`, `x-sas` and
+// `DPoP`. These match as substrings of the joined name, so a few ordinary names
+// (`x-bypass`) get masked too: over-masking a log header is cheaper than
+// leaking a credential.
 const HEADER_CREDENTIAL_PHRASES = [
 	"virtualkey",
 	"subscriptionkey",
 	"signature",
 	"session",
+	"auth",
+	"pwd",
+	"pass",
+	"csrf",
+	"xsrf",
+	"sas",
+	"dpop",
 ];
 // Trailing `key` names that are identifiers, not secrets: `Idempotency-Key`,
 // `x-cache-key`, `x-partition-key`.
@@ -263,7 +274,8 @@ function redactHeaderValue(name: string, value: unknown): unknown {
 
 /**
  * One entry of a header list: a `[name, value]` pair, or a `{ name, value }` or
- * `{ key, value }` object. Anything else comes back as it was.
+ * `{ key, value }` object, with either key capitalised (`{ Name, Value }`).
+ * Anything else comes back as it was.
  */
 function redactHeaderListEntry(entry: unknown): unknown {
 	if (Array.isArray(entry)) {
@@ -277,16 +289,15 @@ function redactHeaderListEntry(entry: unknown): unknown {
 			? entry
 			: [name, ...redacted];
 	}
-	if (!isPlainObject(entry) || !Object.hasOwn(entry, "value")) return entry;
-	const name =
-		typeof entry.name === "string"
-			? entry.name
-			: typeof entry.key === "string"
-				? entry.key
-				: undefined;
-	if (name === undefined) return entry;
-	const value = redactHeaderValue(name, entry.value);
-	return value === entry.value ? entry : { ...entry, value };
+	if (!isPlainObject(entry)) return entry;
+	const valueKey = ["value", "Value"].find((key) => Object.hasOwn(entry, key));
+	if (valueKey === undefined) return entry;
+	const name = ["name", "key", "Name", "Key"]
+		.map((key) => entry[key])
+		.find((candidate) => typeof candidate === "string");
+	if (typeof name !== "string") return entry;
+	const value = redactHeaderValue(name, entry[valueKey]);
+	return value === entry[valueKey] ? entry : { ...entry, [valueKey]: value };
 }
 
 function redactHeaderStructure(headers: unknown): unknown {
@@ -330,17 +341,24 @@ export function redactCredentialHeaders(headers: unknown): unknown {
 	return redacted === JSON.stringify(parsed) ? headers : redacted;
 }
 
+const LOG_HEADER_MAP_KEYS = new Set([
+	"headers",
+	"portkeyheaders",
+	"requestheaders",
+	"responseheaders",
+]);
+
 /** Keys that hold a header map in a gateway log. */
 function isLogHeaderMapKey(key: string): boolean {
-	const normalized = normalizeKey(key);
-	return normalized === "headers" || normalized === "portkeyheaders";
+	return LOG_HEADER_MAP_KEYS.has(normalizeKey(key));
 }
 
 /**
  * Masks credential-named headers everywhere in a gateway log: `request`,
- * `response`, the debug snapshots, and any other `headers` or `portkeyHeaders`
- * value, whether it is a map, a JSON string, or a list of pairs or name/value
- * objects. Every `body` is left alone, whatever it holds.
+ * `response`, the debug snapshots, and any other `headers`, `portkeyHeaders`,
+ * `request_headers` or `response_headers` value, whether it is a map, a JSON
+ * string, or a list of pairs or name/value objects. Every `body` is left alone,
+ * whatever it holds.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	if (Array.isArray(log)) return log.map(redactLogHeaders);
@@ -364,11 +382,20 @@ export function redactLogHeaders(log: unknown): unknown {
 /**
  * Masks credential-named headers in an audit record's `request_headers`, which
  * Portkey returns as a JSON string of a header map, or of a list of pairs or
- * name/value objects. A string that doesn't parse to one of those, or that
- * holds nothing to mask, comes back exactly as it was. A header collection that
- * arrives already parsed is masked as is.
+ * name/value objects. A string that is valid JSON but holds nothing to mask
+ * comes back exactly as it was. A non-empty string that isn't valid JSON, such
+ * as a truncated header map, can't be searched for credentials, so it comes
+ * back as `[REDACTED]` whole. An empty string and a header collection that
+ * arrives already parsed are handled as is.
  */
 export function redactAuditRequestHeaders(raw: unknown): unknown {
+	if (typeof raw === "string" && raw !== "") {
+		try {
+			JSON.parse(raw);
+		} catch {
+			return REDACTED;
+		}
+	}
 	return redactCredentialHeaders(raw);
 }
 
