@@ -163,9 +163,12 @@ PORTKEY_READ_ONLY=true \
 npx -y portkey-admin-mcp
 ```
 
-The filter runs at registration on each tool's `readOnlyHint` annotation, the same one
-`tools/list` shows. A tool registers only when that hint is exactly `true`, so a tool
-with a missing or malformed annotation is left out (it fails closed). Excluded tools
+The filter runs at registration on each tool's resolved `readOnlyHint` annotation, the
+same one `tools/list` shows. A tool without explicit annotations gets them inferred from
+its name: read-style prefixes such as `get_`, `list_` and `render_` infer
+`readOnlyHint: true`, and every other name infers `false`. A tool registers only when the
+resolved hint is exactly `true`, so an unrecognised name or a malformed hint is left out
+(it fails closed). Excluded tools
 never appear in `tools/list`, and calling one returns the usual unknown-tool error. It
 applies to stdio and HTTP alike and runs after domain filtering, so
 `PORTKEY_TOOL_DOMAINS` and `?tools=` intersect with it. That leaves 112 of the 226
