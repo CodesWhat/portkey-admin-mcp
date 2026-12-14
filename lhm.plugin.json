@@ -3059,7 +3059,8 @@
 									"description": "Virtual key slug to use for this routing target",
 									"type": "string"
 								}
-							}
+							},
+							"additionalProperties": {}
 						}
 					}
 				},
@@ -3075,7 +3076,7 @@
 		},
 		{
 			"name": "update_config",
-			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. Returns the update acknowledgement and new version_id.",
+			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, the mask list_config_versions shows in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3138,7 +3139,8 @@
 									"description": "Virtual key slug to use for this routing target",
 									"type": "string"
 								}
-							}
+							},
+							"additionalProperties": {}
 						}
 					},
 					"dry_run": {
@@ -3179,7 +3181,7 @@
 		},
 		{
 			"name": "list_config_versions",
-			"description": "List every version of a config with version_id, structured config payload, updater, and timestamp. Use this to audit history or compare revisions before update_config or delete_config.",
+			"description": "List every version of a config with version_id, structured config payload, updater, and timestamp. Credential-like values in the payload, such as a target's api_key or custom_headers, are masked as [REDACTED]. Use this to audit history or compare revisions before update_config or delete_config.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3786,7 +3788,7 @@
 		},
 		{
 			"name": "get_virtual_key",
-			"description": "Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Use this before updating or to inspect the current configuration.",
+			"description": "Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Credential-like model config values are masked as [REDACTED]. Use this before updating or to inspect the current configuration.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10661,7 +10663,7 @@
 		},
 		{
 			"name": "get_guardrail",
-			"description": "Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership.",
+			"description": "Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership. Credential-like values, including every value under a webhook check's headers, are masked as [REDACTED]; update_guardrail rejects a payload that still contains that marker, so re-supply real values.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10941,7 +10943,7 @@
 		},
 		{
 			"name": "update_guardrail",
-			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. Returns the updated id, slug, and version_id.",
+			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, as get_guardrail shows in place of stored credentials, is rejected before any request, dry runs included. Returns the updated id, slug, and version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -13616,7 +13618,7 @@
 		},
 		{
 			"name": "update_secret_reference",
-			"description": "Update at least one selected field on a Secret Reference. auth_config is merged into the existing manager-specific configuration. allowed_workspaces replaces all workspace mappings and sets allow_all_workspaces=false; allow_all_workspaces=true removes workspace-specific mappings. Credential values are sent to Portkey and exposed to the MCP transcript.",
+			"description": "Update at least one selected field on a Secret Reference. auth_config is merged into the existing manager-specific configuration. allowed_workspaces replaces all workspace mappings and sets allow_all_workspaces=false; allow_all_workspaces=true removes workspace-specific mappings. Credential values are sent to Portkey and exposed to the MCP transcript. get_secret_reference masks credentials as [REDACTED], so a payload containing that marker is rejected; send real values or omit the field.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -14379,7 +14381,7 @@
 		},
 		{
 			"name": "update_integration",
-			"description": "Update an integration's name, description, API key, provider config, Secret Reference mappings, pricing adjustments, or tags by slug. Only provided fields change; tags replaces the whole map and null clears it; key, secret mapping, and config changes take effect immediately and can disrupt dependent providers or live requests, while pricing multipliers change cost analytics and budget accounting. Review get_integration first. Model availability and workspace access remain separate in update_integration_models and update_integration_workspaces.",
+			"description": "Update an integration's name, description, API key, provider config, Secret Reference mappings, pricing adjustments, or tags by slug. Only provided fields change; tags replaces the whole map and null clears it; key, secret mapping, and config changes take effect immediately and can disrupt dependent providers or live requests, while pricing multipliers change cost analytics and budget accounting. Review get_integration first, but note that it masks credentials as [REDACTED] and this tool rejects a payload containing that marker, so send real values or omit the field. Model availability and workspace access remain separate in update_integration_models and update_integration_workspaces.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {

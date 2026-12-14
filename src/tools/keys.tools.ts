@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactCredentials } from "../lib/credential-redaction.js";
 import {
 	assertResetCadenceExclusive,
 	buildRateLimitsRpm,
@@ -537,7 +538,10 @@ function formatVirtualKey(key: VirtualKey): {
 		rate_limits: formatKeyRateLimits(key.rate_limits),
 		reset_usage: key.reset_usage,
 		created_at: key.created_at,
-		model_config: key.model_config,
+		model_config: redactCredentials(key.model_config) as Record<
+			string,
+			unknown
+		>,
 		expires_at: key.expires_at,
 		secret_mappings: key.secret_mappings,
 	};
@@ -726,7 +730,7 @@ export function registerKeysTools(
 		"get_virtual_key",
 		{
 			description:
-				"Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Use this before updating or to inspect the current configuration.",
+				"Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Credential-like model config values are masked as [REDACTED]. Use this before updating or to inspect the current configuration.",
 			inputSchema: KEYS_TOOL_SCHEMAS.getVirtualKey,
 		},
 		async (params) => {
