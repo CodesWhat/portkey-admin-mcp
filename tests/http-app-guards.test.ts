@@ -8,6 +8,7 @@ import net from "node:net";
 import { describe, it, mock } from "node:test";
 import { McpServer } from "@modelcontextprotocol/server";
 import { Logger } from "../src/lib/logger.js";
+import { parseConfiguredToolDomains } from "../src/lib/mcp-server.js";
 import { TOOL_DOMAIN_NAMES } from "../src/tools/index.js";
 import {
 	OPENSSL_AVAILABLE,
@@ -607,6 +608,686 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 			);
 		} finally {
 			cleanup();
+		}
+	});
+});
+
+// ---------------------------------------------------------------------------
+// FZ8: seeded corpus for the public base URL and tool-domain parsers.
+//
+// parsePublicBaseUrl and parseRequestedToolDomains are not exported, so they
+// are driven through their entry points: MCP_PUBLIC_BASE_URL read by
+// createHttpAppRuntime (observed through the mcpEndpoint /auth/info
+// advertises) and the ?tools= query on POST /mcp (observed through the tools
+// tools/list returns). parseConfiguredToolDomains is exported and called
+// directly. Each parser has an independent reference below, and the corpus is
+// built from a seeded mulberry32 so every run sees the same inputs.
+//
+// Reference rules.
+// Base URL (after the env value is trimmed):
+//   - the scheme must be http or https, any case; everything else is rejected;
+//   - a host is required, and must be a valid WHATWG host;
+//   - the port must be all digits and <= 65535; an empty port is allowed and
+//     the scheme's default port (80 / 443) is dropped, port 0 is kept;
+//   - userinfo, query and fragment are accepted but never advertised, so they
+//     are stripped rather than rejected (the implementation does the same);
+//   - the host is lowercased and IDNA / IPv4 / IPv6 normalised, the path has
+//     dot segments resolved and trailing slashes removed.
+// Tool domains (configured list and ?tools= query):
+//   - split on commas only, trim, lowercase, drop empty entries, so duplicates
+//     collapse and the result comes back in registry order;
+//   - no usable entry is an error, and so is any entry that is not a known
+//     domain (nothing is silently ignored);
+//   - a request may only narrow the configured list: any domain outside it is
+//     an error, and with no ?tools= the configured list applies as-is.
+// Where the implementation is stricter than a reference it would be counted
+// and reported; the reference is never stricter than the implementation.
+// ---------------------------------------------------------------------------
+
+const FZ8_URL_SEED = 0x0f08_ba5e;
+const FZ8_URL_JUNK_SEED = 0x0f08_1a2b;
+const FZ8_CONFIG_SEED = 0x0f08_d031;
+const FZ8_REQUEST_SEED = 0x0f08_5eed;
+const FZ8_STRUCTURED_URLS = 1800;
+const FZ8_JUNK_URLS = 700;
+const FZ8_CONFIG_VALUES = 4000;
+const FZ8_REQUESTS = 2400;
+
+function mulberry32(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let t = state;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+type Rng = () => number;
+const int = (rng: Rng, max: number): number => Math.floor(rng() * max);
+const pick = <T>(rng: Rng, items: readonly T[]): T =>
+	items[int(rng, items.length)] as T;
+
+interface UrlCase {
+	raw: string;
+	// null means the value must be rejected.
+	expected: string | null;
+}
+
+const URL_SCHEMES: ReadonlyArray<readonly [string, string | null]> = [
+	["http", "http"],
+	["http", "http"],
+	["https", "https"],
+	["https", "https"],
+	["HTTP", "http"],
+	["Https", "https"],
+	["hTtPs", "https"],
+	["ftp", null],
+	["ws", null],
+	["wss", null],
+	["file", null],
+	["javascript", null],
+	["data", null],
+	["mailto", null],
+	["blob", null],
+	["ssh", null],
+	["htp", null],
+	["http+x", null],
+	["gopher", null],
+	["", null],
+];
+
+const URL_HOSTS: ReadonlyArray<readonly [string, string | null]> = [
+	["example.com", "example.com"],
+	["EXAMPLE.com", "example.com"],
+	["Api.Example.COM", "api.example.com"],
+	["localhost", "localhost"],
+	["a-b.example.org", "a-b.example.org"],
+	["example.com.", "example.com."],
+	["127.0.0.1", "127.0.0.1"],
+	["10.0.0.1", "10.0.0.1"],
+	["0x7f.0.0.1", "127.0.0.1"],
+	["2130706433", "127.0.0.1"],
+	["[::1]", "[::1]"],
+	["[0:0:0:0:0:0:0:1]", "[::1]"],
+	["[2001:DB8::1]", "[2001:db8::1]"],
+	["[2001:db8:0:0:0:0:0:1]", "[2001:db8::1]"],
+	["[::ffff:1.2.3.4]", "[::ffff:102:304]"],
+	["bücher.example", "xn--bcher-kva.example"],
+	["", null],
+	["exa mple.com", null],
+	["exa<mple.com", null],
+	["exa|mple.com", null],
+	["exa^mple.com", null],
+	["[::1", null],
+	["[zzz]", null],
+	["256.1.1.1", null],
+	["999.999.999.999", null],
+];
+
+const URL_USERINFO = [
+	"",
+	"",
+	"",
+	"user@",
+	"user:pass@",
+	"us%40er:p%3Aw@",
+	":@",
+	"@",
+	"admin:s3cret@",
+] as const;
+
+// null means no ":" at all, "" is a bare ":".
+const URL_PORTS: ReadonlyArray<string | null> = [
+	null,
+	null,
+	null,
+	"",
+	"0",
+	"1",
+	"80",
+	"443",
+	"8080",
+	"65535",
+	"0080",
+	"00443",
+	"65536",
+	"99999",
+	"99999999999999999999",
+	"-1",
+	"abc",
+	"80a",
+	"1e3",
+	"0x50",
+	" 80",
+];
+
+const URL_PATHS: ReadonlyArray<readonly [string, string]> = [
+	["", ""],
+	["/", ""],
+	["//", ""],
+	["///", ""],
+	["/mcp", "/mcp"],
+	["/mcp/", "/mcp"],
+	["/mcp///", "/mcp"],
+	["/mcp/.", "/mcp"],
+	["/a/b/", "/a/b"],
+	["/a//b", "/a//b"],
+	["/a//b//", "/a//b"],
+	["/A/B", "/A/B"],
+	["/a b", "/a%20b"],
+	["/ü", "/%C3%BC"],
+	["/a/./b", "/a/b"],
+	["/a/../b", "/b"],
+	["/a/b/../", "/a"],
+	["/..", ""],
+	["/a/b/..", "/a"],
+	["/%2e%2e/x", "/x"],
+	["/a\\b", "/a/b"],
+];
+
+const URL_QUERIES = [
+	"",
+	"",
+	"?",
+	"?x=1",
+	"?a=b&c=d",
+	"?next=/a/",
+	"?key=s3cret",
+] as const;
+const URL_FRAGMENTS = ["", "", "#", "#frag", "#/a/b/"] as const;
+const URL_PADDING = ["", "", "", " ", "\t", "\n", "  \r\n", " \t "] as const;
+
+function expectedPort(scheme: string, port: string | null): string | null {
+	if (port === null || port === "") {
+		return "";
+	}
+	if (!/^[0-9]+$/.test(port)) {
+		return null;
+	}
+	const value = Number(port);
+	if (value > 65535) {
+		return null;
+	}
+	const isDefault =
+		(scheme === "http" && value === 80) ||
+		(scheme === "https" && value === 443);
+	return isDefault ? "" : `:${value}`;
+}
+
+function structuredUrlCase(rng: Rng): UrlCase {
+	const [schemeRaw, schemeNorm] = pick(rng, URL_SCHEMES);
+	const [hostRaw, hostNorm] = pick(rng, URL_HOSTS);
+	let userinfo: string = pick(rng, URL_USERINFO);
+	const portRaw = pick(rng, URL_PORTS);
+	const [pathRaw, pathNorm] = pick(rng, URL_PATHS);
+	const query = pick(rng, URL_QUERIES);
+	const fragment = pick(rng, URL_FRAGMENTS);
+	// "http:///x" is a valid URL whose host is "x", so an empty host is only a
+	// reliable rejection when something else sits in the authority.
+	if (hostRaw === "" && userinfo === "" && portRaw === null) {
+		userinfo = "u@";
+	}
+
+	const port = schemeNorm === null ? "" : expectedPort(schemeNorm, portRaw);
+	const prefix = schemeRaw === "" ? "//" : `${schemeRaw}://`;
+	const core = `${prefix}${userinfo}${hostRaw}${portRaw === null ? "" : `:${portRaw}`}${pathRaw}${query}${fragment}`;
+	const raw = `${pick(rng, URL_PADDING)}${core}${pick(rng, URL_PADDING)}`;
+	const expected =
+		schemeNorm === null || hostNorm === null || port === null
+			? null
+			: `${schemeNorm}://${hostNorm}${port}${pathNorm}`;
+	return { raw, expected };
+}
+
+// Raw, mostly malformed strings. WHATWG URL is the oracle for these: accepted
+// when it parses, the protocol is http(s) and the hostname is not empty.
+const JUNK_PREFIXES = [
+	"http://",
+	"https://",
+	"HTTP://",
+	"http:",
+	"https:/",
+	"http:\\\\",
+	"ftp://",
+	"",
+	"//",
+	"http:///",
+	"http://@",
+	"https://u:p@",
+	"javascript:",
+	"data:text/plain,",
+] as const;
+const JUNK_ALPHABET = ".:/?#@[]\\ %0123456789abcXYZ-_\t~!$&'()*+,;=";
+
+function oracleBaseUrl(raw: string): string | null {
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		return null;
+	}
+	if (
+		(parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+		parsed.hostname === ""
+	) {
+		return null;
+	}
+	return `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, "")}`;
+}
+
+function junkUrlCase(rng: Rng): UrlCase {
+	let core = pick(rng, JUNK_PREFIXES);
+	if (rng() < 0.7) {
+		core += pick(rng, URL_HOSTS)[0];
+	}
+	const tail = int(rng, 12);
+	for (let i = 0; i < tail; i++) {
+		core += JUNK_ALPHABET[int(rng, JUNK_ALPHABET.length)];
+	}
+	const raw = `${pick(rng, URL_PADDING)}${core}${pick(rng, URL_PADDING)}`;
+	// MCP_PUBLIC_BASE_URL is trimmed before it is parsed.
+	return { raw, expected: oracleBaseUrl(raw.trim()) };
+}
+
+// Mirrors MCP_PUBLIC_BASE_URL handling: runtime creation either throws the
+// invalid-value error or advertises the base URL through /auth/info. Returns
+// the advertised base URL, or null when the value was rejected.
+async function advertisedBaseUrl(raw: string): Promise<string | null> {
+	let advertised: string | null = null;
+	await withEnvironment(
+		{ ...NO_AUTH_ENV, MCP_PUBLIC_BASE_URL: raw },
+		async () => {
+			let runtime: Runtime;
+			try {
+				runtime = createHttpAppRuntime();
+			} catch (error) {
+				assert.match(
+					error instanceof Error ? error.message : String(error),
+					/^Invalid MCP_PUBLIC_BASE_URL value: /,
+					`unexpected failure for ${JSON.stringify(raw)}`,
+				);
+				return;
+			}
+			const server = createHttpServer(runtime.app);
+			try {
+				await new Promise<void>((resolveListen, reject) => {
+					server.once("error", reject);
+					server.listen(0, "127.0.0.1", resolveListen);
+				});
+				const address = server.address();
+				assert.ok(address && typeof address !== "string");
+				const response = await fetch(
+					`http://127.0.0.1:${address.port}/auth/info`,
+				);
+				const info = (await response.json()) as { mcpEndpoint: string };
+				assert.ok(info.mcpEndpoint.endsWith("/mcp"));
+				advertised = info.mcpEndpoint.slice(0, -"/mcp".length);
+			} finally {
+				await runtime.closeHttpApp().catch(() => {});
+				await closeServer(server);
+			}
+		},
+	);
+	return advertised;
+}
+
+function assertSafeAdvertisedUrl(url: string, raw: string): void {
+	const label = JSON.stringify(raw);
+	const parsed = new URL(url);
+	assert.ok(
+		parsed.protocol === "http:" || parsed.protocol === "https:",
+		`scheme leaked for ${label}: ${url}`,
+	);
+	assert.equal(parsed.username, "", `userinfo leaked for ${label}: ${url}`);
+	assert.equal(parsed.password, "", `password leaked for ${label}: ${url}`);
+	assert.equal(parsed.search, "", `query leaked for ${label}: ${url}`);
+	assert.equal(parsed.hash, "", `fragment leaked for ${label}: ${url}`);
+	assert.ok(!url.endsWith("/"), `trailing slash kept for ${label}: ${url}`);
+}
+
+const DOMAIN_NAMES: readonly string[] = TOOL_DOMAIN_NAMES;
+
+type DomainOutcome =
+	| { kind: "ok"; domains: string[] }
+	| { kind: "invalid" }
+	| { kind: "disallowed" };
+
+// Comma-separated list rule shared by the configured list and ?tools=.
+function referenceDomainTokens(values: readonly string[]): string[] | null {
+	const tokens: string[] = [];
+	for (const value of values) {
+		for (const part of value.split(",")) {
+			const token = part.trim().toLowerCase();
+			if (token !== "") {
+				tokens.push(token);
+			}
+		}
+	}
+	if (tokens.length === 0 || tokens.some((t) => !DOMAIN_NAMES.includes(t))) {
+		return null;
+	}
+	return tokens;
+}
+
+function inRegistryOrder(tokens: readonly string[]): string[] {
+	return DOMAIN_NAMES.filter((name) => tokens.includes(name));
+}
+
+function referenceConfigured(raw: string): string[] | undefined | null {
+	if (raw === "") {
+		return undefined;
+	}
+	const tokens = referenceDomainTokens([raw]);
+	return tokens === null ? null : inRegistryOrder(tokens);
+}
+
+function referenceRequest(
+	configured: readonly string[] | undefined,
+	query: readonly string[] | undefined,
+): DomainOutcome {
+	if (query === undefined) {
+		return { kind: "ok", domains: [...(configured ?? DOMAIN_NAMES)] };
+	}
+	const tokens = referenceDomainTokens(query);
+	if (tokens === null) {
+		return { kind: "invalid" };
+	}
+	if (configured && tokens.some((token) => !configured.includes(token))) {
+		return { kind: "disallowed" };
+	}
+	return { kind: "ok", domains: inRegistryOrder(tokens) };
+}
+
+const DOMAIN_PADDING = ["", "", "", " ", "\t", "\n", " \t ", "\r\n"] as const;
+const UNKNOWN_DOMAINS = [
+	"bogus",
+	"key",
+	"keys2",
+	"prompt",
+	"not-a-domain",
+	"all",
+	"*",
+	"mcp_servers",
+	"keys;users",
+	"keys users",
+	"keys|users",
+	"keys，users",
+] as const;
+
+function scrambleCase(rng: Rng, value: string): string {
+	const roll = rng();
+	if (roll < 0.5) {
+		return value;
+	}
+	if (roll < 0.7) {
+		return value.toUpperCase();
+	}
+	let out = "";
+	for (const char of value) {
+		out += rng() < 0.5 ? char.toUpperCase() : char;
+	}
+	return out;
+}
+
+function domainToken(
+	rng: Rng,
+	pool: readonly string[],
+	unknown: number,
+): string {
+	const roll = rng();
+	let word: string;
+	if (roll < unknown) {
+		word = pick(rng, UNKNOWN_DOMAINS);
+	} else if (roll < unknown + 0.08) {
+		word = "";
+	} else {
+		word = scrambleCase(rng, pick(rng, pool));
+	}
+	return `${pick(rng, DOMAIN_PADDING)}${word}${pick(rng, DOMAIN_PADDING)}`;
+}
+
+function domainList(
+	rng: Rng,
+	pool: readonly string[],
+	unknown: number,
+	maxTokens: number,
+): string {
+	const count = int(rng, maxTokens + 1);
+	const tokens: string[] = [];
+	for (let i = 0; i < count; i++) {
+		// Duplicates come for free: the pool is small relative to the count.
+		tokens.push(domainToken(rng, pool, unknown));
+	}
+	return tokens.join(rng() < 0.9 ? "," : pick(rng, [", ", " , ", ",,", ",;"]));
+}
+
+function parseSseJson(text: string): {
+	result?: { tools?: Array<{ name: string }> };
+} {
+	const line = text.split("\n").find((entry) => entry.startsWith("data: "));
+	assert.ok(line, `no SSE data line in ${text.slice(0, 200)}`);
+	return JSON.parse(line.slice("data: ".length));
+}
+
+describe("FZ8 seeded base URL and tool-domain corpus", {
+	concurrency: false,
+}, () => {
+	it("advertises exactly the reference base URL for generated MCP_PUBLIC_BASE_URL values", async () => {
+		const rng = mulberry32(FZ8_URL_SEED);
+		const junkRng = mulberry32(FZ8_URL_JUNK_SEED);
+		const cases: UrlCase[] = [];
+		for (let i = 0; i < FZ8_STRUCTURED_URLS; i++) {
+			cases.push(structuredUrlCase(rng));
+		}
+		for (let i = 0; i < FZ8_JUNK_URLS; i++) {
+			cases.push(junkUrlCase(junkRng));
+		}
+
+		const errors = mock.method(Logger, "error", () => {});
+		const warns = mock.method(Logger, "warn", () => {});
+		let accepted = 0;
+		let rejected = 0;
+		let stricter = 0;
+		try {
+			for (const { raw, expected } of cases) {
+				const actual = await advertisedBaseUrl(raw);
+				if (actual !== null) {
+					assertSafeAdvertisedUrl(actual, raw);
+					accepted++;
+					assert.equal(
+						actual,
+						expected,
+						`advertised ${actual} for ${JSON.stringify(raw)}, reference says ${expected}`,
+					);
+				} else {
+					rejected++;
+					if (expected !== null) {
+						stricter++;
+					}
+				}
+			}
+		} finally {
+			errors.mock.restore();
+			warns.mock.restore();
+		}
+
+		assert.equal(stricter, 0, "implementation stricter than the reference");
+		assert.ok(accepted > 400, `only ${accepted} accepted values`);
+		assert.ok(rejected > 400, `only ${rejected} rejected values`);
+	});
+
+	it("matches the reference when parsing generated configured tool-domain lists", () => {
+		const rng = mulberry32(FZ8_CONFIG_SEED);
+		let accepted = 0;
+		let rejected = 0;
+		let unset = 0;
+		for (let i = 0; i < FZ8_CONFIG_VALUES; i++) {
+			const raw = domainList(rng, DOMAIN_NAMES, 0.12, 7);
+			const expected = referenceConfigured(raw);
+			if (expected === null) {
+				rejected++;
+				assert.throws(
+					() => parseConfiguredToolDomains(raw),
+					/^Error: (Unknown tool domains in PORTKEY_TOOL_DOMAINS|Invalid PORTKEY_TOOL_DOMAINS value)/,
+					JSON.stringify(raw),
+				);
+				continue;
+			}
+			if (expected === undefined) {
+				unset++;
+			} else {
+				accepted++;
+			}
+			assert.deepEqual(
+				parseConfiguredToolDomains(raw),
+				expected,
+				JSON.stringify(raw),
+			);
+		}
+		assert.ok(accepted > 1000, `only ${accepted} accepted lists`);
+		assert.ok(rejected > 500, `only ${rejected} rejected lists`);
+		assert.ok(unset > 0, "no empty value reached the unset path");
+	});
+
+	it("never widens the tools a request exposes beyond the reference set", async () => {
+		const priorLegacy = process.env.MCP_TOOL_DOMAINS;
+		delete process.env.MCP_TOOL_DOMAINS;
+		const warns = mock.method(Logger, "warn", () => {});
+		try {
+			await withListeningApp(
+				{ ...NO_AUTH_ENV, PORTKEY_API_KEY: "test-dummy-key" },
+				async ({ baseUrl }) => {
+					const listTools = async (
+						query: string,
+					): Promise<{ status: number; body: string; names: string[] }> => {
+						const response = await fetch(`${baseUrl}/mcp${query}`, {
+							method: "POST",
+							headers: {
+								accept: "application/json, text/event-stream",
+								"content-type": "application/json",
+							},
+							body: JSON.stringify({
+								jsonrpc: "2.0",
+								id: 1,
+								method: "tools/list",
+								params: {},
+							}),
+						});
+						const body = await response.text();
+						const names =
+							response.status === 200
+								? (parseSseJson(body).result?.tools ?? []).map(
+										(tool) => tool.name,
+									)
+								: [];
+						return { status: response.status, body, names };
+					};
+
+					// What each domain exposes on its own, with no configured list.
+					delete process.env.PORTKEY_TOOL_DOMAINS;
+					const toolsByDomain = new Map<string, Set<string>>();
+					for (const domain of DOMAIN_NAMES) {
+						const { names } = await listTools(`?tools=${domain}`);
+						assert.ok(names.length > 0, `${domain} exposes no tools`);
+						toolsByDomain.set(domain, new Set(names));
+					}
+					const toolsFor = (domains: readonly string[]): string[] =>
+						[
+							...new Set(
+								domains.flatMap((d) => [...(toolsByDomain.get(d) ?? [])]),
+							),
+						].sort();
+
+					const rng = mulberry32(FZ8_REQUEST_SEED);
+					const counts = { ok: 0, invalid: 0, disallowed: 0, narrowed: 0 };
+					for (let i = 0; i < FZ8_REQUESTS; i++) {
+						let configuredRaw: string | undefined;
+						let configured: string[] | undefined;
+						if (rng() < 0.75) {
+							// A valid, non-empty configured list.
+							do {
+								configuredRaw = domainList(rng, DOMAIN_NAMES, 0, 6);
+								configured = referenceConfigured(configuredRaw) ?? undefined;
+							} while (configured === undefined);
+						}
+						if (configuredRaw === undefined) {
+							delete process.env.PORTKEY_TOOL_DOMAINS;
+						} else {
+							process.env.PORTKEY_TOOL_DOMAINS = configuredRaw;
+						}
+
+						let values: string[] | undefined;
+						if (rng() < 0.85) {
+							values = [];
+							const params = 1 + int(rng, 3);
+							for (let p = 0; p < params; p++) {
+								// Half the values draw from the configured pool so a
+								// good share of requests are narrowings, not rejections.
+								const pool =
+									configured && rng() < 0.5 ? configured : DOMAIN_NAMES;
+								values.push(domainList(rng, pool, 0.06, 4));
+							}
+						}
+						const query =
+							values === undefined
+								? rng() < 0.5
+									? ""
+									: "?other=1"
+								: `?${values
+										.map((value) => {
+											const encoded = encodeURIComponent(value);
+											return `tools=${rng() < 0.5 ? encoded.replace(/%2C/g, ",") : encoded}`;
+										})
+										.join("&")}`;
+
+						const label = `PORTKEY_TOOL_DOMAINS=${JSON.stringify(configuredRaw)} ${query}`;
+						const expected = referenceRequest(configured, values);
+						const actual = await listTools(query);
+						if (expected.kind === "ok") {
+							counts.ok++;
+							if (values !== undefined && configured !== undefined) {
+								counts.narrowed++;
+							}
+							assert.equal(actual.status, 200, `${label}: ${actual.body}`);
+							const exposed = [...new Set(actual.names)].sort();
+							const allowed = toolsFor(expected.domains);
+							const extra = exposed.filter((name) => !allowed.includes(name));
+							assert.deepEqual(extra, [], `${label} widened the tool set`);
+							assert.deepEqual(exposed, allowed, label);
+						} else {
+							counts[expected.kind]++;
+							assert.equal(actual.status, 400, `${label}: ${actual.body}`);
+							assert.deepEqual(actual.names, [], label);
+							assert.match(
+								actual.body,
+								expected.kind === "disallowed"
+									? /not allowed by PORTKEY_TOOL_DOMAINS/
+									: /Unknown tool domains|Invalid tools query parameter/,
+								label,
+							);
+						}
+					}
+					assert.ok(counts.ok > 600, `only ${counts.ok} accepted requests`);
+					assert.ok(
+						counts.narrowed > 300,
+						`only ${counts.narrowed} narrowings`,
+					);
+					assert.ok(counts.invalid > 100, `only ${counts.invalid} invalid`);
+					assert.ok(
+						counts.disallowed > 100,
+						`only ${counts.disallowed} disallowed`,
+					);
+				},
+			);
+		} finally {
+			warns.mock.restore();
+			if (priorLegacy === undefined) {
+				delete process.env.MCP_TOOL_DOMAINS;
+			} else {
+				process.env.MCP_TOOL_DOMAINS = priorLegacy;
+			}
 		}
 	});
 });
