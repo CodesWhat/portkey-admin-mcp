@@ -28,6 +28,8 @@
 		"verify:tool-quality": "node scripts/check-tool-definition-quality.mjs",
 		"verify:readme-tools": "node scripts/verify-readme-tools.mjs",
 		"verify:generated": "node scripts/verify-generated.mjs",
+		"build:mcpb": "node scripts/build-mcpb.mjs",
+		"validate:mcpb": "mcpb validate mcpb/manifest.json",
 		"knip": "knip",
 		"ci": "npm run quality && npm run lint && npm run knip && npm run typecheck && npm run typecheck:tests && npm run test:coverage && npm run build && npm run verify:tool-quality && npm run test:e2e && npm run verify:readme-tools && npm run verify:generated",
 		"start:http": "node build/server.js",
@@ -92,6 +94,7 @@
 		"url": "https://github.com/CodesWhat/portkey-admin-mcp/issues"
 	},
 	"devDependencies": {
+		"@anthropic-ai/mcpb": "2.1.2",
 		"@biomejs/biome": "2.6.10",
 		"@modelcontextprotocol/client": "2.4.0",
 		"@stryker-mutator/core": "10.1.1",

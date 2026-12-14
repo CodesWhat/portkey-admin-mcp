@@ -258,6 +258,97 @@ test("release assets get an SBOM and attestations without gating the npm publish
 	assert.match(publishJob, /--provenance/);
 });
 
+test("the MCPB manifest tracks the package and keeps the API key in the secret store", () => {
+	const packageJson = readJson("package.json");
+	const manifest = readJson("mcpb/manifest.json");
+	const server = manifest.server as {
+		type: string;
+		entry_point: string;
+		mcp_config: {
+			command: string;
+			args: string[];
+			env: Record<string, string>;
+		};
+	};
+	const userConfig = manifest.user_config as Record<
+		string,
+		Record<string, unknown>
+	>;
+	const bin = packageJson.bin as Record<string, string>;
+
+	assert.equal(manifest.name, packageJson.name);
+	assert.equal(manifest.version, packageJson.version);
+	assert.equal(manifest.license, packageJson.license);
+	assert.equal(manifest.tools_generated, true);
+
+	assert.equal(userConfig.portkey_api_key?.type, "string");
+	assert.equal(userConfig.portkey_api_key?.sensitive, true);
+	assert.equal(userConfig.portkey_api_key?.required, true);
+	assert.equal(
+		server.mcp_config.env.PORTKEY_API_KEY,
+		`\${user_config.portkey_api_key}`,
+	);
+	for (const [key, option] of Object.entries(userConfig)) {
+		if (key !== "portkey_api_key") {
+			assert.notEqual(option.sensitive, true, `${key} must not be sensitive`);
+		}
+	}
+
+	assert.equal(server.type, "node");
+	assert.equal(server.entry_point, bin["portkey-admin-mcp"]);
+	assert.equal(server.entry_point, packageJson.main);
+	assert.equal(server.mcp_config.command, "node");
+	assert.deepEqual(server.mcp_config.args, [
+		`\${__dirname}/${server.entry_point}`,
+	]);
+
+	const buildScript = readFileSync(`${root}scripts/build-mcpb.mjs`, "utf8");
+	assert.match(buildScript, /npm.*"ci", "--omit=dev", "--ignore-scripts"/s);
+	assert.match(buildScript, /portkey-admin-mcp-\$\{version\}\.mcpb/);
+});
+
+test("the release workflow builds, attests and uploads the MCPB bundle", () => {
+	const workflowSource = readFileSync(
+		`${root}.github/workflows/release.yml`,
+		"utf8",
+	);
+	const jobBlock = (name: string): string => {
+		const match = workflowSource.match(
+			new RegExp(
+				`^ {2}${name}:\\n[\\s\\S]*?(?=^ {2}[a-z][\\w-]*:\\n|(?![\\s\\S]))`,
+				"m",
+			),
+		);
+		assert.ok(match, `release.yml must define the ${name} job`);
+		return match[0];
+	};
+	const packageJob = jobBlock("package-npm");
+	const attestJob = jobBlock("attest-release-assets");
+
+	assert.match(packageJob, /node scripts\/build-mcpb\.mjs/);
+	assert.match(packageJob, /dist-mcpb\/portkey-admin-mcp-\$\{VERSION\}\.mcpb/);
+	assert.match(packageJob, /name: release-mcpb/);
+	assert.match(attestJob, /name: release-mcpb/);
+	assert.match(
+		attestJob,
+		/actions\/attest-build-provenance@[0-9a-f]{40}[\s\S]*?subject-path: \|\n\s+\$\{\{ steps\.assets\.outputs\.tarball \}\}\n\s+\$\{\{ steps\.assets\.outputs\.mcpb \}\}/,
+	);
+	assert.match(
+		attestJob,
+		/gh release upload .*"\$TARBALL" "\$SBOM" "\$MCPB" --clobber/,
+	);
+});
+
+test("the CI checks job validates the MCPB manifest", () => {
+	const ciSource = readFileSync(`${root}.github/workflows/ci.yml`, "utf8");
+	const packageJson = readJson("package.json");
+	const scripts = packageJson.scripts as Record<string, string>;
+
+	assert.match(ciSource, /run: npm run validate:mcpb/);
+	assert.equal(scripts["validate:mcpb"], "mcpb validate mcpb/manifest.json");
+	assert.equal(scripts["build:mcpb"], "node scripts/build-mcpb.mjs");
+});
+
 test("the npm artifact includes every local document linked from README", () => {
 	const packageJson = readJson("package.json");
 	const files = packageJson.files as string[];

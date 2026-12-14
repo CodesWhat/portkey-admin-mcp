@@ -190,6 +190,9 @@ jobs:
       - name: Verify generated files are current
         run: npm run verify:generated
 
+      - name: Validate MCPB manifest
+        run: npm run validate:mcpb
+
       - name: Optional smoke test (requires secret)
         env:
           PORTKEY_API_KEY: ${{ secrets.PORTKEY_API_KEY_STAGING }}

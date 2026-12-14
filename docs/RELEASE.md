@@ -7,9 +7,11 @@ and catalog scanners can detect published versions.
 
 1. On a focused branch from the active `dev/<minor>` line (currently
    `dev/0.16`), update `package.json`,
-   `package-lock.json`, `server.json`, `lhm.plugin.json`, and `CHANGELOG.md`
-   for the new version. The release readiness test keeps all four
-   version-bearing JSON files synchronized.
+   `package-lock.json`, `server.json`, `lhm.plugin.json`,
+   `mcpb/manifest.json`, and `CHANGELOG.md` for the new version. The release
+   readiness test keeps all five version-bearing JSON files synchronized.
+   `scripts/build-mcpb.mjs` also stamps `package.json`'s version into the
+   packed manifest, so a bundle can never ship a stale version.
 2. If tool schemas, tool descriptions, or a dependency that changes generated
    schema output (zod) changed, regenerate with `npm run generate:lobehub-tools`
    and then `npm run generate:endpoints`, and commit the results.
@@ -93,17 +95,23 @@ Everything after the merge is automatic:
     After the smoke test it also writes a CycloneDX SBOM of the production
     dependency tree (`scripts/generate-sbom.mjs`, which wraps `npm sbom` and
     drops dev-only packages) and uploads it as a separate 14-day artifact.
+    It then builds the MCPB desktop extension (`scripts/build-mcpb.mjs`, which
+    stages the build plus `npm ci --omit=dev --ignore-scripts` output, then
+    runs `mcpb validate` and `mcpb pack`) and uploads
+    `portkey-admin-mcp-<version>.mcpb` as its own 14-day artifact.
   - **`attest-release-assets`** runs beside `publish-npm`, after `package-npm`
     and `github-release`, and is skipped when the version is already on npm.
-    It creates GitHub artifact attestations for the tarball (build provenance)
-    and for the tarball's SBOM, then attaches
-    `portkey-admin-mcp-<version>.tgz` and `portkey-admin-mcp-<version>.cdx.json`
+    It creates GitHub artifact attestations for the tarball and the MCPB bundle
+    (build provenance) and for the tarball's SBOM, then attaches
+    `portkey-admin-mcp-<version>.tgz`, `portkey-admin-mcp-<version>.cdx.json`
+    and `portkey-admin-mcp-<version>.mcpb`
     to the GitHub Release with `gh release upload --clobber`, so a rerun
     replaces the assets instead of failing on them. `publish-npm` does not wait
     for it and its `--provenance` publish is unchanged, so an attestation
     outage never blocks the npm release. If this job fails, use "Re-run failed
-    jobs" within 14 days, while the `npm-package` and `release-sbom` artifacts
-    are retained; a full re-run sees the version on npm and skips it. See
+    jobs" within 14 days, while the `npm-package`, `release-sbom` and
+    `release-mcpb` artifacts are retained; a full re-run sees the version on
+    npm and skips it. See
     [Verify a Published Release](./VERIFY_RELEASE.md#verify-release-assets).
   - **`publish-npm`** downloads and verifies that tarball, then publishes it via
     OIDC trusted publishing with provenance and lifecycle scripts disabled. No

@@ -341,6 +341,34 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # The MCPB desktop extension (Claude Desktop one-click install). The
+      # script rebuilds, stages the production dependency tree with lifecycle
+      # scripts disabled, validates the manifest and packs the bundle. It lives
+      # in its own artifact for the same reason as the SBOM.
+      - name: Build MCPB desktop extension
+        if: steps.publication.outputs.already_published != 'true'
+        id: mcpb
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/build-mcpb.mjs
+          bundle="dist-mcpb/portkey-admin-mcp-${VERSION}.mcpb"
+          if [[ ! -f "$bundle" ]]; then
+            echo "Missing MCPB bundle: $bundle" >&2
+            exit 1
+          fi
+          echo "path=$bundle" >>"$GITHUB_OUTPUT"
+
+      - name: Upload MCPB artifact
+        if: steps.publication.outputs.already_published != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-mcpb
+          path: ${{ steps.mcpb.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
+
   publish-npm:
     needs: [release-ref, ci, package-npm]
     runs-on: ubuntu-latest
@@ -449,11 +477,13 @@ jobs:
             --access public \
             --tag "$dist_tag"
 
-  # Attests the packed tarball and its SBOM, then attaches both to the GitHub
-  # Release. Deliberately not a dependency of publish-npm: a failure here must
-  # never block or delay the npm publish, whose own --provenance is unchanged.
-  # It runs beside publish-npm instead. If it fails, use "Re-run failed jobs"
-  # (a full re-run sees the version on npm and skips the tarball and SBOM).
+  # Attests the packed tarball, its SBOM and the MCPB bundle (build provenance
+  # for the tarball and the bundle, SBOM attestation for the tarball), then
+  # attaches all three to the GitHub Release. Deliberately not a dependency of
+  # publish-npm: a failure here must never block or delay the npm publish,
+  # whose own --provenance is unchanged. It runs beside publish-npm instead. If
+  # it fails, use "Re-run failed jobs" (a full re-run sees the version on npm
+  # and skips the tarball, SBOM and bundle).
   attest-release-assets:
     needs: [release-ref, github-release, package-npm]
     if: needs.package-npm.outputs.already_published != 'true'
@@ -499,6 +529,12 @@ jobs:
           name: release-sbom
           path: sbom
 
+      - name: Download MCPB artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-mcpb
+          path: mcpb
+
       - name: Verify release assets
         id: assets
         env:
@@ -528,15 +564,29 @@ jobs:
             exit 1
           fi
 
+          mcpb="mcpb/portkey-admin-mcp-${VERSION}.mcpb"
+          if [[ ! -f "$mcpb" ]]; then
+            echo "Missing MCPB bundle: $mcpb" >&2
+            exit 1
+          fi
+          mcpb_version="$(unzip -p "$mcpb" manifest.json | node -e 'let data=""; process.stdin.on("data", c => data += c).on("end", () => process.stdout.write(JSON.parse(data).version))')"
+          if [[ "$mcpb_version" != "$VERSION" ]]; then
+            echo "MCPB manifest version ($mcpb_version) does not match tag v$VERSION" >&2
+            exit 1
+          fi
+
           {
             echo "tarball=$tarball"
             echo "sbom=$sbom"
+            echo "mcpb=$mcpb"
           } >>"$GITHUB_OUTPUT"
 
-      - name: Attest tarball build provenance
+      - name: Attest tarball and MCPB bundle build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ steps.assets.outputs.tarball }}
+          subject-path: |
+            ${{ steps.assets.outputs.tarball }}
+            ${{ steps.assets.outputs.mcpb }}
 
       # actions/attest-sbom is deprecated in favor of actions/attest, which it
       # now only wraps (same subject-path and sbom-path inputs).
@@ -554,6 +604,7 @@ jobs:
           TAG_COMMIT: ${{ needs.release-ref.outputs.tag_commit }}
           TARBALL: ${{ steps.assets.outputs.tarball }}
           SBOM: ${{ steps.assets.outputs.sbom }}
+          MCPB: ${{ steps.assets.outputs.mcpb }}
         run: |
           set -euo pipefail
 
@@ -567,7 +618,7 @@ jobs:
           # --clobber replaces same-named assets, so a rerun after a partial
           # failure converges instead of failing on assets that exist.
           gh release view "$RELEASE_TAG" >/dev/null
-          gh release upload "$RELEASE_TAG" "$TARBALL" "$SBOM" --clobber
+          gh release upload "$RELEASE_TAG" "$TARBALL" "$SBOM" "$MCPB" --clobber
 
   publish-registry:
     needs: [release-ref, ci, publish-npm]

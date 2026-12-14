@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Releases now carry a `.mcpb` desktop extension (`portkey-admin-mcp-<version>.mcpb`) for one-click install in Claude Desktop and other MCPB hosts. The host asks for the Portkey API key at install and keeps it in the OS secret store. `npm run build:mcpb` builds the bundle locally, `npm run validate:mcpb` checks `mcpb/manifest.json` (CI runs it), and the release workflow attests the bundle with build provenance like the npm tarball.
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.

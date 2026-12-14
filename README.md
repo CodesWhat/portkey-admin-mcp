@@ -87,6 +87,10 @@ older clients on the same endpoint. Over stdio, a first message carrying the
 obsolete settings warn and are ignored. See
 [compatibility and deprecations](./COMPATIBILITY.md) before upgrading from 0.14.x.
 
+### Claude Desktop (one-click)
+
+Download `portkey-admin-mcp-<version>.mcpb` from the [latest GitHub Release](https://github.com/CodesWhat/portkey-admin-mcp/releases/latest) and open it. Claude Desktop (and any other MCPB host) asks for your Portkey API key during install and stores it in the OS secret store. The bundle includes its dependencies and declares Node 24 or newer as its runtime.
+
 ### Claude Code
 
 ```bash
