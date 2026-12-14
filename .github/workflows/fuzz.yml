@@ -46,6 +46,7 @@ jobs:
           - host-origin
           - private-host
           - credential-redaction
+          - header-redaction
           - query-string
           - json-diff
     steps:
