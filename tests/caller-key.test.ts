@@ -304,7 +304,12 @@ function captureStderr(): { lines: () => string; stop: () => void } {
 }
 
 function randomKey(prefix: string): string {
-	return `${prefix}-${randomInt(0, 2 ** 31).toString(36)}${randomInt(0, 2 ** 31).toString(36)}`;
+	// Padded so every key clears the 16-character minimum.
+	const part = () =>
+		randomInt(0, 2 ** 31)
+			.toString(36)
+			.padStart(6, "0");
+	return `${prefix}-${part()}${part()}`;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -424,11 +429,13 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 				assert.match(reply.body.error?.message ?? "", /API key is required/);
 				assert.equal(context.upstream.calls.length, 0);
 
-				const withKey = await context.callTool({ callerKey: "caller-only" });
+				const withKey = await context.callTool({
+					callerKey: "caller-only-key-0001",
+				});
 				assert.equal(withKey.status, 200, withKey.text);
 				assert.deepEqual(
 					context.upstream.calls.map((call) => call.key),
-					["caller-only"],
+					["caller-only-key-0001"],
 				);
 			});
 		});
@@ -508,9 +515,9 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 
 		it("validates header values directly, including control characters", () => {
 			assert.deepEqual(parseCallerKeyHeader(undefined), { status: "absent" });
-			assert.deepEqual(parseCallerKeyHeader("k"), {
+			assert.deepEqual(parseCallerKeyHeader("k".repeat(16)), {
 				status: "valid",
-				key: "k",
+				key: "k".repeat(16),
 			});
 			assert.deepEqual(parseCallerKeyHeader("pk-AbC123_-.~!@#$%^&*()"), {
 				status: "valid",
@@ -860,5 +867,65 @@ describe("redaction of tool results", { concurrency: false }, () => {
 				/over the \d+-byte limit/,
 			);
 		}
+	});
+
+	it("leaves the MCP envelope fields alone when the value matches one", async () => {
+		for (const value of ["text", "type", "ok", "data", "error", "message"]) {
+			const result = await redactingTool([value], {
+				note: `a ${value} here`,
+				other: 1,
+			})({ id: "e" }, {});
+			assert.equal(result.isError, undefined, value);
+			assert.deepEqual(
+				result.content.map((item) => item.type),
+				["text"],
+				value,
+			);
+			const structured = result.structuredContent as {
+				ok: boolean;
+				data: { note: string; other: number };
+			};
+			assert.equal(structured.ok, true, value);
+			assert.equal(structured.data.note, "a [REDACTED] here", value);
+			assert.equal(structured.data.other, 1, value);
+			const text = (result.content[0] as { text: string }).text;
+			assert.deepEqual(JSON.parse(text), structured, value);
+		}
+	});
+
+	it("keeps an error result's shape when the message holds the value", async () => {
+		const result = await redactingTool(
+			["text"],
+			undefined,
+			new Error("upstream said text is wrong"),
+		)({ id: "e" }, {});
+		assert.equal(result.isError, true);
+		assert.deepEqual(
+			result.content.map((item) => item.type),
+			["text"],
+		);
+		const structured = result.structuredContent as {
+			ok: boolean;
+			error: { message: string };
+		};
+		assert.equal(structured.ok, false);
+		assert.match(
+			structured.error.message,
+			/upstream said \[REDACTED\] is wrong/,
+		);
+	});
+
+	it("rejects a caller key shorter than the minimum", () => {
+		for (const value of ["k", "text", "caller-only", "k".repeat(15)]) {
+			assert.deepEqual(
+				parseCallerKeyHeader(value),
+				{ status: "invalid" },
+				value,
+			);
+		}
+		assert.deepEqual(parseCallerKeyHeader("k".repeat(16)), {
+			status: "valid",
+			key: "k".repeat(16),
+		});
 	});
 });

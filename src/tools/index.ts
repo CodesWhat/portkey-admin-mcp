@@ -9,6 +9,10 @@ import {
 	MAX_TOOL_RESULT_BYTES_ENV,
 } from "../lib/fetch.js";
 import { Logger } from "../lib/logger.js";
+import {
+	redactResultValues,
+	redactStringValues,
+} from "../lib/redact-values.js";
 import { isRecord } from "../lib/type-guards.js";
 import {
 	AccessPolicySchema,
@@ -644,52 +648,6 @@ function enforceToolResultLimit(
 		],
 		isError: true,
 	} satisfies CallToolResult);
-}
-
-const REDACTED_VALUE = "[REDACTED]";
-
-function redactStringValues(text: string, values: readonly string[]): string {
-	let redacted = text;
-	for (const value of values) {
-		// The JSON-escaped spelling first: the envelope text is JSON inside a
-		// string, so a value holding a quote or backslash appears escaped there.
-		const escaped = JSON.stringify(value).slice(1, -1);
-		if (escaped !== value) {
-			redacted = redacted.split(escaped).join(REDACTED_VALUE);
-		}
-		redacted = redacted.split(value).join(REDACTED_VALUE);
-	}
-	return redacted;
-}
-
-function redactWalk(node: unknown, values: readonly string[]): unknown {
-	if (typeof node === "string") {
-		return redactStringValues(node, values);
-	}
-	if (Array.isArray(node)) {
-		return node.map((item) => redactWalk(item, values));
-	}
-	if (isRecord(node)) {
-		return Object.fromEntries(
-			Object.entries(node).map(([key, inner]) => [
-				key,
-				redactWalk(inner, values),
-			]),
-		);
-	}
-	return node;
-}
-
-/**
- * Last line of defense for a per-caller Portkey key: remove it from anything a
- * tool is about to return, whatever field or error text it landed in.
- */
-function redactResultValues(
-	result: CallToolResult,
-	values: readonly string[],
-): CallToolResult {
-	if (values.length === 0) return result;
-	return redactWalk(result, values) as CallToolResult;
 }
 
 function wrapToolCallback(
