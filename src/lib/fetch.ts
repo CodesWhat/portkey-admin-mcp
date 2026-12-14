@@ -201,7 +201,7 @@ export async function parseErrorResponse(
 					? statusCode
 					: response.status,
 			message:
-				asString(err.message) ??
+				asString(err.message) ||
 				`HTTP error! status: ${response.status}${code ? ` (${code})` : ""}`,
 			slug: asString(err.slug),
 			code,
