@@ -382,7 +382,7 @@ describe("continuation hint", () => {
 		assert.ok(calls > 2, "the hint's smaller pages need several calls");
 	});
 
-	it("treats the item count as the page size when the call named none", async () => {
+	it("starts at offset 0 when the call named no page, so the hint needs no page size", async () => {
 		// The stub's default page is 20 items of about 600 bytes on the wire, so
 		// it is over this cap.
 		setCap(7000);
@@ -395,6 +395,112 @@ describe("continuation hint", () => {
 			page_size: notice.returned,
 			current_page: 1,
 		});
+	});
+});
+
+describe("continuation hint when the call gives current_page but no page_size", () => {
+	// The upstream serves 100 items a page when page_size is left out, and the
+	// last page is short, so the number of items that came back is not the page
+	// size the offsets were counted in.
+	const UPSTREAM_DEFAULT = 100;
+	const TOTAL = 340;
+	const corpus = Array.from({ length: TOTAL }, (_, i) => allowlistItem(i));
+
+	beforeEach(() => {
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = new URL(String(input instanceof Request ? input.url : input));
+			const pageSize = Number(
+				url.searchParams.get("page_size") ?? UPSTREAM_DEFAULT,
+			);
+			const currentPage = Number(url.searchParams.get("current_page") ?? 0);
+			const start = currentPage * pageSize;
+			return new Response(
+				JSON.stringify({
+					object: "list",
+					total: TOTAL,
+					data: corpus.slice(start, start + pageSize),
+				}),
+				{ headers: { "content-type": "application/json" } },
+			);
+		}) as typeof globalThis.fetch;
+	});
+
+	function idsOf(result: ToolOutcome): string[] {
+		const data = (
+			result.structuredContent as { data: { data: Array<{ id: string }> } }
+		).data;
+		return data.data.map((item) => item.id);
+	}
+
+	it("never offers a paging call that starts anywhere but the next unseen item", async () => {
+		setCap(CAP);
+		const result = await callTool(
+			"list_egress_allowlist",
+			{ current_page: 3 },
+			["egress-allowlist"],
+		);
+		assert.notEqual(result.isError, true, JSON.stringify(result.content));
+		const notice = parseNotice(result);
+		// Page 3 of 100 is offsets 300..339, so 40 items came back, cut to n.
+		assert.equal(notice.available, 40);
+		assert.ok(notice.returned > 0 && notice.returned < 40);
+		assert.deepEqual(
+			idsOf(result),
+			corpus.slice(300, 300 + notice.returned).map((i) => i.id),
+		);
+		const next = 300 + notice.returned;
+		if (typeof notice.continuation === "object" && notice.continuation) {
+			const hint = notice.continuation as {
+				page_size: number;
+				current_page: number;
+			};
+			assert.equal(hint.page_size * hint.current_page, next);
+		} else {
+			assert.match(String(notice.continuation), /Narrow the request/);
+		}
+	});
+
+	it("says the page size is unknown and offers no paging call", async () => {
+		setCap(CAP);
+		const result = await callTool(
+			"list_egress_allowlist",
+			{ current_page: 3 },
+			["egress-allowlist"],
+		);
+		const { continuation } = parseNotice(result);
+		assert.equal(typeof continuation, "string");
+		assert.match(String(continuation), /page size in effect isn't known/);
+		assert.match(String(continuation), /Narrow the request with filters/);
+		assert.match(String(continuation), /PORTKEY_MAX_TOOL_RESULT_BYTES/);
+	});
+
+	it("uses the page_size the call gave, even on a short last page", async () => {
+		setCap(CAP);
+		const result = await callTool(
+			"list_egress_allowlist",
+			{ current_page: 3, page_size: 100 },
+			["egress-allowlist"],
+		);
+		const notice = parseNotice(result);
+		const hint = notice.continuation as {
+			page_size: number;
+			current_page: number;
+		};
+		assert.equal(hint.page_size * hint.current_page, 300 + notice.returned);
+	});
+
+	it("keeps the paging hint on page 0, where the base offset is 0 at any page size", async () => {
+		setCap(CAP);
+		for (const args of [{}, { current_page: 0 }]) {
+			const result = await callTool("list_egress_allowlist", args, [
+				"egress-allowlist",
+			]);
+			const notice = parseNotice(result);
+			assert.deepEqual(notice.continuation, {
+				page_size: notice.returned,
+				current_page: 1,
+			});
+		}
 	});
 });
 

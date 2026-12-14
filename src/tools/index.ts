@@ -666,24 +666,35 @@ function integerAtLeast(value: unknown, min: number): number | undefined {
 
 const NARROW_HINT = `Narrow the request with filters or a shorter time range, or raise ${MAX_TOOL_RESULT_BYTES_ENV}.`;
 
+/** Used when the offset can't be worked out because the page size is unknown. */
+const UNKNOWN_PAGE_SIZE_HINT = `The page size in effect isn't known (the call gave current_page without page_size, and the upstream default isn't documented per tool), so no paging call is offered. ${NARROW_HINT}`;
+
 /**
  * What to do to see the items after the first `returned`. With paging params
  * it is the page_size and current_page that start at the next unseen item
  * (current_page is zero-based). The original call returned offsets
- * current_page * page_size and up; when it gave no page_size, the item count it
- * got back stands in for the page size.
+ * current_page * page_size and up, so that page size has to be the one the
+ * upstream used. On the first page the base offset is 0 whatever the page size.
+ * Past it, a call without page_size used an upstream default that varies by
+ * endpoint and that the schemas don't carry, so the offset isn't known and the
+ * hint says to narrow the request. The count of items that came back is not a
+ * stand-in: a short last page returns fewer than a full one.
  */
 function buildContinuation(
 	pagingParams: boolean,
 	input: unknown,
-	available: number,
 	returned: number,
 ): unknown {
 	if (!pagingParams) return NARROW_HINT;
 	const args = isRecord(input) ? input : {};
-	const pageSize = integerAtLeast(args.page_size, 1) ?? available;
 	const currentPage = integerAtLeast(args.current_page, 0) ?? 0;
-	const next = nextPageFor(currentPage * pageSize + returned, returned);
+	let baseOffset = 0;
+	if (currentPage > 0) {
+		const pageSize = integerAtLeast(args.page_size, 1);
+		if (pageSize === undefined) return UNKNOWN_PAGE_SIZE_HINT;
+		baseOffset = currentPage * pageSize;
+	}
+	const next = nextPageFor(baseOffset + returned, returned);
 	return next ?? NARROW_HINT;
 }
 
@@ -718,7 +729,7 @@ function truncateListResult(
 			available,
 			...(list.total === undefined ? {} : { total: list.total }),
 			reason: `result exceeded the ${limit}-byte limit`,
-			continuation: buildContinuation(pagingParams, input, available, count),
+			continuation: buildContinuation(pagingParams, input, count),
 		};
 		return {
 			...result,
