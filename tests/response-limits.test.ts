@@ -355,6 +355,30 @@ describe("BaseService upstream body limit", () => {
 		assert.equal(parsed.status_code, 400);
 	});
 
+	it("defaults to exactly the 8 MiB upstream limit for error bodies", async () => {
+		const build = (totalBytes: number) => {
+			const prefix = '{"error":{"message":"';
+			const suffix = '"}}';
+			return `${prefix}${"x".repeat(totalBytes - prefix.length - suffix.length)}${suffix}`;
+		};
+
+		const atLimit = await parseErrorResponse(
+			new Response(build(DEFAULT_MAX_UPSTREAM_BODY_BYTES), { status: 400 }),
+		);
+		assert.equal(atLimit.message.length, DEFAULT_MAX_UPSTREAM_BODY_BYTES - 24);
+		assert.equal(atLimit.status_code, 400);
+
+		const overLimit = await parseErrorResponse(
+			new Response(build(DEFAULT_MAX_UPSTREAM_BODY_BYTES + 1), {
+				status: 400,
+			}),
+		);
+		assert.equal(
+			overLimit.message,
+			`HTTP error! status: 400 (error body over the ${DEFAULT_MAX_UPSTREAM_BODY_BYTES}-byte limit)`,
+		);
+	});
+
 	it("prefers errorCode over code for the code and the fallback message", async () => {
 		const parsed = await parseErrorResponse(
 			new Response(
