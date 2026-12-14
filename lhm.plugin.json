@@ -3179,7 +3179,7 @@
 		},
 		{
 			"name": "list_config_versions",
-			"description": "List every version of a config with version_id, structured config payload, updater, and timestamp. Use this to audit history or compare revisions before update_config or delete_config.",
+			"description": "List every version of a config with version_id, structured config payload, updater, and timestamp. Credential-like values in the payload, such as a target's api_key or custom_headers, are masked as [REDACTED]. Use this to audit history or compare revisions before update_config or delete_config.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3786,7 +3786,7 @@
 		},
 		{
 			"name": "get_virtual_key",
-			"description": "Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Use this before updating or to inspect the current configuration.",
+			"description": "Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Credential-like model config values are masked as [REDACTED]. Use this before updating or to inspect the current configuration.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10661,7 +10661,7 @@
 		},
 		{
 			"name": "get_guardrail",
-			"description": "Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership.",
+			"description": "Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership. Credential-like values, including every value under a webhook check's headers, are masked as [REDACTED].",
 			"inputSchema": {
 				"type": "object",
 				"properties": {

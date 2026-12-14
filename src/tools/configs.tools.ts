@@ -431,7 +431,7 @@ export function registerConfigsTools(
 		"list_config_versions",
 		{
 			description:
-				"List every version of a config with version_id, structured config payload, updater, and timestamp. Use this to audit history or compare revisions before update_config or delete_config.",
+				"List every version of a config with version_id, structured config payload, updater, and timestamp. Credential-like values in the payload, such as a target's api_key or custom_headers, are masked as [REDACTED]. Use this to audit history or compare revisions before update_config or delete_config.",
 			inputSchema: CONFIGS_TOOL_SCHEMAS.listConfigVersions,
 		},
 		async (params) => {
@@ -440,7 +440,7 @@ export function registerConfigsTools(
 				total: result.total,
 				versions: (result.data ?? []).map((version) => ({
 					version_id: version.version_id,
-					config: version.config,
+					config: redactCredentials(version.config),
 					created_at: version.created_at,
 					updated_by: version.updated_by,
 				})),

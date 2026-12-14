@@ -389,7 +389,7 @@ export function registerGuardrailsTools(
 		"get_guardrail",
 		{
 			description:
-				"Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership.",
+				"Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership. Credential-like values, including every value under a webhook check's headers, are masked as [REDACTED].",
 			inputSchema: GUARDRAILS_TOOL_SCHEMAS.getGuardrail,
 		},
 		async (params) => {
@@ -403,8 +403,8 @@ export function registerGuardrailsTools(
 				status: guardrail.status,
 				workspace_id: guardrail.workspace_id,
 				organisation_id: guardrail.organisation_id,
-				checks: guardrail.checks,
-				actions: guardrail.actions,
+				checks: redactCredentials(guardrail.checks),
+				actions: redactCredentials(guardrail.actions),
 				created_at: guardrail.created_at,
 				last_updated_at: guardrail.last_updated_at,
 				owner_id: guardrail.owner_id,
