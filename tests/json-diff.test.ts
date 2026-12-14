@@ -189,3 +189,116 @@ describe("diffRedacted", () => {
 		]);
 	});
 });
+
+describe("keys that share a name with an inherited property", () => {
+	const INHERITED = [
+		"toString",
+		"constructor",
+		"hasOwnProperty",
+		"valueOf",
+		"__proto__",
+	];
+
+	// JSON.parse is the only way to get an own `__proto__` key.
+	function objectWith(key: string, value: unknown): Record<string, unknown> {
+		return JSON.parse(`{${JSON.stringify(key)}:${JSON.stringify(value)}}`);
+	}
+
+	it("reports a key that only the after side owns as an add", () => {
+		assert.deepEqual(diffJson({}, { toString: 1 }), [
+			{ path: "toString", op: "add", after: 1 },
+		]);
+		for (const key of INHERITED) {
+			assert.deepEqual(diffJson({}, objectWith(key, 1)), [
+				{ path: key, op: "add", after: 1 },
+			]);
+		}
+	});
+
+	it("reports a key that only the before side owns as a remove", () => {
+		assert.deepEqual(diffJson({ constructor: 1 }, {}), [
+			{ path: "constructor", op: "remove", before: 1 },
+		]);
+		for (const key of INHERITED) {
+			assert.deepEqual(diffJson(objectWith(key, 1), {}), [
+				{ path: key, op: "remove", before: 1 },
+			]);
+		}
+	});
+
+	it("adds an own __proto__ key with its path and value", () => {
+		const after = JSON.parse('{"__proto__": {"a": 1}}');
+		const changes = diffJson({}, after);
+		assert.equal(changes.length, 1);
+		const [change] = changes;
+		assert.equal(change?.path, "__proto__");
+		assert.equal(change?.op, "add");
+		assert.equal(Object.hasOwn(change as object, "before"), false);
+		assert.deepEqual(change?.after, { a: 1 });
+		assert.equal(
+			change?.after,
+			Object.getOwnPropertyDescriptor(after, "__proto__")?.value,
+		);
+		assert.equal(Object.getPrototypeOf(change), Object.prototype);
+	});
+
+	it("diffs inside an own __proto__ key that both sides own", () => {
+		assert.deepEqual(
+			diffJson(
+				JSON.parse('{"__proto__": {"a": 1, "toString": 2}}'),
+				JSON.parse('{"__proto__": {"a": 1, "valueOf": 3}}'),
+			),
+			[
+				{ path: "__proto__.toString", op: "remove", before: 2 },
+				{ path: "__proto__.valueOf", op: "add", after: 3 },
+			],
+		);
+	});
+
+	it("handles the names at depth and inside arrays", () => {
+		assert.deepEqual(
+			diffJson({ a: [{ b: {} }] }, { a: [{ b: { hasOwnProperty: null } }] }),
+			[{ path: "a[0].b.hasOwnProperty", op: "add", after: null }],
+		);
+		assert.deepEqual(
+			diffJson({ a: { b: { valueOf: [1] } } }, { a: { b: {} } }),
+			[{ path: "a.b.valueOf", op: "remove", before: [1] }],
+		);
+	});
+
+	it("still reports a replace when both sides own the key", () => {
+		assert.deepEqual(diffJson({ toString: 1 }, { toString: 2 }), [
+			{ path: "toString", op: "replace", before: 1, after: 2 },
+		]);
+	});
+
+	it("returns plain change objects and no changes for equal inputs", () => {
+		for (const key of INHERITED) {
+			const changes = diffJson({}, objectWith(key, 1));
+			for (const change of changes) {
+				assert.equal(Object.getPrototypeOf(change), Object.prototype);
+			}
+			assert.deepEqual(diffJson(objectWith(key, 1), objectWith(key, 1)), []);
+		}
+	});
+
+	it("diffRedacted reports the same inherited-name adds and removes", () => {
+		assert.deepEqual(diffRedacted({}, { toString: 1, valueOf: 2 }), [
+			{ path: "toString", op: "add", after: 1 },
+			{ path: "valueOf", op: "add", after: 2 },
+		]);
+		assert.deepEqual(
+			diffRedacted(
+				{ custom_headers: {} },
+				{ custom_headers: { constructor: "s3cr3t" } },
+			),
+			[
+				{
+					path: "custom_headers.constructor",
+					op: "add",
+					after: "[REDACTED]",
+				},
+			],
+		);
+	});
+});

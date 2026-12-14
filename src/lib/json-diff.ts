@@ -47,6 +47,10 @@ function definedKeys(value: Record<string, unknown>): string[] {
 		.sort(compareKeys);
 }
 
+function ownValue(value: Record<string, unknown>, key: string): unknown {
+	return Object.hasOwn(value, key) ? value[key] : undefined;
+}
+
 function emit(
 	state: WalkState,
 	sensitive: boolean,
@@ -112,9 +116,11 @@ function walk(
 		const keys = new Set([...definedKeys(before), ...definedKeys(after)]);
 		const { isSensitiveKey } = state.options;
 		for (const key of [...keys].sort(compareKeys)) {
+			// A key only one side owns reads as absent on the other, not as the
+			// inherited `toString`, `constructor` or `__proto__` of Object.prototype.
 			walk(
-				before[key],
-				after[key],
+				ownValue(before, key),
+				ownValue(after, key),
 				joinKey(path, key),
 				sensitive || (isSensitiveKey?.(key) ?? false),
 				state,
