@@ -17,6 +17,7 @@ release until that reference and the release notes say so.
 
 ### Fixed
 
+- `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.
 
 ### Tests

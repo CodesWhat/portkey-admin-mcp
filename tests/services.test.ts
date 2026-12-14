@@ -1249,6 +1249,695 @@ describe("prompt promotion into an existing target", () => {
 	});
 });
 
+describe("PromptsService request and response guards", () => {
+	const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+	const functionDefs = [{ name: "lookup", description: "Look up a customer" }];
+	const toolDefs = [{ type: "function", function: { name: "lookup" } }];
+	const listed = { id: "prompt-1", name: "Support dev", slug: "support-dev" };
+	const currentPrompt = {
+		...listed,
+		collection_id: "collection-1",
+		workspace_id: "workspace-1",
+		created_at: "2026-08-01T00:00:00Z",
+		last_updated_at: "2026-08-02T00:00:00Z",
+		prompt_version_id: "version-1",
+		prompt_version: 1,
+		string: "Hello",
+		parameters: { locale: "en" },
+		virtual_key: "vk-1",
+		template_metadata: { app: "support", env: "dev" },
+	};
+	const migration = {
+		name: "Support dev",
+		collection_id: "collection-1",
+		string: "Hello",
+		parameters: { locale: "en" },
+		virtual_key: "vk-1",
+		app: "support",
+		env: "dev",
+	};
+
+	function service(): PromptsService {
+		return new PromptsService("test-key", BASE_URL);
+	}
+
+	function reset(): void {
+		capturedFetches.length = 0;
+		queuedResponses.length = 0;
+	}
+
+	function fillers(count: number, prefix: string) {
+		return Array.from({ length: count }, (_, index) => ({
+			id: `${prefix}-${index}`,
+			name: `${prefix} ${index}`,
+			slug: `${prefix}-${index}`,
+		}));
+	}
+
+	/** Dry-run a migration against a stored prompt and return the result. */
+	async function dryRunMigration(
+		currentOverrides: Record<string, unknown>,
+		migrationOverrides: Record<string, unknown> = {},
+	) {
+		reset();
+		enqueue({ object: "list", total: 1, data: [listed] });
+		enqueue({ ...currentPrompt, ...currentOverrides });
+		return service().migratePrompt({
+			...migration,
+			dry_run: true,
+			...migrationOverrides,
+		} as never);
+	}
+
+	function withoutPromotedAt(body: Record<string, unknown>, key: string) {
+		const metadata = { ...(body[key] as Record<string, unknown>) };
+		assert.match(String(metadata.promoted_at), ISO);
+		delete metadata.promoted_at;
+		return { ...body, [key]: metadata };
+	}
+
+	it("omits is_raw_template from create bodies unless it is set", async () => {
+		enqueue({ id: "p1", slug: "p1", version_id: "v1" });
+		await service().createPrompt({
+			name: "Plain",
+			collection_id: "collection-1",
+			string: "Hello",
+			parameters: {},
+			virtual_key: "vk-1",
+		});
+		assert.deepEqual(capturedBody(0), {
+			name: "Plain",
+			collection_id: "collection-1",
+			string: "Hello",
+			parameters: {},
+			virtual_key: "vk-1",
+		});
+
+		enqueue({ id: "p2", slug: "p2", version_id: "v2" });
+		await service().createPrompt({
+			name: "Plain",
+			collection_id: "collection-1",
+			string: "Hello",
+			parameters: {},
+			virtual_key: "vk-1",
+			is_raw_template: false,
+		});
+		assert.equal(
+			(capturedBody(1) as Record<string, unknown>).is_raw_template,
+			0,
+		);
+	});
+
+	it("sends every list filter as a query parameter and none by default", async () => {
+		enqueue({ object: "list", total: 0, data: [] });
+		await service().listPrompts({
+			collection_id: "collection/1",
+			workspace_id: "workspace-1",
+			current_page: 2,
+			page_size: 25,
+			search: "support bot",
+		});
+		assert.equal(capturedUrl(0).pathname, "/v1/prompts");
+		assert.deepEqual(Object.fromEntries(capturedUrl(0).searchParams), {
+			collection_id: "collection/1",
+			workspace_id: "workspace-1",
+			current_page: "2",
+			page_size: "25",
+			search: "support bot",
+		});
+
+		enqueue({ object: "list", total: 0, data: [] });
+		await service().listPrompts();
+		assert.equal(capturedUrl(1).search, "");
+	});
+
+	it("nests the flattened prompt response into a current version", async () => {
+		enqueue({
+			id: "prompt-1",
+			name: "Support Dev",
+			slug: "support-dev-slug",
+			collection_id: "collection-1",
+			workspace_id: "workspace-1",
+			created_at: "2026-08-01T00:00:00Z",
+			last_updated_at: "2026-08-02T00:00:00Z",
+			prompt_version_id: "version-3",
+			prompt_version: 3,
+			prompt_version_description: "current",
+			string: "Hello {{name}}",
+			parameters: { name: "Ada" },
+			model: "gpt-5",
+			ai_model_id: "aim-1",
+			finetune_id: "ft-1",
+			virtual_key: "vk-1",
+			functions: functionDefs,
+			tools: toolDefs,
+			tool_choice: "auto",
+			template_metadata: { app: "support", env: "dev" },
+			is_raw_template: 1,
+			prompt_version_label_id: "label-1",
+		});
+		assert.deepEqual(await service().getPrompt("prompt-1"), {
+			id: "prompt-1",
+			name: "Support Dev",
+			slug: "support-dev-slug",
+			collection_id: "collection-1",
+			workspace_id: "workspace-1",
+			created_at: "2026-08-01T00:00:00Z",
+			last_updated_at: "2026-08-02T00:00:00Z",
+			current_version: {
+				id: "version-3",
+				version_number: 3,
+				version_description: "current",
+				string: "Hello {{name}}",
+				parameters: { name: "Ada" },
+				model: "gpt-5",
+				ai_model_id: "aim-1",
+				finetune_id: "ft-1",
+				virtual_key: "vk-1",
+				functions: functionDefs,
+				tools: toolDefs,
+				tool_choice: "auto",
+				template_metadata: { app: "support", env: "dev" },
+				is_raw_template: true,
+				prompt_version_label_id: "label-1",
+				created_at: "2026-08-01T00:00:00Z",
+			},
+			object: "prompt",
+		});
+	});
+
+	it("defaults missing version fields and turns null tool fields into undefined", async () => {
+		enqueue({
+			id: "prompt-1",
+			name: "Sparse",
+			slug: "sparse",
+			collection_id: "collection-1",
+			created_at: "2026-08-01T00:00:00Z",
+			last_updated_at: "2026-08-02T00:00:00Z",
+			prompt_version_id: "version-1",
+			functions: null,
+			tools: null,
+			tool_choice: null,
+		});
+		const version = (await service().getPrompt("prompt-1")).current_version;
+		assert.ok(version);
+		assert.equal(version.version_number, 0);
+		assert.equal(version.string, "");
+		assert.deepEqual(version.parameters, {});
+		assert.equal(version.functions, undefined);
+		assert.equal(version.tools, undefined);
+		assert.equal(version.tool_choice, undefined);
+		assert.equal(version.is_raw_template, undefined);
+	});
+
+	it("sends the publish and version update bodies unchanged", async () => {
+		enqueue({});
+		await service().publishPrompt("prompt-1", { version: 3 });
+		assert.deepEqual(capturedBody(0), { version: 3 });
+
+		enqueue({});
+		await service().updatePromptVersion("prompt-1", "version-1", {
+			label_id: "label-1",
+		});
+		assert.deepEqual(capturedBody(1), { label_id: "label-1" });
+
+		enqueue({});
+		await service().updatePromptVersion("prompt-1", "version-1", {
+			label_id: null,
+		});
+		assert.deepEqual(capturedBody(2), { label_id: null });
+	});
+
+	it("looks up an existing prompt by name inside the collection", async () => {
+		enqueue({ object: "list", total: 0, data: [] });
+		await service().migratePrompt({ ...migration, dry_run: true });
+		assert.deepEqual(Object.fromEntries(capturedUrl(0).searchParams), {
+			collection_id: "collection-1",
+			search: "Support dev",
+			page_size: "100",
+			current_page: "0",
+		});
+	});
+
+	it("matches the prompt name case-insensitively on both sides", async () => {
+		reset();
+		enqueue({
+			object: "list",
+			total: 1,
+			data: [{ id: "prompt-1", name: "sUPPORT-dev", slug: "support-dev" }],
+		});
+		enqueue(currentPrompt);
+		const result = await service().migratePrompt({
+			...migration,
+			name: "Support-DEV",
+			dry_run: true,
+		});
+		assert.equal(result.action, "unchanged");
+		assert.equal(result.prompt_id, "prompt-1");
+	});
+
+	it("stops paging when a page comes back empty even if the total is larger", async () => {
+		enqueue({ object: "list", total: 500, data: [] });
+		const result = await service().migratePrompt({
+			...migration,
+			dry_run: true,
+		});
+		assert.equal(result.action, "created");
+		assert.equal(capturedFetches.length, 1);
+	});
+
+	it("stops paging once the reported total has been read", async () => {
+		enqueue({ object: "list", total: 100, data: fillers(100, "other") });
+		const exact = await service().migratePrompt({
+			...migration,
+			dry_run: true,
+		});
+		assert.equal(exact.action, "created");
+		assert.equal(capturedFetches.length, 1);
+
+		reset();
+		enqueue({ object: "list", total: 101, data: fillers(100, "first") });
+		enqueue({ object: "list", total: 101, data: fillers(1, "second") });
+		const paged = await service().migratePrompt({
+			...migration,
+			dry_run: true,
+		});
+		assert.equal(paged.action, "created");
+		assert.equal(capturedFetches.length, 2);
+		assert.equal(capturedUrl(1).searchParams.get("current_page"), "1");
+	});
+
+	it("treats a migration as unchanged when only unspecified fields differ", async () => {
+		const unchanged: Array<
+			[string, Record<string, unknown>, Record<string, unknown>?]
+		> = [
+			["unspecified model", { model: "gpt-5" }],
+			["same model", { model: "gpt-5" }, { model: "gpt-5" }],
+			["unspecified description", { prompt_version_description: "Old" }],
+			["unspecified functions", { functions: [{ name: "old" }] }],
+			["unspecified tools", { tools: toolDefs }],
+			["unspecified tool_choice", { tool_choice: "auto" }],
+			["unspecified raw template", { is_raw_template: 1 }],
+			[
+				"extra stored metadata",
+				{
+					template_metadata: {
+						app: "support",
+						env: "dev",
+						source_file: "prompts/support.json",
+					},
+				},
+			],
+			[
+				"explicit app in template_metadata",
+				{},
+				{ template_metadata: { app: "other" } },
+			],
+			["equal parameters by value", { parameters: { locale: "en" } }],
+		];
+		for (const [label, current, requested] of unchanged) {
+			const result = await dryRunMigration(current, requested);
+			assert.equal(result.action, "unchanged", label);
+		}
+	});
+
+	it("flags a migration as updated when a specified field differs", async () => {
+		const changed: Array<
+			[string, Record<string, unknown>, Record<string, unknown>?]
+		> = [
+			["parameters", { parameters: { locale: "fr" } }],
+			["model", { model: "gpt-5" }, { model: "gpt-5-mini" }],
+			["model added", {}, { model: "gpt-5-mini" }],
+			[
+				"raw template cleared",
+				{ is_raw_template: 1 },
+				{ is_raw_template: false },
+			],
+			["raw template set", {}, { is_raw_template: true }],
+			["app", { template_metadata: { app: "old", env: "dev" } }],
+			["env", { template_metadata: { app: "support", env: "old" } }],
+			["no stored metadata", { template_metadata: undefined }],
+		];
+		for (const [label, current, requested] of changed) {
+			const result = await dryRunMigration(current, requested);
+			assert.equal(result.action, "updated", label);
+		}
+	});
+
+	it("reports unchanged migrations with the stored prompt and the dry-run flag", async () => {
+		assert.deepEqual(await dryRunMigration({}), {
+			action: "unchanged",
+			prompt_id: "prompt-1",
+			slug: "support-dev",
+			dry_run: true,
+			message: 'Prompt "Support dev" already exists and is up to date',
+		});
+
+		reset();
+		enqueue({ object: "list", total: 1, data: [listed] });
+		enqueue(currentPrompt);
+		assert.deepEqual(await service().migratePrompt(migration), {
+			action: "unchanged",
+			prompt_id: "prompt-1",
+			slug: "support-dev",
+			dry_run: false,
+			message: 'Prompt "Support dev" already exists and is up to date',
+		});
+	});
+
+	it("dry-runs an update without writing anything", async () => {
+		assert.deepEqual(await dryRunMigration({ string: "Old" }), {
+			action: "updated",
+			prompt_id: "prompt-1",
+			slug: "support-dev",
+			dry_run: true,
+			message: 'Would update prompt "Support dev" (changes detected)',
+		});
+		assert.deepEqual(
+			capturedFetches.map((call) => call.init?.method ?? "GET"),
+			["GET", "GET"],
+		);
+	});
+
+	it("dry-runs a create without writing anything", async () => {
+		enqueue({ object: "list", total: 0, data: [] });
+		assert.deepEqual(
+			await service().migratePrompt({ ...migration, dry_run: true }),
+			{
+				action: "created",
+				prompt_id: "",
+				slug: "",
+				dry_run: true,
+				message: 'Would create new prompt "Support dev"',
+			},
+		);
+		assert.deepEqual(
+			capturedFetches.map((call) => call.init?.method ?? "GET"),
+			["GET"],
+		);
+	});
+
+	it("writes every migrated field when updating an existing prompt", async () => {
+		reset();
+		enqueue({ object: "list", total: 1, data: [listed] });
+		enqueue({ ...currentPrompt, string: "Old" });
+		enqueue({
+			id: "prompt-9",
+			slug: "support-dev-9",
+			prompt_version_id: "version-9",
+		});
+		const result = await service().migratePrompt({
+			...migration,
+			model: "gpt-5",
+			version_description: "Desired",
+			template_metadata: { source_file: "prompts/support.json" },
+			functions: functionDefs,
+			tools: toolDefs as never,
+			tool_choice: "auto",
+			is_raw_template: true,
+		});
+
+		const body = capturedBody(2) as Record<string, unknown>;
+		const metadata = body.prompt_metadata as Record<string, unknown>;
+		assert.match(String(metadata.migrated_at), ISO);
+		delete metadata.migrated_at;
+		assert.deepEqual(body, {
+			string: "Hello",
+			parameters: { locale: "en" },
+			model: "gpt-5",
+			virtual_key: "vk-1",
+			version_description: "Desired",
+			functions: functionDefs,
+			tools: toolDefs,
+			tool_choice: "auto",
+			is_raw_template: 1,
+			patch: true,
+			prompt_metadata: {
+				source_file: "prompts/support.json",
+				app: "support",
+				env: "dev",
+			},
+		});
+		assert.deepEqual(result, {
+			action: "updated",
+			prompt_id: "prompt-9",
+			slug: "support-dev-9",
+			version_id: "version-9",
+			dry_run: false,
+			message: 'Updated prompt "Support dev" with new version',
+		});
+	});
+
+	it("writes every migrated field when creating a prompt", async () => {
+		reset();
+		enqueue({ object: "list", total: 0, data: [] });
+		enqueue({ id: "prompt-9", slug: "support-dev-9", version_id: "version-9" });
+		const result = await service().migratePrompt({
+			...migration,
+			model: "gpt-5",
+			version_description: "Desired",
+			template_metadata: { source_file: "prompts/support.json" },
+			functions: functionDefs,
+			tools: toolDefs as never,
+			tool_choice: "auto",
+			is_raw_template: true,
+		});
+
+		const body = capturedBody(1) as Record<string, unknown>;
+		const metadata = body.template_metadata as Record<string, unknown>;
+		assert.match(String(metadata.migrated_at), ISO);
+		delete metadata.migrated_at;
+		assert.deepEqual(body, {
+			name: "Support dev",
+			collection_id: "collection-1",
+			string: "Hello",
+			parameters: { locale: "en" },
+			virtual_key: "vk-1",
+			model: "gpt-5",
+			version_description: "Desired",
+			functions: functionDefs,
+			tools: toolDefs,
+			tool_choice: "auto",
+			is_raw_template: 1,
+			template_metadata: {
+				source_file: "prompts/support.json",
+				app: "support",
+				env: "dev",
+			},
+		});
+		assert.deepEqual(result, {
+			action: "created",
+			prompt_id: "prompt-9",
+			slug: "support-dev-9",
+			version_id: "version-9",
+			dry_run: false,
+			message: 'Created new prompt "Support dev"',
+		});
+	});
+
+	describe("promotion", () => {
+		const source = {
+			id: "source-1",
+			name: "support-dev",
+			slug: "support-dev-slug",
+			collection_id: "collection-1",
+			workspace_id: "workspace-1",
+			created_at: "2026-08-01T00:00:00Z",
+			last_updated_at: "2026-08-02T00:00:00Z",
+			prompt_version_id: "source-version",
+			prompt_version: 4,
+			string: "Hello",
+			parameters: { temperature: 0.2 },
+			model: "gpt-4o",
+			virtual_key: "vk-source",
+			functions: functionDefs,
+			tools: toolDefs,
+			tool_choice: "auto",
+			is_raw_template: 1,
+			template_metadata: {
+				app: "support",
+				env: "dev",
+				source_file: "prompts/support.json",
+			},
+		};
+
+		function promoteToNew(
+			sourceOverrides: Record<string, unknown> = {},
+			requestOverrides: Record<string, unknown> = {},
+		) {
+			reset();
+			enqueue({ ...source, ...sourceOverrides });
+			enqueue({ object: "list", total: 0, data: [] });
+			enqueue({
+				id: "target-9",
+				slug: "support-prod",
+				version_id: "target-v9",
+			});
+			return service().promotePrompt({
+				source_prompt_id: "source-1",
+				target_collection_id: "collection-2",
+				target_env: "prod",
+				...requestOverrides,
+			});
+		}
+
+		function promoteToExisting(sourceOverrides: Record<string, unknown> = {}) {
+			reset();
+			enqueue({ ...source, ...sourceOverrides });
+			enqueue({
+				object: "list",
+				total: 1,
+				data: [{ id: "target-1", name: "support-prod", slug: "support-prod" }],
+			});
+			enqueue({
+				id: "target-9",
+				slug: "support-prod",
+				prompt_version_id: "target-v9",
+			});
+			return service().promotePrompt({
+				source_prompt_id: "source-1",
+				target_collection_id: "collection-2",
+				target_env: "prod",
+			});
+		}
+
+		it("derives the target name from the source name and environment", async () => {
+			const cases: Array<[string, string, string | undefined, string]> = [
+				["support-dev", "prod", undefined, "support-prod"],
+				["support-staging", "prod", undefined, "support-prod"],
+				["support-prod", "staging", undefined, "support-staging"],
+				["my-dev-app-dev", "prod", undefined, "my-dev-app-prod"],
+				["support", "prod", undefined, "support-prod"],
+				["support-dev", "prod", "custom-name", "custom-name"],
+			];
+			for (const [name, env, targetName, expected] of cases) {
+				await promoteToNew(
+					{ name },
+					{ target_env: env, target_name: targetName },
+				);
+				assert.equal(
+					capturedUrl(1).searchParams.get("search"),
+					expected,
+					`${name} -> ${expected}`,
+				);
+				assert.equal(
+					capturedUrl(1).searchParams.get("collection_id"),
+					"collection-2",
+				);
+				assert.equal(
+					(capturedBody(2) as Record<string, unknown>).name,
+					expected,
+				);
+			}
+		});
+
+		it("creates the target with every source field and promotion metadata", async () => {
+			const result = await promoteToNew();
+			const body = capturedBody(2) as Record<string, unknown>;
+			assert.deepEqual(withoutPromotedAt(body, "template_metadata"), {
+				name: "support-prod",
+				collection_id: "collection-2",
+				string: "Hello",
+				parameters: { temperature: 0.2 },
+				virtual_key: "vk-source",
+				model: "gpt-4o",
+				functions: functionDefs,
+				tools: toolDefs,
+				tool_choice: "auto",
+				is_raw_template: 1,
+				version_description: "Promoted from support-dev-slug v4",
+				template_metadata: {
+					app: "support",
+					env: "prod",
+					source_file: "prompts/support.json",
+					promoted_from: "support-dev-slug",
+					promoted_from_version: "4",
+				},
+			});
+			assert.match(result.promoted_at, ISO);
+			assert.deepEqual(
+				{ ...result, promoted_at: "" },
+				{
+					source_prompt_id: "source-1",
+					source_version_id: "source-version",
+					target_prompt_id: "target-9",
+					target_version_id: "target-v9",
+					action: "created",
+					promoted_at: "",
+				},
+			);
+		});
+
+		it("uses an explicit virtual key for a new target when the source has none", async () => {
+			await promoteToNew(
+				{ virtual_key: undefined },
+				{ virtual_key: "vk-override" },
+			);
+			assert.equal(
+				(capturedBody(2) as Record<string, unknown>).virtual_key,
+				"vk-override",
+			);
+		});
+
+		it("rejects an empty source template for a new target without creating a prompt", async () => {
+			await assert.rejects(
+				promoteToNew({ string: "" }),
+				new Error(
+					"Cannot promote prompt: source version needs a string, a model (model, ai_model_id or finetune_id) and a virtual_key (or a virtual_key override)",
+				),
+			);
+			const createCalls = capturedFetches.filter(
+				(call) => call.init?.method === "POST",
+			).length;
+			assert.equal(createCalls, 0);
+		});
+
+		it("replaces an existing target with every source field and promotion metadata", async () => {
+			const result = await promoteToExisting();
+			const body = capturedBody(2) as Record<string, unknown>;
+			assert.deepEqual(withoutPromotedAt(body, "prompt_metadata"), {
+				string: "Hello",
+				parameters: { temperature: 0.2 },
+				model: "gpt-4o",
+				virtual_key: "vk-source",
+				functions: functionDefs,
+				tools: toolDefs,
+				tool_choice: "auto",
+				is_raw_template: 1,
+				version_description: "Promoted from support-dev-slug v4",
+				patch: false,
+				prompt_metadata: {
+					app: "support",
+					env: "prod",
+					source_file: "prompts/support.json",
+					promoted_from: "support-dev-slug",
+					promoted_from_version: "4",
+				},
+			});
+			assert.match(result.promoted_at, ISO);
+			assert.deepEqual(
+				{ ...result, promoted_at: "" },
+				{
+					source_prompt_id: "source-1",
+					source_version_id: "source-version",
+					target_prompt_id: "target-9",
+					target_version_id: "target-v9",
+					action: "updated",
+					promoted_at: "",
+				},
+			);
+		});
+
+		it("writes is_raw_template as 0 when the source never set it", async () => {
+			await promoteToExisting({ is_raw_template: undefined });
+			assert.equal(
+				(capturedBody(2) as Record<string, unknown>).is_raw_template,
+				0,
+			);
+		});
+	});
+});
+
 describe("UsersService request contracts", () => {
 	it("routes user, invite, and grouped analytics operations", async () => {
 		const service = new UsersService("test-key", BASE_URL);

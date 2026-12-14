@@ -157,6 +157,80 @@ describe("readBoundedText", () => {
 		});
 		await assert.rejects(readBoundedJson(new Response(""), 100), SyntaxError);
 	});
+
+	it("still reports the size error when cancelling the stream fails", async () => {
+		const response = new Response(
+			new ReadableStream<Uint8Array>({
+				pull(controller) {
+					controller.enqueue(new Uint8Array(40));
+				},
+				cancel() {
+					throw new Error("cancel failed");
+				},
+			}),
+		);
+		await assert.rejects(
+			readBoundedText(response, 100),
+			ResponseBodyTooLargeError,
+		);
+	});
+
+	it("releases the reader lock after a read, whether it passes or fails", async () => {
+		const ok = new Response("hello");
+		await readBoundedText(ok, 100);
+		assert.equal(ok.body?.locked, false);
+
+		const tooLarge = streamOf([new Uint8Array(200)]);
+		await assert.rejects(
+			readBoundedText(tooLarge, 100),
+			ResponseBodyTooLargeError,
+		);
+		assert.equal(tooLarge.body?.locked, false);
+	});
+
+	it("names the size error and carries the limit", async () => {
+		const error = await readBoundedText(new Response("a".repeat(11)), 10).catch(
+			(caught: unknown) => caught,
+		);
+		assert.ok(error instanceof ResponseBodyTooLargeError);
+		assert.equal(error.name, "ResponseBodyTooLargeError");
+		assert.equal(error.limit, 10);
+	});
+});
+
+describe("FetchError", () => {
+	it("is named and keeps the status and response", () => {
+		const error = new FetchError("boom", 502, { detail: 1 });
+		assert.equal(error.name, "FetchError");
+		assert.equal(error.message, "boom");
+		assert.equal(error.status, 502);
+		assert.deepEqual(error.response, { detail: 1 });
+	});
+});
+
+describe("fetchWithTimeout deadline", () => {
+	it("defaults to 30 seconds and honours an explicit timeout", async (t) => {
+		const timeouts: number[] = [];
+		const signals: unknown[] = [];
+		t.mock.method(AbortSignal, "timeout", (ms: number) => {
+			timeouts.push(ms);
+			return new AbortController().signal;
+		});
+		globalThis.fetch = (async (
+			_url: string | URL | Request,
+			init?: RequestInit,
+		) => {
+			signals.push(init?.signal);
+			return new Response("ok");
+		}) as typeof globalThis.fetch;
+
+		await fetchWithTimeout("https://api.example.com/x");
+		await fetchWithTimeout("https://api.example.com/x", { timeout: 5 });
+
+		assert.deepEqual(timeouts, [30_000, 5]);
+		assert.equal(signals.length, 2);
+		assert.ok(signals.every((signal) => signal instanceof AbortSignal));
+	});
 });
 
 describe("byte limit configuration", () => {
@@ -172,6 +246,32 @@ describe("byte limit configuration", () => {
 		process.env.PORTKEY_MAX_TOOL_RESULT_BYTES = "  ";
 		assert.equal(getMaxUpstreamBodyBytes(), 1024);
 		assert.equal(getMaxToolResultBytes(), DEFAULT_MAX_TOOL_RESULT_BYTES);
+	});
+
+	it("accepts 1 and exactly 1 GiB, and rejects one byte more", () => {
+		for (const [raw, expected] of [
+			["1", 1],
+			["1073741824", 1_073_741_824],
+		] as const) {
+			process.env.PORTKEY_MAX_TOOL_RESULT_BYTES = raw;
+			assert.equal(
+				resolveByteLimit("PORTKEY_MAX_TOOL_RESULT_BYTES", 10),
+				expected,
+			);
+		}
+		process.env.PORTKEY_MAX_TOOL_RESULT_BYTES = "1073741825";
+		assert.throws(
+			() => resolveByteLimit("PORTKEY_MAX_TOOL_RESULT_BYTES", 10),
+			/Invalid PORTKEY_MAX_TOOL_RESULT_BYTES value: 1073741825/,
+		);
+	});
+
+	it("checks the upstream limit at startup as well as the tool-result limit", () => {
+		process.env.PORTKEY_MAX_UPSTREAM_BODY_BYTES = "abc";
+		assert.throws(
+			() => assertByteLimitsConfigured(),
+			/PORTKEY_MAX_UPSTREAM_BODY_BYTES/,
+		);
 	});
 
 	for (const bad of ["abc", "0", "-5", "1.5", "1e6", "0x10", "2147483648"]) {
@@ -243,6 +343,27 @@ describe("BaseService upstream body limit", () => {
 			1000,
 		);
 		assert.equal(parsed.message, "nope");
+	});
+
+	it("parses an error body larger than 1 KiB under the default limit", async () => {
+		const parsed = await parseErrorResponse(
+			new Response(JSON.stringify({ error: { message: "x".repeat(2000) } }), {
+				status: 400,
+			}),
+		);
+		assert.equal(parsed.message, "x".repeat(2000));
+		assert.equal(parsed.status_code, 400);
+	});
+
+	it("prefers errorCode over code for the code and the fallback message", async () => {
+		const parsed = await parseErrorResponse(
+			new Response(
+				JSON.stringify({ error: { errorCode: "E_NEW", code: "E_OLD" } }),
+				{ status: 409 },
+			),
+		);
+		assert.equal(parsed.code, "E_NEW");
+		assert.equal(parsed.message, "HTTP error! status: 409 (E_NEW)");
 	});
 });
 
