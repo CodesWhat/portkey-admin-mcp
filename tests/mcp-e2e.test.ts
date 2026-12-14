@@ -94,6 +94,80 @@ describe("modern stdio protocol", () => {
 			await client.close();
 		}
 	});
+
+	it("registers only read tools over stdio when PORTKEY_READ_ONLY=true", async () => {
+		const {
+			PORTKEY_TOOL_DOMAINS: _domains,
+			MCP_TOOL_DOMAINS: _legacyDomains,
+			...cleanEnv
+		} = process.env;
+		const transport = new StdioClientTransport({
+			command: "node",
+			args: ["build/index.js"],
+			env: {
+				...cleanEnv,
+				PORTKEY_API_KEY: "x",
+				PORTKEY_READ_ONLY: "true",
+				LOG_LEVEL: "info",
+			},
+			stderr: "pipe",
+		});
+		const stderr: string[] = [];
+		transport.stderr?.on("data", (chunk: Buffer) => {
+			stderr.push(chunk.toString("utf-8"));
+		});
+		const client = new Client({
+			name: "read-only-stdio-test",
+			version: "1.0.0",
+		});
+		try {
+			await client.connect(transport);
+			const { tools } = await client.listTools();
+			assert.equal(tools.length, 112);
+			assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint === true));
+			assert.equal(
+				tools.some((tool) => tool.name === "create_prompt"),
+				false,
+			);
+			assert.match(client.getInstructions() ?? "", /read-only mode/);
+			assert.match(
+				stderr.join(""),
+				/Read-only mode is on \(PORTKEY_READ_ONLY\): 112 read tools registered/,
+			);
+		} finally {
+			await client.close();
+		}
+	});
+
+	it("exits non-zero on an invalid PORTKEY_READ_ONLY value", async () => {
+		const result = await new Promise<{ code: number | null; stderr: string }>(
+			(resolve, reject) => {
+				const child = spawn("node", [BUILD_INDEX], {
+					env: {
+						...process.env,
+						PORTKEY_API_KEY: "x",
+						PORTKEY_READ_ONLY: "yes",
+					},
+					stdio: ["ignore", "ignore", "pipe"],
+				});
+				let stderr = "";
+				child.stderr.on("data", (chunk: Buffer) => {
+					stderr += chunk.toString("utf-8");
+				});
+				const timer = setTimeout(() => {
+					child.kill();
+					reject(new Error("server did not exit within 10s"));
+				}, 10_000);
+				child.on("error", reject);
+				child.on("close", (code) => {
+					clearTimeout(timer);
+					resolve({ code, stderr });
+				});
+			},
+		);
+		assert.equal(result.code, 1);
+		assert.match(result.stderr, /Invalid PORTKEY_READ_ONLY value: yes/);
+	});
 });
 
 describe("raw stdio era selection", () => {

@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- `PORTKEY_READ_ONLY=true` registers only the tools whose `readOnlyHint` annotation is `true` (112 of 226), in both stdio and HTTP. Write tools never appear in `tools/list`, and calling one returns the normal unknown-tool error. A tool with a missing or malformed hint is left out, and the filter runs after `PORTKEY_TOOL_DOMAINS` and `?tools=`, so they intersect. `true`, `false`, `1` and `0` are accepted in any case; unset or empty is off, and any other value stops startup with an error. The server instructions say it's in read-only mode, and startup logs how many tools are registered. The LobeHub manifest generator and the tool-quality check strip the variable so a stray export can't truncate their output.
+
 ### Tests
 
 - The weekly `Mutation` workflow now fails below an 85% mutation score. The first full Stryker run scored 88.82% over the core modules.
