@@ -6,8 +6,10 @@ import { Logger } from "../src/lib/logger.js";
 import {
 	type CreateMcpServerOptions,
 	createMcpServer,
-	logReadOnlyMode,
+	logToolFilter,
 	parseReadOnlyMode,
+	parseToolAllowlist,
+	parseToolExcludelist,
 	resolveToolDomains,
 } from "../src/lib/mcp-server.js";
 import { normalizeToolDomains, TOOL_DOMAIN_NAMES } from "../src/tools/index.js";
@@ -236,6 +238,8 @@ describe("read-only tool registration", () => {
 		delete process.env.PORTKEY_TOOL_DOMAINS;
 		delete process.env.MCP_TOOL_DOMAINS;
 		delete process.env.PORTKEY_READ_ONLY;
+		delete process.env.PORTKEY_TOOLS;
+		delete process.env.PORTKEY_TOOLS_EXCLUDE;
 	}
 
 	it("registers only readOnlyHint=true tools with every domain enabled", async () => {
@@ -375,12 +379,12 @@ describe("read-only tool registration", () => {
 		clearFilters();
 		const info = mock.method(Logger, "info", () => {});
 		try {
-			logReadOnlyMode();
+			logToolFilter();
 			assert.equal(info.mock.callCount(), 0);
 
 			process.env.PORTKEY_READ_ONLY = "true";
 			process.env.PORTKEY_TOOL_DOMAINS = "prompts";
-			logReadOnlyMode();
+			logToolFilter();
 			const expected = (await listTools()).length;
 			assert.ok(expected > 0);
 			assert.equal(info.mock.callCount(), 1);
@@ -390,10 +394,332 @@ describe("read-only tool registration", () => {
 			assert.deepEqual(extra, { metadata: { toolCount: expected } });
 
 			process.env.PORTKEY_READ_ONLY = "maybe";
-			assert.throws(() => logReadOnlyMode(), /Invalid PORTKEY_READ_ONLY/);
+			assert.throws(() => logToolFilter(), /Invalid PORTKEY_READ_ONLY/);
 		} finally {
 			info.mock.restore();
 		}
+	});
+});
+
+describe("PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE", () => {
+	type ListedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];
+
+	async function connect(options: CreateMcpServerOptions = {}) {
+		process.env.PORTKEY_API_KEY = "test-dummy-key";
+		const { server } = createMcpServer(options);
+		const client = new Client({ name: "tool-lists-test", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		return {
+			client,
+			close: () => Promise.allSettled([client.close(), server.close()]),
+		};
+	}
+
+	async function listTools(
+		options: CreateMcpServerOptions = {},
+	): Promise<ListedTool[]> {
+		const { client, close } = await connect(options);
+		try {
+			return (await client.listTools()).tools;
+		} finally {
+			await close();
+		}
+	}
+
+	const names = (tools: readonly ListedTool[]) =>
+		tools.map((tool) => tool.name).sort();
+	const isReadTool = (tool: ListedTool) =>
+		tool.annotations?.readOnlyHint === true;
+
+	function clearFilters(): void {
+		delete process.env.PORTKEY_TOOL_DOMAINS;
+		delete process.env.MCP_TOOL_DOMAINS;
+		delete process.env.PORTKEY_READ_ONLY;
+		delete process.env.PORTKEY_TOOLS;
+		delete process.env.PORTKEY_TOOLS_EXCLUDE;
+	}
+
+	function setFilters(env: {
+		domains?: string;
+		readOnly?: string;
+		tools?: string;
+		exclude?: string;
+	}): void {
+		clearFilters();
+		if (env.domains !== undefined)
+			process.env.PORTKEY_TOOL_DOMAINS = env.domains;
+		if (env.readOnly !== undefined)
+			process.env.PORTKEY_READ_ONLY = env.readOnly;
+		if (env.tools !== undefined) process.env.PORTKEY_TOOLS = env.tools;
+		if (env.exclude !== undefined)
+			process.env.PORTKEY_TOOLS_EXCLUDE = env.exclude;
+	}
+
+	// list_prompts/get_prompt/create_prompt live in prompts; list_workspaces and
+	// create_workspace in workspaces; get_cost_analytics in analytics.
+	const MATRIX: {
+		label: string;
+		env: Parameters<typeof setFilters>[0];
+		expected: string[];
+	}[] = [
+		{
+			label: "allowlist only",
+			env: { tools: "list_prompts,get_prompt,create_prompt" },
+			expected: ["create_prompt", "get_prompt", "list_prompts"],
+		},
+		{
+			label: "allow and exclude overlapping, exclude wins",
+			env: {
+				tools: "list_prompts,get_prompt,create_prompt",
+				exclude: "get_prompt",
+			},
+			expected: ["create_prompt", "list_prompts"],
+		},
+		{
+			label: "allowlist naming a tool outside the enabled domains",
+			env: {
+				domains: "prompts",
+				tools: "list_prompts,list_workspaces",
+			},
+			expected: ["list_prompts"],
+		},
+		{
+			label: "allowlist naming a write tool with read-only on",
+			env: {
+				readOnly: "true",
+				tools: "list_prompts,create_prompt",
+			},
+			expected: ["list_prompts"],
+		},
+		{
+			label: "domain, allow, exclude and read-only combined",
+			env: {
+				domains: "prompts,workspaces",
+				readOnly: "1",
+				tools:
+					"list_prompts,get_prompt,create_prompt,list_workspaces,get_cost_analytics",
+				exclude: "get_prompt",
+			},
+			expected: ["list_prompts", "list_workspaces"],
+		},
+		{
+			label: "whitespace and empty entries are tolerated",
+			env: {
+				tools: " list_prompts , ,get_prompt,, ",
+				exclude: " ,get_prompt, ",
+			},
+			expected: ["list_prompts"],
+		},
+	];
+
+	for (const { label, env, expected } of MATRIX) {
+		it(`registers exactly the intersection: ${label}`, async () => {
+			setFilters(env);
+			assert.deepEqual(names(await listTools()), expected);
+		});
+	}
+
+	it("registers everything but the excluded names when only an excludelist is set", async () => {
+		setFilters({});
+		const full = names(await listTools());
+		assert.ok(full.includes("create_usage_limit"));
+		assert.ok(full.includes("get_prompt"));
+
+		setFilters({ exclude: "create_usage_limit, get_prompt" });
+		assert.deepEqual(
+			names(await listTools()),
+			full.filter(
+				(name) => name !== "create_usage_limit" && name !== "get_prompt",
+			),
+		);
+
+		setFilters({ domains: "prompts", exclude: "get_prompt" });
+		const prompts = names(await listTools());
+		assert.ok(prompts.includes("list_prompts"));
+		assert.equal(prompts.includes("get_prompt"), false);
+	});
+
+	it("keeps ?tools= style domain selection and applies the lists on top", async () => {
+		setFilters({ tools: "list_prompts,list_workspaces" });
+		assert.deepEqual(names(await listTools({ toolDomains: ["prompts"] })), [
+			"list_prompts",
+		]);
+		// A per-request domain the lists leave empty is not a startup error.
+		assert.deepEqual(names(await listTools({ toolDomains: ["keys"] })), []);
+	});
+
+	it("treats an unset or all-empty value as no filter", async () => {
+		setFilters({});
+		const full = names(await listTools());
+		assert.ok(full.length > 100);
+		setFilters({ tools: " , ,", exclude: "" });
+		assert.deepEqual(names(await listTools()), full);
+		assert.equal(parseToolAllowlist(undefined), undefined);
+		assert.equal(parseToolAllowlist(" , "), undefined);
+		assert.equal(parseToolExcludelist(""), undefined);
+		assert.deepEqual(parseToolAllowlist(" a, ,b ,a"), ["a", "b"]);
+		assert.deepEqual(parseToolExcludelist("x,, y "), ["x", "y"]);
+	});
+
+	it("throws on unknown names and lists them", () => {
+		setFilters({ tools: "list_prompts,nope_one,get_prompt,nope_two" });
+		assert.throws(
+			() => createMcpServer(),
+			(error: unknown) => {
+				assert.ok(error instanceof Error);
+				assert.match(
+					error.message,
+					/Unknown tool names in PORTKEY_TOOLS: nope_one, nope_two/,
+				);
+				assert.doesNotMatch(error.message, /list_prompts/);
+				return true;
+			},
+		);
+		setFilters({ exclude: "list_prompts,Get_Prompt" });
+		assert.throws(
+			() => createMcpServer(),
+			/Unknown tool names in PORTKEY_TOOLS_EXCLUDE: Get_Prompt\./,
+		);
+		setFilters({ tools: "bad_a", exclude: "bad_b" });
+		assert.throws(
+			() => logToolFilter(),
+			/PORTKEY_TOOLS: bad_a; PORTKEY_TOOLS_EXCLUDE: bad_b/,
+		);
+	});
+
+	it("treats a write tool named under read-only as known, not unknown", async () => {
+		setFilters({ readOnly: "true", tools: "create_prompt,list_prompts" });
+		assert.deepEqual(names(await listTools()), ["list_prompts"]);
+	});
+
+	it("throws when the lists leave no tools", () => {
+		setFilters({ tools: "list_prompts", exclude: "list_prompts" });
+		assert.throws(
+			() => createMcpServer(),
+			/PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE leave no tools registered/,
+		);
+		assert.throws(() => logToolFilter(), /leave no tools registered/);
+
+		// Only write tools named while read-only is on.
+		setFilters({ readOnly: "true", tools: "create_prompt,delete_api_key" });
+		assert.throws(
+			() => createMcpServer(),
+			/PORTKEY_TOOLS leave no tools registered after combining with PORTKEY_TOOL_DOMAINS and PORTKEY_READ_ONLY/,
+		);
+
+		// Allowlisted tool sits outside the configured domains.
+		setFilters({ domains: "workspaces", tools: "list_prompts" });
+		assert.throws(
+			() => logToolFilter(),
+			/PORTKEY_TOOLS leave no tools registered/,
+		);
+	});
+
+	it("adds the subset sentence to the instructions only when a list is active", async () => {
+		const instructions = async (): Promise<string | undefined> => {
+			const { client, close } = await connect({ toolDomains: ["prompts"] });
+			try {
+				return client.getInstructions();
+			} finally {
+				await close();
+			}
+		};
+		setFilters({});
+		const off = await instructions();
+		setFilters({ exclude: "create_prompt" });
+		const excluded = await instructions();
+		setFilters({ tools: "list_prompts" });
+		const allowed = await instructions();
+		const sentence =
+			" Only a subset of tools is enabled on this server, so a tool you expect may not be available.";
+		assert.equal(excluded, `${off}${sentence}`);
+		assert.equal(allowed, `${off}${sentence}`);
+
+		setFilters({ readOnly: "true", tools: "list_prompts" });
+		assert.match(
+			(await instructions()) ?? "",
+			/read-only mode.*Only a subset/s,
+		);
+	});
+
+	it("answers a call to an excluded tool with the unknown-tool error", async () => {
+		setFilters({ exclude: "get_prompt" });
+		const fetchMock = mock.method(globalThis, "fetch", async () => {
+			throw new Error("unexpected network call");
+		});
+		const { client, close } = await connect({ toolDomains: ["prompts"] });
+		try {
+			const listed = names((await client.listTools()).tools);
+			assert.equal(listed.includes("get_prompt"), false);
+			assert.equal(listed.includes("list_prompts"), true);
+
+			const result = await client
+				.callTool({ name: "get_prompt", arguments: { prompt_id: "pp-x" } })
+				.catch((error: unknown) => error);
+			const text =
+				result instanceof Error ? result.message : JSON.stringify(result);
+			assert.match(text, /get_prompt/);
+			assert.match(text, /not found|unknown|not exist|no such/i);
+			assert.equal(fetchMock.mock.callCount(), 0);
+		} finally {
+			await close();
+			fetchMock.mock.restore();
+		}
+	});
+
+	it("logs the filter once, with the count, filters and dropped write tools", async () => {
+		const info = mock.method(Logger, "info", () => {});
+		try {
+			setFilters({ exclude: "get_prompt" });
+			process.env.PORTKEY_TOOL_DOMAINS = "prompts";
+			logToolFilter();
+			const expected = (await listTools()).length;
+			assert.equal(info.mock.callCount(), 1);
+			let [message, extra] = info.mock.calls[0]?.arguments ?? [];
+			assert.match(
+				String(message),
+				new RegExp(
+					`^Tool filter is on \\(PORTKEY_TOOLS_EXCLUDE\\): ${expected} tools registered$`,
+				),
+			);
+			assert.deepEqual(extra, {
+				metadata: { toolCount: expected, filters: ["PORTKEY_TOOLS_EXCLUDE"] },
+			});
+
+			info.mock.resetCalls();
+			setFilters({ readOnly: "true", tools: "list_prompts,create_prompt" });
+			logToolFilter();
+			assert.equal(info.mock.callCount(), 1);
+			[message, extra] = info.mock.calls[0]?.arguments ?? [];
+			assert.match(
+				String(message),
+				/^Tool filter is on \(PORTKEY_READ_ONLY, PORTKEY_TOOLS\): 1 tools registered\. Read-only mode left out write tools named in PORTKEY_TOOLS: create_prompt$/,
+			);
+			assert.deepEqual(extra, {
+				metadata: {
+					toolCount: 1,
+					filters: ["PORTKEY_READ_ONLY", "PORTKEY_TOOLS"],
+					droppedWriteTools: ["create_prompt"],
+				},
+			});
+		} finally {
+			info.mock.restore();
+		}
+	});
+
+	it("only lists read tools in the all-combined case", async () => {
+		setFilters({
+			domains: "prompts",
+			readOnly: "true",
+			exclude: "get_prompt",
+		});
+		const tools = await listTools();
+		assert.ok(tools.length > 0);
+		assert.ok(tools.every(isReadTool));
+		assert.equal(names(tools).includes("get_prompt"), false);
 	});
 });
 
