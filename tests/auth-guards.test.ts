@@ -14,6 +14,7 @@ import {
 	mcpAuthMiddleware,
 	resetHttpAuthStateForTest,
 } from "../src/lib/auth.js";
+import { Logger } from "../src/lib/logger.js";
 
 const ORIGINAL_ENV = { ...process.env };
 const AUTH_KEYS = [
@@ -188,14 +189,14 @@ describe("bearer middleware failure logging", () => {
 		mock.restoreAll();
 	});
 
+	// Mock Logger.warn rather than stderr: the logger caches LOG_LEVEL at
+	// import, so a run with LOG_LEVEL=error would drop the entries under test.
 	function captureWarnings(): Array<Record<string, unknown>> {
 		const entries: Array<Record<string, unknown>> = [];
-		mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
-			const entry = JSON.parse(String(chunk)) as Record<string, unknown>;
-			if (entry.message === "MCP auth failed") {
-				entries.push(entry);
+		mock.method(Logger, "warn", (message: string, extra?: object) => {
+			if (message === "MCP auth failed") {
+				entries.push({ level: "warn", message, ...extra });
 			}
-			return true;
 		});
 		return entries;
 	}
