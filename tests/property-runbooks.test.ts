@@ -74,6 +74,24 @@ const OPTIONAL_LINE_ARGS: Record<string, readonly string[]> = {
 	investigate_errors_runbook: ["workspace_id", "provider", "model"],
 };
 
+// The label of the prompt line that carries each argument, where it has one.
+const SLOT_LABELS: Record<string, Record<string, string>> = {
+	rotate_api_key_runbook: { workspace_id: "Workspace: " },
+	audit_workspace_runbook: {},
+	investigate_errors_runbook: {
+		time_range: "Time range: ",
+		workspace_id: "Workspace: ",
+		provider: "Provider: ",
+		model: "Model: ",
+	},
+};
+
+// The required argument the opening line names.
+const FIRST_LINE_ARG: Record<string, string> = {
+	rotate_api_key_runbook: "api_key_id",
+	audit_workspace_runbook: "workspace_id",
+};
+
 const REQUIRED_ARGS: Record<string, readonly string[]> = {
 	rotate_api_key_runbook: ["api_key_id"],
 	audit_workspace_runbook: ["workspace_id"],
@@ -808,6 +826,22 @@ describe("runbook rendering", () => {
 					assert.equal(text, expectedRender(runbook, args));
 					for (const value of Object.values(args)) {
 						assert.ok(text.includes(value));
+					}
+
+					// Pin the slots: a labelled line carries each optional value, and
+					// the opening line carries the required one.
+					const lines = text.split(LINE_BREAK_PATTERN);
+					for (const [key, label] of Object.entries(
+						SLOT_LABELS[runbook.name] ?? {},
+					)) {
+						if (key in args) {
+							assert.ok(lines.includes(`${label}${args[key]}`), `${key} slot`);
+						}
+					}
+					const firstLineArg = FIRST_LINE_ARG[runbook.name];
+					if (firstLineArg) {
+						const value = args[firstLineArg];
+						assert.ok(value !== undefined && lines[0]?.includes(value));
 					}
 
 					// No value starts a line: the count is the template's for the same
