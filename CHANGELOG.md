@@ -11,19 +11,30 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.16.17] - 2026-12-14
+
+GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.
+
 ### Security
 
 - Each GitHub Release now carries the npm tarball and a CycloneDX SBOM of its production dependencies, both with GitHub artifact attestations (build provenance for the tarball, an SBOM attestation naming the tarball as subject). Verify with `gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp`. The npm publish and its `--provenance` are unchanged and don't wait on the new job.
 
 ### Fixed
 
+- Pagination arguments (`current_page`, `page_size`) now reject booleans, empty or blank strings, arrays, and hex or exponent strings such as `"0x10"` and `"1e2"`, which `z.coerce` used to turn into numbers silently. JSON numbers and plain digit strings (surrounding whitespace trimmed) still work, and `null` still means "not set".
+- `buildQueryString` sent the literal strings `undefined` and `null` for an `undefined` or `null` item inside an array value. Those items are now dropped, the same as a top-level `undefined` or `null`.
 - `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.
+- `redactCredentials` left a `custom.headers` object unmasked, because the `custom_headers` check didn't strip dots the way the credential-key check does. Both now share one key normaliser.
+- `LOG_LEVEL=constructor` or `__proto__` silenced every log line, because the level check matched inherited object keys. Only the four real levels are accepted now, and anything else falls back to `info`.
 
 ### Tests
 
 - Property tests (fast-check, fixed seed) for the request path classifiers, `isAllowedHost`, `validateOrigin`, `parseErrorResponse` and `redactCredentials`, checked against WHATWG URL, `net.BlockList`, a reference pattern and metamorphic relations. They caught the empty-message bug above.
+- Property tests (fast-check, fixed seed) for `buildQueryString`, checked against `URLSearchParams`, and for the `current_page` and `page_size` schemas, checked against a reference for which inputs are page numbers. They caught the `null` array item bug above.
 - Stryker mutation testing over the auth, security, HTTP app, credential redaction, limits and request path modules plus the base service. A weekly `Mutation` workflow (also manual dispatch) publishes the score and an HTML/JSON report. It doesn't run on pull requests and has no failing threshold yet.
+- Hand guard-mutation suites for the limits, organisation, config and user tools, the prompts service, and the limits, config, fetch, credential redaction, health and logger modules.
+- Stryker now counts the HTTP server suite, which spawns the server as a child process, by collecting that child's coverage during the dry run.
 
 ## [0.16.16] - 2026-12-13
 
@@ -1256,7 +1267,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.17...HEAD
+[0.16.17]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...v0.16.17
 [0.16.16]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.15...v0.16.16
 [0.16.15]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.14...v0.16.15
 [0.16.14]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.13...v0.16.14

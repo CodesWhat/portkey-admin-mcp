@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { after, afterEach, before, describe, it } from "node:test";
-import { FetchError } from "../src/lib/fetch.js";
+import { buildQueryString, FetchError } from "../src/lib/fetch.js";
 import {
 	BaseService,
 	isNoContent,
@@ -176,5 +176,15 @@ describe("BaseService request deadline", () => {
 		const service = new OrdinaryResponseTestService("test-key", baseUrl);
 
 		assert.equal(isNoContent(await service.remove("/no-content")), true);
+	});
+});
+
+describe("buildQueryString array items", () => {
+	it("drops undefined and null items instead of sending them as text", () => {
+		assert.equal(
+			buildQueryString({ id: ["a", undefined, null, "b"] }),
+			"?id=a&id=b",
+		);
+		assert.equal(buildQueryString({ id: [undefined, null] }), "");
 	});
 });

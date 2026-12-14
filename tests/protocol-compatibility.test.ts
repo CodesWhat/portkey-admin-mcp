@@ -172,6 +172,39 @@ test("serves modern and legacy discovery on the same authenticated HTTP endpoint
 	});
 });
 
+test("attaches a 60s private cache hint to every modern list and discover result", async (t) => {
+	await withProtocolServer(t, {}, async (url) => {
+		let id = 10;
+		for (const method of [
+			"server/discover",
+			"tools/list",
+			"prompts/list",
+			"resources/list",
+			"resources/templates/list",
+		]) {
+			const response = await fetch(url, {
+				method: "POST",
+				headers: {
+					...headers,
+					"MCP-Protocol-Version": "2026-07-28",
+					"Mcp-Method": method,
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: id++,
+					method,
+					params: modernParams,
+				}),
+				signal: AbortSignal.timeout(10_000),
+			});
+			assert.equal(response.status, 200, method);
+			const rpc = await readRpc(response);
+			assert.equal(rpc.result?.ttlMs, 60_000, `${method} ttlMs`);
+			assert.equal(rpc.result?.cacheScope, "private", `${method} cacheScope`);
+		}
+	});
+});
+
 for (const mode of ["legacy", "auto", { pin: "2026-07-28" }] as const) {
 	test(`HTTP SDK client negotiation ${JSON.stringify(mode)} respects deployment and request tool filters`, async (t) => {
 		const upstream = await startUpstreamStub();

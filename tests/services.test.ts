@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FetchError } from "../src/lib/fetch.js";
+import { Logger } from "../src/lib/logger.js";
 import { AnalyticsService } from "../src/services/analytics.service.js";
 import {
 	BaseService,
@@ -2177,6 +2178,102 @@ describe("LimitsService validation and routing", () => {
 		);
 		assert.equal(capturedFetches.length, 0);
 	});
+
+	it("rejects whitespace-only identifiers on every guarded method", async () => {
+		const service = new LimitsService("test-key", BASE_URL);
+		await assert.rejects(
+			service.updateRateLimit(" ", {}),
+			/Rate limit ID is required/,
+		);
+		await assert.rejects(
+			service.getUsageLimit(" "),
+			/Usage limit ID is required/,
+		);
+		await assert.rejects(
+			service.deleteUsageLimit(" "),
+			/Usage limit ID is required/,
+		);
+		await assert.rejects(
+			service.resetUsageLimitEntity(" ", "entity-1"),
+			/Usage limit ID is required/,
+		);
+		assert.equal(capturedFetches.length, 0);
+	});
+
+	it("forwards list filters, request bodies and encoded entity ids", async () => {
+		const service = new LimitsService("test-key", BASE_URL);
+		const condition = { key: "model", value: "gpt-5" };
+		await service.listUsageLimits({
+			workspace_id: "workspace-1",
+			status: "archived",
+			type: "tokens",
+			page_size: 10,
+			current_page: 2,
+		});
+		await service.createRateLimit({
+			conditions: [condition],
+			group_by: [{ key: "model" }],
+			type: "tokens",
+			unit: "rph",
+			value: 5,
+			name: "Hourly",
+		});
+		await service.updateRateLimit("rate-one", { name: "Renamed", value: 9 });
+		await service.createUsageLimit({
+			conditions: [condition],
+			group_by: [{ key: "model" }],
+			type: "tokens",
+			credit_limit: 50,
+			periodic_reset: "weekly",
+		});
+		assert.deepEqual(
+			await service.resetUsageLimitEntity("usage/one", "entity/one"),
+			{
+				success: true,
+			},
+		);
+
+		const query = capturedUrl(0).searchParams;
+		assert.equal(query.get("workspace_id"), "workspace-1");
+		assert.equal(query.get("status"), "archived");
+		assert.equal(query.get("type"), "tokens");
+		assert.equal(query.get("page_size"), "10");
+		assert.equal(query.get("current_page"), "2");
+		assert.deepEqual(capturedBody(1), {
+			conditions: [condition],
+			group_by: [{ key: "model" }],
+			type: "tokens",
+			unit: "rph",
+			value: 5,
+			name: "Hourly",
+		});
+		assert.deepEqual(capturedBody(2), { name: "Renamed", value: 9 });
+		assert.deepEqual(capturedBody(3), {
+			conditions: [condition],
+			group_by: [{ key: "model" }],
+			type: "tokens",
+			credit_limit: 50,
+			periodic_reset: "weekly",
+		});
+		assert.equal(
+			capturedUrl(4).pathname,
+			"/v1/policies/usage-limits/usage%2Fone/entities/entity%2Fone/reset",
+		);
+	});
+
+	it("surfaces upstream failures from deletes and entity resets", async () => {
+		const service = new LimitsService("test-key", BASE_URL);
+		const calls = [
+			() => service.deleteRateLimit("rate-one"),
+			() => service.deleteUsageLimit("usage-one"),
+			() => service.resetUsageLimitEntity("usage-one", "entity-one"),
+		];
+		for (const call of calls) {
+			enqueue({ error: { message: "forbidden" } }, 403);
+			await assert.rejects(call());
+		}
+		assert.equal(capturedFetches.length, calls.length);
+	});
 });
 
 describe("Catalog service request contracts", () => {
@@ -2498,6 +2595,102 @@ describe("HealthService cache behavior", () => {
 			true,
 		);
 		assert.equal(capturedFetches.length, 1);
+	});
+
+	it("serves the cache until the 10s TTL elapses exactly", async () => {
+		const originalNow = Date.now;
+		let now = 1_000;
+		Date.now = () => now;
+		const service = new HealthService("test-key", BASE_URL);
+		try {
+			assert.equal((await service.ping()).cached, undefined);
+
+			now = 1_000 + 9_999;
+			assert.equal((await service.ping()).cached, true);
+			assert.equal(capturedFetches.length, 1);
+
+			now = 1_000 + 10_000;
+			assert.equal((await service.ping()).cached, undefined);
+			assert.equal(capturedFetches.length, 2);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	it("retries a failed probe once the 1s failure window elapses exactly", async () => {
+		const originalNow = Date.now;
+		let now = 1_000;
+		Date.now = () => now;
+		const service = new HealthService("test-key", BASE_URL);
+		try {
+			enqueueError(new Error("network unavailable"));
+			await assert.rejects(service.ping(), /network unavailable/);
+
+			now = 1_000 + 999;
+			await assert.rejects(service.ping(), /network unavailable/);
+			assert.equal(capturedFetches.length, 1);
+
+			now = 1_000 + 1_000;
+			enqueue({ object: "list", data: [] });
+			assert.equal((await service.ping()).status, "ok");
+			assert.equal(capturedFetches.length, 2);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	it("reports the latency of successful and failed probes", async (t) => {
+		t.mock.method(Logger, "error", () => {});
+		const originalNow = Date.now;
+		let now = 5_000;
+		Date.now = () => now;
+		const baseFetch = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			now += 250;
+			return baseFetch(input, init);
+		}) as typeof globalThis.fetch;
+		try {
+			assert.deepEqual(await new HealthService("test-key", BASE_URL).ping(), {
+				status: "ok",
+				latency_ms: 250,
+			});
+
+			enqueueError(new Error("network unavailable"));
+			await assert.rejects(new HealthService("test-key", BASE_URL).ping(), {
+				message: "Health check failed: network unavailable (250ms)",
+			});
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
+	it("reports an unknown error when the failure is not an Error", async (t) => {
+		t.mock.method(Logger, "error", () => {});
+		const service = new HealthService("test-key", BASE_URL);
+		enqueueError("connection reset");
+		await assert.rejects(service.ping(), (error: unknown) => {
+			assert.ok(error instanceof Error);
+			assert.match(
+				error.message,
+				/^Health check failed: Unknown error \(\d+ms\)$/,
+			);
+			assert.equal(error.cause, "connection reset");
+			return true;
+		});
+	});
+
+	it("probes GET /configs with a 5s timeout", async (t) => {
+		const timeouts: number[] = [];
+		const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+		t.mock.method(AbortSignal, "timeout", (ms: number) => {
+			timeouts.push(ms);
+			return originalTimeout(ms);
+		});
+
+		await new HealthService("test-key", BASE_URL).ping();
+
+		assertRoutes([["GET", "/v1/configs"]]);
+		assert.deepEqual(timeouts, [5_000]);
 	});
 });
 
@@ -2877,6 +3070,117 @@ describe("Integration service contracts", () => {
 			"/v1/integrations/integration%2Fone/models",
 		);
 		assert.equal(capturedUrl(0).searchParams.get("slugs"), "model & secret");
+	});
+
+	it("forwards every list filter and page option as a query parameter", async () => {
+		const service = new IntegrationsService("test-key", BASE_URL);
+		await service.listIntegrations({
+			current_page: 2,
+			page_size: 25,
+			workspace_id: "workspace-1",
+			type: "workspace",
+		});
+		const query = capturedUrl(0).searchParams;
+		assert.equal(query.get("current_page"), "2");
+		assert.equal(query.get("page_size"), "25");
+		assert.equal(query.get("workspace_id"), "workspace-1");
+		assert.equal(query.get("type"), "workspace");
+		assert.equal(query.has("tags"), false);
+	});
+
+	it("lists integrations, models and workspaces without any params", async () => {
+		const service = new IntegrationsService("test-key", BASE_URL);
+		await service.listIntegrations();
+		await service.listIntegrationModels("integration-one");
+		await service.listIntegrationWorkspaces("integration-one");
+		assert.deepEqual(
+			capturedFetches.map((call) => new URL(String(call.input)).search),
+			["", "", ""],
+		);
+	});
+
+	it("forwards model and workspace paging and prefers data over the legacy keys", async () => {
+		const service = new IntegrationsService("test-key", BASE_URL);
+		enqueue({ total: 9, data: [{ slug: "a" }], models: [{ slug: "b" }] });
+		assert.deepEqual(
+			await service.listIntegrationModels("integration-one", {
+				current_page: 1,
+				page_size: 50,
+			}),
+			{ object: "list", total: 9, data: [{ slug: "a" }] },
+		);
+		enqueue({ total: 7, data: [{ id: "w1" }], workspaces: [{ id: "w2" }] });
+		assert.deepEqual(
+			await service.listIntegrationWorkspaces("integration-one", {
+				current_page: 3,
+				page_size: 40,
+			}),
+			{ object: "list", total: 7, data: [{ id: "w1" }] },
+		);
+		assert.equal(capturedUrl(0).searchParams.get("current_page"), "1");
+		assert.equal(capturedUrl(0).searchParams.get("page_size"), "50");
+		assert.equal(capturedUrl(1).searchParams.get("current_page"), "3");
+		assert.equal(capturedUrl(1).searchParams.get("page_size"), "40");
+	});
+
+	it("falls back to empty lists and derives totals from the returned rows", async () => {
+		const service = new IntegrationsService("test-key", BASE_URL);
+		enqueue({});
+		assert.deepEqual(await service.listIntegrationModels("integration-one"), {
+			object: "list",
+			total: 0,
+			data: [],
+		});
+		enqueue({});
+		assert.deepEqual(
+			await service.listIntegrationWorkspaces("integration-one"),
+			{ object: "list", total: 0, data: [] },
+		);
+		enqueue({ models: [{ slug: "a" }, { slug: "b" }] });
+		assert.equal(
+			(await service.listIntegrationModels("integration-one")).total,
+			2,
+		);
+		enqueue({ workspaces: [{ id: "w1" }, { id: "w2" }] });
+		assert.equal(
+			(await service.listIntegrationWorkspaces("integration-one")).total,
+			2,
+		);
+	});
+
+	it("sends the model and workspace update bodies unchanged", async () => {
+		const service = new IntegrationsService("test-key", BASE_URL);
+		await service.updateIntegrationModels("integration-one", {
+			models: [{ slug: "gpt-5", enabled: true }],
+		});
+		await service.updateIntegrationWorkspaces("integration-one", {
+			workspaces: [{ id: "workspace-1", enabled: true }],
+		});
+		assert.deepEqual(capturedBody(0), {
+			models: [{ slug: "gpt-5", enabled: true }],
+		});
+		assert.deepEqual(capturedBody(1), {
+			workspaces: [{ id: "workspace-1", enabled: true }],
+		});
+	});
+
+	it("surfaces upstream failures from every integration mutation", async () => {
+		const service = new IntegrationsService("test-key", BASE_URL);
+		const calls = [
+			() => service.updateIntegration("integration-one", { name: "x" }),
+			() => service.deleteIntegration("integration-one"),
+			() => service.updateIntegrationModels("integration-one", { models: [] }),
+			() => service.deleteIntegrationModel("integration-one", "model-one"),
+			() =>
+				service.updateIntegrationWorkspaces("integration-one", {
+					workspaces: [],
+				}),
+		];
+		for (const call of calls) {
+			enqueue({ error: { message: "forbidden" } }, 403);
+			await assert.rejects(call());
+		}
+		assert.equal(capturedFetches.length, calls.length);
 	});
 });
 

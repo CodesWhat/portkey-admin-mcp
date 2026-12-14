@@ -27,7 +27,7 @@ const LOG_LEVELS: Record<LogLevel, number> = {
 
 function getConfiguredLogLevel(): LogLevel {
 	const envLevel = process.env.LOG_LEVEL?.toLowerCase() as LogLevel | undefined;
-	if (envLevel && envLevel in LOG_LEVELS) {
+	if (envLevel && Object.hasOwn(LOG_LEVELS, envLevel)) {
 		return envLevel;
 	}
 	return "info"; // default

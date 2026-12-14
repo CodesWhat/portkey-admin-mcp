@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Logger } from "../src/lib/logger.js";
-import { PathIdSchema } from "../src/lib/schemas.js";
+import {
+	CurrentPageSchema,
+	PathIdSchema,
+	pageSizeSchema,
+} from "../src/lib/schemas.js";
 import { AuditService } from "../src/services/audit.service.js";
 import {
 	BaseService,
@@ -951,5 +955,50 @@ describe("path segment hardening", () => {
 		for (const good of ["ws-1", "my.slug", "guard_abc", "a b"]) {
 			assert.equal(PathIdSchema.safeParse(good).success, true, good);
 		}
+	});
+});
+
+describe("pagination argument schemas", () => {
+	const page = (value: unknown) => CurrentPageSchema.safeParse(value);
+	const size = (value: unknown) => pageSizeSchema(50).safeParse(value);
+
+	it("accept numbers and plain digit strings, trimmed", () => {
+		assert.equal(page(0).data, 0);
+		assert.equal(page(7).data, 7);
+		assert.equal(page("7").data, 7);
+		assert.equal(page(" 3 ").data, 3);
+		assert.equal(page("007").data, 7);
+		assert.equal(size(50).data, 50);
+		assert.equal(size("25").data, 25);
+		assert.equal(size("\t10\n").data, 10);
+	});
+
+	it("treat undefined and null as not set", () => {
+		for (const value of [undefined, null]) {
+			assert.equal(page(value).success, true);
+			assert.equal(page(value).data, undefined);
+			assert.equal(size(value).success, true);
+			assert.equal(size(value).data, undefined);
+		}
+	});
+
+	it("reject values z.coerce used to turn into numbers", () => {
+		const coerced = ["", "   ", true, false, [], [5], "0x10", "1e2", "1.0"];
+		for (const value of coerced) {
+			assert.equal(page(value).success, false, `page ${JSON.stringify(value)}`);
+			assert.equal(size(value).success, false, `size ${JSON.stringify(value)}`);
+		}
+	});
+
+	it("keep the integer, sign and max bounds", () => {
+		for (const value of [-1, "-1", "+1", 1.5, "1.5", {}, "abc", "١٢"]) {
+			assert.equal(page(value).success, false, `page ${JSON.stringify(value)}`);
+			assert.equal(size(value).success, false, `size ${JSON.stringify(value)}`);
+		}
+		assert.equal(page(0).success, true);
+		assert.equal(size(0).success, false);
+		assert.equal(size("0").success, false);
+		assert.equal(size(51).success, false);
+		assert.equal(size("51").success, false);
 	});
 });
