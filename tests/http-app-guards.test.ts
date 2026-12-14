@@ -34,6 +34,7 @@ const MANAGED_ENV_KEYS = [
 	"MCP_TRUST_PROXY",
 	"PORT",
 	"PORTKEY_API_KEY",
+	"PORTKEY_READ_ONLY",
 	"PORTKEY_TOOL_DOMAINS",
 	"RATE_LIMIT_ENABLED",
 ] as const;
@@ -274,6 +275,89 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 				assert.equal(response.status, 200, `tools=${query}`);
 				await response.text();
 			}
+		});
+	});
+
+	it("lists only read tools over HTTP when PORTKEY_READ_ONLY is on and intersects it with ?tools=", async () => {
+		type ListedTool = {
+			name: string;
+			annotations?: { readOnlyHint?: boolean };
+		};
+		const listTools = async (
+			baseUrl: string,
+			query = "",
+		): Promise<ListedTool[]> => {
+			const response = await fetch(`${baseUrl}/mcp${query}`, {
+				method: "POST",
+				headers: mcpHeaders(),
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/list",
+					params: {},
+				}),
+			});
+			assert.equal(response.status, 200, `tools/list${query}`);
+			const line = (await response.text())
+				.split("\n")
+				.find((entry) => entry.startsWith("data: "));
+			assert.ok(line, "no SSE data line in tools/list response");
+			return JSON.parse(line.slice("data: ".length)).result.tools;
+		};
+
+		const info = mock.method(Logger, "info", () => {});
+		try {
+			await withListeningApp(
+				{ PORTKEY_API_KEY: "test-dummy-key", PORTKEY_READ_ONLY: " TRUE " },
+				async ({ baseUrl }) => {
+					const readOnly = await listTools(baseUrl);
+					assert.ok(readOnly.length > 0);
+					assert.ok(
+						readOnly.every((tool) => tool.annotations?.readOnlyHint === true),
+						"a tool without readOnlyHint=true was listed",
+					);
+
+					const startupLine = info.mock.calls
+						.map((call) => call.arguments)
+						.find(([message]) => /^Read-only mode is on/.test(String(message)));
+					assert.ok(startupLine, "no read-only startup log line");
+					assert.match(
+						String(startupLine[0]),
+						new RegExp(`${readOnly.length} read`),
+					);
+					assert.deepEqual(startupLine[1], {
+						metadata: { toolCount: readOnly.length },
+					});
+
+					const [domain] = TOOL_DOMAIN_NAMES;
+					const narrowed = await listTools(baseUrl, `?tools=${domain}`);
+					assert.ok(
+						narrowed.every((tool) => tool.annotations?.readOnlyHint === true),
+					);
+					assert.ok(narrowed.length <= readOnly.length);
+					const readOnlyNames = new Set(readOnly.map((tool) => tool.name));
+					assert.ok(narrowed.every((tool) => readOnlyNames.has(tool.name)));
+
+					process.env.PORTKEY_READ_ONLY = "false";
+					const full = await listTools(baseUrl);
+					assert.ok(full.length > readOnly.length);
+					assert.ok(
+						full.some((tool) => tool.annotations?.readOnlyHint !== true),
+						"expected write tools with the flag off",
+					);
+				},
+			);
+		} finally {
+			info.mock.restore();
+		}
+	});
+
+	it("refuses to start the HTTP runtime on an invalid PORTKEY_READ_ONLY value", async () => {
+		await withEnvironment({ PORTKEY_READ_ONLY: "yes" }, () => {
+			assert.throws(
+				() => createHttpAppRuntime(),
+				/Invalid PORTKEY_READ_ONLY value: yes\. Must be 'true', 'false', '1' or '0'/,
+			);
 		});
 	});
 

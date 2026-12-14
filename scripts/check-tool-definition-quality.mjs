@@ -28,6 +28,7 @@ const TOOL_REFERENCE_PATTERN = /\b[a-z0-9]+(?:_[a-z0-9]+)+\b/gi;
 const {
 	PORTKEY_TOOL_DOMAINS: _portkeyDomains,
 	MCP_TOOL_DOMAINS: _mcpDomains,
+	PORTKEY_READ_ONLY: _readOnly,
 	...cleanEnv
 } = process.env;
 
