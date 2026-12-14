@@ -1036,7 +1036,24 @@ describe("search_tools", () => {
 			);
 			assert.ok(hit.summary.length > 0, hit.name);
 			assert.equal(typeof hit.readOnly, "boolean");
+			assert.equal(hit.summary.isWellFormed(), true, hit.name);
 		}
+
+		// A truncated summary is a prefix of the description and stops at a word
+		// boundary, never inside a word.
+		let truncated = 0;
+		for (const tool of tools) {
+			const summary = hits.get(tool.name)?.summary ?? "";
+			if (!summary.endsWith("…")) {
+				continue;
+			}
+			truncated += 1;
+			const description = (tool.description ?? "").replace(/\s+/g, " ").trim();
+			const kept = summary.slice(0, -1);
+			assert.ok(description.startsWith(kept), tool.name);
+			assert.match(description.slice(kept.length), /^(?:\s|$)/, tool.name);
+		}
+		assert.ok(truncated > 0);
 	});
 });
 
@@ -1143,6 +1160,50 @@ describe("search ranking and summaries on a fixed registry", () => {
 		}
 	});
 
+	it("does not end a summary at an abbreviation or an identifier-led sentence", () => {
+		const cases: Array<[string, string]> = [
+			["Use e.g. a slug. Then more.", "Use e.g. a slug."],
+			["Use i.e. the slug. Then more.", "Use i.e. the slug."],
+			["Compare vs. Redis. Then more.", "Compare vs. Redis."],
+			["Set a, b, etc. Then more.", "Set a, b, etc. Then more."],
+			["Needs v1.2. Then more.", "Needs v1.2."],
+			["Reads configs. and more text", "Reads configs. and more text"],
+			// A period before a lowercase identifier still ends the sentence, which
+			// is how many tool descriptions introduce an argument.
+			[
+				"Update a provider. reset_usage clears counters. More.",
+				"Update a provider.",
+			],
+			["Change settings. blockInlineConfig true rejects.", "Change settings."],
+			["Is it? Yes. Done.", "Is it?"],
+			["Stop! Then go.", "Stop!"],
+		];
+		for (const [input, expected] of cases) {
+			assert.equal(summarizeDescription(input), expected, input);
+		}
+	});
+
+	it("truncates by code point and marks only a truncated summary", () => {
+		const chars = (text: string) => Array.from(text).length;
+		const emoji = "\u{1F600}";
+
+		assert.equal(summarizeDescription(emoji.repeat(160)), emoji.repeat(160));
+		const cut = summarizeDescription(emoji.repeat(161));
+		assert.equal(cut, `${emoji.repeat(159)}…`);
+		assert.equal(chars(cut), 160);
+		assert.equal(cut.isWellFormed(), true);
+		assert.doesNotMatch(cut, /\p{Cs}/u);
+
+		const long = summarizeDescription(`${"word ".repeat(60)}end.`);
+		assert.ok(chars(long) <= 160);
+		assert.ok(long.endsWith("…"));
+		assert.equal(long.endsWith("..."), false);
+
+		assert.equal(summarizeDescription("a".repeat(160)), "a".repeat(160));
+		assert.equal(summarizeDescription("No terminator"), "No terminator");
+		assert.equal(summarizeDescription("Done."), "Done.");
+	});
+
 	it("carries domain and readOnly through", () => {
 		const registry = fakeRegistry([
 			fakeTool("write_widget", "Writes.", "keys", false),
@@ -1175,7 +1236,7 @@ describe("search ranking and summaries on a fixed registry", () => {
 		const long = `${"word ".repeat(60)}end.`;
 		const summary = summarizeDescription(long);
 		assert.ok(summary.length <= 160);
-		assert.ok(summary.endsWith("..."));
+		assert.ok(summary.endsWith("…"));
 		assert.equal(summarizeDescription("a".repeat(160)), "a".repeat(160));
 		assert.equal(summarizeDescription("a".repeat(161)).length, 160);
 	});

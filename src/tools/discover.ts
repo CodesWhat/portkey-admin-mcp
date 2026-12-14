@@ -175,13 +175,34 @@ function unknownToolResult(name: string): CallToolResult {
 	};
 }
 
-/** First sentence of a description, cut to the summary limit. */
+/**
+ * A sentence ends at ".", "!" or "?" followed by the end of the text, a capital
+ * letter, or a lowercase identifier such as `reset_usage` or `blockInlineConfig`
+ * (tool descriptions often name an argument that way). A period after e.g.,
+ * i.e., etc. or vs. never ends one. Prose that continues in lowercase does not
+ * end it either.
+ */
+const SENTENCE_END =
+	/(?<!(?:^|[\s(])(?:[eE]\.[gG]|[iI]\.[eE]|[eE][tT][cC]|[vV][sS]))[.!?](?=\s+(?:\p{Lu}|\p{Ll}[\p{L}\p{N}]*[_\p{Lu}])|$)/u;
+
+/** First sentence of a description, cut to the summary limit in code points. */
 export function summarizeDescription(description: string): string {
 	const text = description.replace(/\s+/g, " ").trim();
-	const sentence = /^.*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text;
-	return sentence.length <= MAX_SUMMARY_LENGTH
-		? sentence
-		: `${sentence.slice(0, MAX_SUMMARY_LENGTH - 3).trimEnd()}...`;
+	const end = SENTENCE_END.exec(text);
+	const sentence = end ? text.slice(0, end.index + 1) : text;
+	const points = Array.from(sentence);
+	if (points.length <= MAX_SUMMARY_LENGTH) {
+		return sentence;
+	}
+	let keep = MAX_SUMMARY_LENGTH - 1;
+	// Back off to a word boundary unless that would throw away more than half.
+	if (points[keep] !== " " && points[keep - 1] !== " ") {
+		const space = points.lastIndexOf(" ", keep);
+		if (space >= MAX_SUMMARY_LENGTH / 2) {
+			keep = space;
+		}
+	}
+	return `${points.slice(0, keep).join("").trimEnd()}…`;
 }
 
 /** Code-point order, so ties break the same way under every locale. */
