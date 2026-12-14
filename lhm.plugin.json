@@ -3059,7 +3059,8 @@
 									"description": "Virtual key slug to use for this routing target",
 									"type": "string"
 								}
-							}
+							},
+							"additionalProperties": {}
 						}
 					}
 				},
@@ -3138,7 +3139,8 @@
 									"description": "Virtual key slug to use for this routing target",
 									"type": "string"
 								}
-							}
+							},
+							"additionalProperties": {}
 						}
 					},
 					"dry_run": {

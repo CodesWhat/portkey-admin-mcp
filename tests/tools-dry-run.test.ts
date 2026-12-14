@@ -241,6 +241,8 @@ describe("update_config dry_run", () => {
 		);
 	});
 
+	// Targets carry only provider and virtual_key upstream, so replacing the
+	// targets drops a stored api_key; the preview says so, masked.
 	it("reports a credential-only change with masked values", async () => {
 		getResponse = configResponse({
 			targets: [{ provider: "openai", api_key: "sk-live-OLD-1" }],
@@ -259,9 +261,8 @@ describe("update_config dry_run", () => {
 		assert.deepEqual(result.changes, [
 			{
 				path: "config.targets[0].api_key",
-				op: "replace",
+				op: "remove",
 				before: "[REDACTED]",
-				after: "[REDACTED]",
 			},
 		]);
 		assert.equal(writeCalls().length, 0);

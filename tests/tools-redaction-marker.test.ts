@@ -264,6 +264,40 @@ describe("config writes reject the redaction marker", () => {
 		);
 	});
 
+	it("rejects a marker under a target key the schema does not define", async () => {
+		const masked = [{ provider: "openai", api_key: REDACTED }];
+		for (const run of [
+			() => configTool("create_config")({ name: "New", targets: masked }),
+			() =>
+				configTool("update_config")({ slug: "production", targets: masked }),
+			() =>
+				configTool("update_config")({
+					slug: "production",
+					targets: masked,
+					dry_run: true,
+				}),
+		]) {
+			await assertRejectedBeforeNetwork(run, ["targets[0].api_key"]);
+		}
+	});
+
+	it("sends only provider and virtual_key for each target", async () => {
+		writeResponse = { id: "cfg-2", version_id: "v-1" };
+		await configTool("create_config")({
+			name: "New",
+			targets: [
+				{ provider: "openai", api_key: "real-key", weight: 1 },
+				{ virtual_key: "vk-1" },
+			],
+		});
+		const post = calls.find((call) => call.method === "POST");
+		assert.ok(post, "create_config should POST");
+		assert.deepEqual(
+			(post.body as { config: { targets: unknown } }).config.targets,
+			[{ provider: "openai" }, { virtual_key: "vk-1" }],
+		);
+	});
+
 	it("update_config writes the stored credentials back, never the marker", async () => {
 		getResponse = {
 			id: "cfg-1",

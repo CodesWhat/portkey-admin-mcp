@@ -21,6 +21,9 @@ const configTargetSchema = z
 			.optional()
 			.describe("Virtual key slug to use for this routing target"),
 	})
+	// Keep unknown keys so assertNoRedactedMarkers sees a "[REDACTED]" under
+	// any of them; buildConfigPayload sends only provider and virtual_key.
+	.passthrough()
 	.refine((target) => target.provider || target.virtual_key, {
 		message: "Each target must have at least provider or virtual_key",
 	});
@@ -184,7 +187,10 @@ function buildConfigPayload(params: ConfigPayloadParams) {
 			params.strategy_mode !== undefined
 				? { mode: params.strategy_mode }
 				: undefined,
-		targets: params.targets,
+		targets: params.targets?.map(({ provider, virtual_key }) => ({
+			...(provider !== undefined ? { provider } : {}),
+			...(virtual_key !== undefined ? { virtual_key } : {}),
+		})),
 	};
 }
 
