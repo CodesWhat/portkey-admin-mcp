@@ -34,6 +34,62 @@
 					"required": false
 				}
 			]
+		},
+		{
+			"name": "rotate_api_key_runbook",
+			"title": "Rotate API Key Runbook",
+			"description": "Walk through rotating one Portkey API key: confirm it, check usage, rotate, verify, and hand off consumer updates.",
+			"arguments": [
+				{
+					"name": "api_key_id",
+					"description": "UUID of the Portkey API key to rotate",
+					"required": true
+				},
+				{
+					"name": "workspace_id",
+					"description": "Optional workspace UUID or slug the key belongs to",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "audit_workspace_runbook",
+			"title": "Audit Workspace Runbook",
+			"description": "Read-only audit of one Portkey workspace: members, keys, limits, configs, guardrails and audit logs, ending in a findings report.",
+			"arguments": [
+				{
+					"name": "workspace_id",
+					"description": "Workspace UUID or slug to audit",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "investigate_errors_runbook",
+			"title": "Investigate Errors Runbook",
+			"description": "Investigate a rise in gateway errors: error rate, status codes and stacks, then localise by provider and model and summarise causes.",
+			"arguments": [
+				{
+					"name": "time_range",
+					"description": "Optional time range, such as 'last 6 hours' or two ISO 8601 timestamps; defaults to the last 24 hours",
+					"required": false
+				},
+				{
+					"name": "workspace_id",
+					"description": "Optional workspace UUID or slug to scope the analysis",
+					"required": false
+				},
+				{
+					"name": "provider",
+					"description": "Optional provider to focus on, such as openai",
+					"required": false
+				},
+				{
+					"name": "model",
+					"description": "Optional model to focus on, such as gpt-4o",
+					"required": false
+				}
+			]
 		}
 	],
 	"resources": [

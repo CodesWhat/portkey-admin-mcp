@@ -279,7 +279,7 @@ describe("LobeHub manifest generator", () => {
 		assert.equal(result.code, 0, result.stderr || result.stdout);
 		assert.match(
 			result.stdout,
-			/Wrote 226 tools, 1 prompts, and 1 resources\/templates/,
+			/Wrote 226 tools, 4 prompts, and 1 resources\/templates/,
 		);
 		const generated = JSON.parse(
 			await readFile(fixture.manifestPath, "utf8"),

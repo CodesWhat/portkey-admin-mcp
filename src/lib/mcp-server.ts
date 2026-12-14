@@ -15,6 +15,7 @@ import {
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../tools/index.js";
+import { registerRunbookPrompts } from "./runbook-prompts.js";
 
 const PACKAGE_JSON_URL_CANDIDATES = [
 	new URL("../../package.json", import.meta.url),
@@ -251,6 +252,7 @@ export function createMcpServer(
 	);
 
 	registerServerPromptsAndResources(server);
+	registerRunbookPrompts(server);
 
 	// Register all Admin API tools
 	registerAllTools(server, service, {

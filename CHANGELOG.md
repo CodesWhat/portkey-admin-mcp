@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- Three runbook MCP prompts for common admin flows: `rotate_api_key_runbook` (confirm the key, check usage, rotate, verify, then update consumers before `key_transition_expires_at`), `audit_workspace_runbook` (read-only audit of members, keys, limits, configs, guardrails and audit logs, ending in a findings report) and `investigate_errors_runbook` (error rate, status codes and stacks, then localise by provider and model). Each prompt validates its arguments, names only tools that exist, and tells the agent to stay within the configured tool domains.
+
 ## [0.16.17] - 2026-12-14
 
 GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.
