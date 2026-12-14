@@ -8,6 +8,11 @@ import {
 	getMaxToolResultBytes,
 	MAX_TOOL_RESULT_BYTES_ENV,
 } from "../lib/fetch.js";
+import {
+	findListPayload,
+	nextPageFor,
+	takeListItems,
+} from "../lib/list-truncation.js";
 import { Logger } from "../lib/logger.js";
 import { isRecord } from "../lib/type-guards.js";
 import {
@@ -627,18 +632,149 @@ function hasBodiesOmitted(input: unknown): boolean {
 	);
 }
 
+/** Key under `_meta` that carries the same notice as the second text block. */
+const TRUNCATION_META_KEY = "portkey/truncated";
+
 /**
- * Replace an oversized result with a small explicit error. A truncated JSON
- * payload would look valid and mislead the caller, so nothing is cut.
+ * Tools whose upstream ignores current_page and page_size, so a paging hint
+ * would only replay the same items.
+ */
+const PAGING_IGNORED_TOOLS: ReadonlySet<string> = new Set(["list_configs"]);
+
+/** True when the tool accepts both page_size and current_page. */
+function acceptsPaging(toolName: string, inputSchema: unknown): boolean {
+	if (PAGING_IGNORED_TOOLS.has(toolName) || !isRecord(inputSchema)) {
+		return false;
+	}
+	// A Zod object exposes its fields on .shape; a raw shape is the fields.
+	const shape = isRecord(inputSchema.shape) ? inputSchema.shape : inputSchema;
+	return "page_size" in shape && "current_page" in shape;
+}
+
+function integerAtLeast(value: unknown, min: number): number | undefined {
+	return typeof value === "number" &&
+		Number.isSafeInteger(value) &&
+		value >= min
+		? value
+		: undefined;
+}
+
+const NARROW_HINT = `Narrow the request with filters or a shorter time range, or raise ${MAX_TOOL_RESULT_BYTES_ENV}.`;
+
+/**
+ * What to do to see the items after the first `returned`. With paging params
+ * it is the page_size and current_page that start at the next unseen item
+ * (current_page is zero-based). The original call returned offsets
+ * current_page * page_size and up; when it gave no page_size, the item count it
+ * got back stands in for the page size.
+ */
+function buildContinuation(
+	pagingParams: boolean,
+	input: unknown,
+	available: number,
+	returned: number,
+): unknown {
+	if (!pagingParams) return NARROW_HINT;
+	const args = isRecord(input) ? input : {};
+	const pageSize = integerAtLeast(args.page_size, 1) ?? available;
+	const currentPage = integerAtLeast(args.current_page, 0) ?? 0;
+	const next = nextPageFor(currentPage * pageSize + returned, returned);
+	return next ?? NARROW_HINT;
+}
+
+/**
+ * Cut an oversized list result to the largest prefix of items that still fits,
+ * and add a second text block (and `_meta`) saying so. Every field of the
+ * payload stays, so the result still matches the tool's output schema. Returns
+ * undefined when the result is not list-shaped or not even one item fits.
+ */
+function truncateListResult(
+	toolName: string,
+	result: CallToolResult,
+	limit: number,
+	input: unknown,
+	pagingParams: boolean,
+): CallToolResult | undefined {
+	if (result.isError) return undefined;
+	const envelope = result.structuredContent;
+	if (!isStandardToolEnvelope(envelope) || !envelope.ok) return undefined;
+	const list = findListPayload(toolName, envelope.data);
+	if (!list) return undefined;
+	const available = list.items.length;
+
+	const build = (count: number): CallToolResult => {
+		const kept: StandardToolSuccessEnvelope = {
+			...envelope,
+			data: takeListItems(envelope.data, list, count),
+		};
+		const notice = {
+			truncated: true,
+			returned: count,
+			available,
+			...(list.total === undefined ? {} : { total: list.total }),
+			reason: `result exceeded the ${limit}-byte limit`,
+			continuation: buildContinuation(pagingParams, input, available, count),
+		};
+		return {
+			...result,
+			content: [
+				{ type: "text", text: formatToolEnvelope(kept) },
+				{ type: "text", text: JSON.stringify(notice) },
+			],
+			structuredContent: kept,
+			_meta: { ...result._meta, [TRUNCATION_META_KEY]: notice },
+		};
+	};
+	// Measured as the cap measures any result, plus the notice block and _meta.
+	const sizeOf = (candidate: CallToolResult): number =>
+		measureToolResultBytes(candidate) +
+		Buffer.byteLength(JSON.stringify(candidate.content[1])) +
+		Buffer.byteLength(JSON.stringify(candidate._meta));
+	const fits = (count: number): boolean => sizeOf(build(count)) <= limit;
+
+	// Size grows with the item count, but the notice's own digits don't, so
+	// binary search finds the neighbourhood and a short walk settles the edge.
+	let count = 0;
+	let high = available - 1;
+	while (count < high) {
+		const mid = Math.ceil((count + high) / 2);
+		if (fits(mid)) count = mid;
+		else high = mid - 1;
+	}
+	while (count + 1 < available && fits(count + 1)) count += 1;
+	while (count > 0 && !fits(count)) count -= 1;
+	if (count === 0) return undefined;
+
+	Logger.warn("Tool result truncated to fit the size limit", {
+		metadata: { toolName, returned: count, available, limit },
+	});
+	return build(count);
+}
+
+/**
+ * Keep an oversized result under the cap. A list result is cut to the largest
+ * prefix of items that fits, with a notice and a continuation hint. Anything
+ * else is replaced with a small explicit error, because a cut JSON payload
+ * would look valid and mislead the caller.
  */
 function enforceToolResultLimit(
 	toolName: string,
 	result: CallToolResult,
 	input?: unknown,
+	pagingParams = false,
 ): CallToolResult {
 	const limit = getMaxToolResultBytes();
 	const bytes = measureToolResultBytes(result);
 	if (bytes <= limit) return result;
+
+	const truncated = truncateListResult(
+		toolName,
+		result,
+		limit,
+		input,
+		pagingParams,
+	);
+	if (truncated) return truncated;
 
 	const bodyHint =
 		BODY_OMITTING_TOOLS.has(toolName) && !hasBodiesOmitted(input)
@@ -659,6 +795,7 @@ function enforceToolResultLimit(
 function wrapToolCallback(
 	toolName: string,
 	callback: ToolCallback,
+	pagingParams = false,
 ): ToolCallback {
 	return async (...args) => {
 		try {
@@ -666,6 +803,7 @@ function wrapToolCallback(
 				toolName,
 				normalizeToolResult((await callback(...args)) as CallToolResult),
 				args[0],
+				pagingParams,
 			);
 		} catch (error) {
 			const message = getToolErrorMessage(error);
@@ -872,7 +1010,7 @@ function createSafeToolServer(server: McpServer): McpServer {
 						: {}),
 				},
 			},
-			wrapToolCallback(name, callback),
+			wrapToolCallback(name, callback, acceptsPaging(name, config.inputSchema)),
 		]);
 	}) as McpServer["registerTool"];
 	return safeServer;
