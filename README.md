@@ -164,11 +164,13 @@ npx -y portkey-admin-mcp
 ```
 
 The filter runs at registration on each tool's resolved `readOnlyHint` annotation, the
-same one `tools/list` shows. A tool without explicit annotations gets them inferred from
-its name: read-style prefixes such as `get_`, `list_` and `render_` infer
-`readOnlyHint: true`, and every other name infers `false`. A tool registers only when the
-resolved hint is exactly `true`, so an unrecognised name or a malformed hint is left out
-(it fails closed). Excluded tools
+same one `tools/list` shows. Every tool starts from defaults inferred from its name: the
+prefixes `get_`, `list_`, `validate_`, `render_` and `download_` infer
+`readOnlyHint: true`, and every other name infers `false`. A tool's own annotations, when
+valid, override those defaults key by key, so `ping_deployment` registers on its explicit
+`readOnlyHint: true`, and a tool whose annotations omit `readOnlyHint` keeps the inferred
+one. Annotations that fail validation are dropped and the name defaults stand. Only
+tools whose resolved hint is `true` register. Excluded tools
 never appear in `tools/list`, and calling one returns the usual unknown-tool error. It
 applies to stdio and HTTP alike and runs after domain filtering, so
 `PORTKEY_TOOL_DOMAINS` and `?tools=` intersect with it. That leaves 112 of the 226
