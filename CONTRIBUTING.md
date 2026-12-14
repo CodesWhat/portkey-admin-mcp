@@ -41,6 +41,9 @@ when its release scope is assigned, rather than from an assumed next version.
 - Run Biome rather than hand-formatting TypeScript or JSON.
 - Add automated tests for major new functionality and regression tests for bug
   fixes where a stable reproducer is possible.
+- Parsers that take untrusted input get a fast-check property in
+  `tests/property-parsers.test.ts` (fixed seed; a failure prints the seed and
+  path to replay).
 - Update `ENDPOINTS.md`, the README, roadmap, or deployment documentation when
   public behavior changes.
 - Never commit API keys, tokens, `.env` files, production data, or Vercel
