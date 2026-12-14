@@ -17,6 +17,7 @@ release until that reference and the release notes say so.
 
 ### Fixed
 
+- Pagination arguments (`current_page`, `page_size`) now reject booleans, empty or blank strings, arrays, and hex or exponent strings such as `"0x10"` and `"1e2"`, which `z.coerce` used to turn into numbers silently. JSON numbers and plain digit strings (surrounding whitespace trimmed) still work, and `null` still means "not set".
 - `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.
 
