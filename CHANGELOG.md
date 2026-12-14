@@ -11,12 +11,28 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- `PORTKEY_READ_ONLY=true` registers only the tools whose `readOnlyHint` annotation is `true` (112 of 226), in both stdio and HTTP. Write tools never appear in `tools/list`, and calling one returns the normal unknown-tool error. A tool with a missing or malformed hint is left out, and the filter runs after `PORTKEY_TOOL_DOMAINS` and `?tools=`, so they intersect. `true`, `false`, `1` and `0` are accepted in any case; unset or empty is off, and any other value stops startup with an error. The server instructions say it's in read-only mode, and startup logs how many tools are registered. The LobeHub manifest generator and the tool-quality check strip the variable so a stray export can't truncate their output.
+- `PORTKEY_TOOLS` (allowlist) and `PORTKEY_TOOLS_EXCLUDE` (denylist) take comma-separated exact tool names, in both stdio and HTTP. Spaces and empty entries are ignored, and unset or empty means the list is off. They combine with `PORTKEY_TOOL_DOMAINS`, `?tools=` and `PORTKEY_READ_ONLY` as an intersection: exclude wins over the allowlist, and read-only wins over both, so the allowlist can't re-add a write tool. Names are checked against the full catalog at startup: an unknown name stops startup with an error that lists it, and so does a combination that leaves no tools. A name outside the enabled domains, or a write tool under read-only mode, is just not registered. When a list is set the server instructions say only a subset of tools is enabled, and startup logs how many tools registered and which filters are on. The generator and tool-quality scripts strip both variables.
+- `get_log` takes an optional `include_bodies` boolean. It defaults to `true`, so existing calls return the same payload. Set it to `false` and the request and response bodies, plus the debug `finalUntransformedRequest`, `originalResponse` and `transformedRequest` bodies, come back as `{ omitted: true, bytes }`, where `bytes` is the UTF-8 length of the JSON body that was left out. Headers, metrics and every other field stay intact. Portkey's `GET /logs/{logId}` has no field selection, so the trim happens after the fetch and before the result size check, which lets a log with a multi-megabyte body fit under `PORTKEY_MAX_TOOL_RESULT_BYTES`. The oversized-result error for `get_log` now suggests `include_bodies: false`.
+
+### Tests
+
+- The weekly `Mutation` workflow now fails below an 85% mutation score. The first full Stryker run scored 88.82% over the core modules.
+
+## [0.16.17] - 2026-12-14
+
+GitHub Releases now carry the npm tarball and an SBOM, both with build attestations. This release also fixes an empty error message, an empty-template prompt promotion, a dotted `custom.headers` redaction gap and a `LOG_LEVEL` value that silenced logging, and adds property-based and mutation testing.
+
 ### Security
 
 - Each GitHub Release now carries the npm tarball and a CycloneDX SBOM of its production dependencies, both with GitHub artifact attestations (build provenance for the tarball, an SBOM attestation naming the tarball as subject). Verify with `gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp`. The npm publish and its `--provenance` are unchanged and don't wait on the new job.
 
 ### Fixed
 
+- Pagination arguments (`current_page`, `page_size`) now reject booleans, empty or blank strings, arrays, and hex or exponent strings such as `"0x10"` and `"1e2"`, which `z.coerce` used to turn into numbers silently. JSON numbers and plain digit strings (surrounding whitespace trimmed) still work, and `null` still means "not set".
+- `buildQueryString` sent the literal strings `undefined` and `null` for an `undefined` or `null` item inside an array value. Those items are now dropped, the same as a top-level `undefined` or `null`.
 - `promote_prompt` created a new target prompt with an empty template when the source version's string was empty. It now rejects an incomplete source the same way it does when the target already exists.
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.
 - `redactCredentials` left a `custom.headers` object unmasked, because the `custom_headers` check didn't strip dots the way the credential-key check does. Both now share one key normaliser.
@@ -25,7 +41,10 @@ release until that reference and the release notes say so.
 ### Tests
 
 - Property tests (fast-check, fixed seed) for the request path classifiers, `isAllowedHost`, `validateOrigin`, `parseErrorResponse` and `redactCredentials`, checked against WHATWG URL, `net.BlockList`, a reference pattern and metamorphic relations. They caught the empty-message bug above.
+- Property tests (fast-check, fixed seed) for `buildQueryString`, checked against `URLSearchParams`, and for the `current_page` and `page_size` schemas, checked against a reference for which inputs are page numbers. They caught the `null` array item bug above.
 - Stryker mutation testing over the auth, security, HTTP app, credential redaction, limits and request path modules plus the base service. A weekly `Mutation` workflow (also manual dispatch) publishes the score and an HTML/JSON report. It doesn't run on pull requests and has no failing threshold yet.
+- Hand guard-mutation suites for the limits, organisation, config and user tools, the prompts service, and the limits, config, fetch, credential redaction, health and logger modules.
+- Stryker now counts the HTTP server suite, which spawns the server as a child process, by collecting that child's coverage during the dry run.
 
 ## [0.16.16] - 2026-12-13
 
@@ -1258,7 +1277,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.17...HEAD
+[0.16.17]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...v0.16.17
 [0.16.16]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.15...v0.16.16
 [0.16.15]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.14...v0.16.15
 [0.16.14]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.13...v0.16.14

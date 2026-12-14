@@ -941,6 +941,19 @@ describe("current Portkey integration schemas and model pricing", () => {
 		);
 	});
 
+	it("encodes both the provider and the model in the public pricing path", async () => {
+		const service = new IntegrationsService("test-dummy-key");
+		assert.deepEqual(
+			await capturePublicServiceRequest(() =>
+				service.getModelPricing("open/ai", "gpt/4o"),
+			),
+			{
+				path: "/model-configs/pricing/open%2Fai/gpt%2F4o",
+				params: undefined,
+			},
+		);
+	});
+
 	it("routes deployments, organisation defaults, and SCIM groups to the v2 base", async () => {
 		const originalFetch = globalThis.fetch;
 		const urls: string[] = [];

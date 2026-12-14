@@ -1313,6 +1313,47 @@ describe("createMcpServer package metadata caching", () => {
 		}
 	});
 
+	it("falls back to 0.0.0 when no package.json can be read", async () => {
+		const originalReadFileSync = fs.readFileSync;
+		const originalApiKey = process.env.PORTKEY_API_KEY;
+		const packageJsonPath = fileURLToPath(
+			new URL("../package.json", import.meta.url),
+		);
+
+		fs.readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
+			const requestedPath =
+				args[0] instanceof URL ? fileURLToPath(args[0]) : args[0];
+			if (requestedPath === packageJsonPath) {
+				throw new Error("ENOENT: package.json unavailable");
+			}
+			return originalReadFileSync(...args);
+		}) as typeof fs.readFileSync;
+		syncBuiltinESMExports();
+		process.env.PORTKEY_API_KEY = "test-dummy-key";
+
+		try {
+			const { createMcpServer } = await import(
+				`../src/lib/mcp-server.js?test=${Date.now()}-${Math.random()}`
+			);
+			const { server } = createMcpServer();
+			const version = (
+				server as unknown as {
+					server: { _serverInfo?: { version?: string } };
+				}
+			).server._serverInfo?.version;
+
+			assert.equal(version, "0.0.0");
+		} finally {
+			fs.readFileSync = originalReadFileSync;
+			syncBuiltinESMExports();
+			if (originalApiKey === undefined) {
+				delete process.env.PORTKEY_API_KEY;
+			} else {
+				process.env.PORTKEY_API_KEY = originalApiKey;
+			}
+		}
+	});
+
 	it("reuses a shared PortkeyService across MCP server instances", async () => {
 		const originalApiKey = process.env.PORTKEY_API_KEY;
 		process.env.PORTKEY_API_KEY = "test-dummy-key";
