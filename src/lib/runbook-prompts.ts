@@ -60,7 +60,7 @@ const auditWorkspaceArgs = z.object({
 	workspace_id: idOrSlug.describe("Workspace UUID or slug to audit"),
 });
 
-/** Longest time_range the investigation runbook accepts, in UTF-16 code units. */
+/** Longest time_range the investigation runbook accepts, in code points. */
 export const TIME_RANGE_MAX_LENGTH = 80;
 
 const investigateErrorsArgs = z.object({

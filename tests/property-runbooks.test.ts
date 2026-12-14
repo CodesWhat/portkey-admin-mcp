@@ -1,0 +1,928 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import fc from "fast-check";
+import { z } from "zod";
+import {
+	type CreateMcpServerOptions,
+	createMcpServer,
+} from "../src/lib/mcp-server.js";
+import {
+	RUNBOOKS,
+	type RunbookDefinition,
+	TIME_RANGE_MAX_LENGTH,
+} from "../src/lib/runbook-prompts.js";
+import { TOOL_DOMAIN_NAMES, type ToolDomain } from "../src/tools/index.js";
+
+// Property-based tests for the runbook prompts. The example tests in
+// prompts-runbooks.test.ts pin a handful of inputs. These generate them:
+//
+// - the argument validators accept exactly what a plain reference predicate
+//   accepts, over unicode, every line and paragraph separator, controls, bidi
+//   and invisible format characters, lone surrogates and lengths on both sides
+//   of each cap;
+// - an accepted argument never adds a line to the rendered prompt and appears
+//   verbatim exactly where the template puts it, and a rejected one never
+//   renders;
+// - every tool a runbook names is registered, and is read-only when read-only
+//   mode is on;
+// - over random domain subsets and read-only on or off, a runbook is registered
+//   if and only if every tool it names is registered.
+//
+// The seed is fixed so CI is deterministic. A failing property prints the seed,
+// the shrunk counterexample and its path. Replay it with
+// `fc.assert(prop, { seed, path })`.
+//
+// Special characters are built from code points, never written as literals or
+// escapes, so no tool or editor can turn them into something else.
+
+const SEED = 0x15f2_ab0d;
+const NUM_RUNS = 200;
+fc.configureGlobal({ seed: SEED, numRuns: NUM_RUNS });
+
+// The caps are written out here, not read from the code under test, so a change
+// to a constant fails the properties.
+const TIME_RANGE_CAP = 80;
+const ID_CAP = 100;
+
+const UUID_NIL = "00000000-0000-0000-0000-000000000000";
+const UUID_MAX = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+
+// Argument names that share a verb prefix with a tool but are not tools.
+const NON_TOOL_TOKENS = new Set(["start_time", "end_time"]);
+
+type Args = Record<string, string>;
+
+const MAX_ARGS: Record<string, Args> = {
+	rotate_api_key_runbook: {
+		api_key_id: "0b6f3a52-9a42-4c1e-8f3d-2c5b7d1e9a10",
+		workspace_id: "ws-prod",
+	},
+	audit_workspace_runbook: { workspace_id: "ws-prod" },
+	investigate_errors_runbook: {
+		time_range: "last 6 hours",
+		workspace_id: "ws-prod",
+		provider: "openai",
+		model: "gpt-4o",
+	},
+};
+
+// Optional arguments that put one more line in the prompt when they are set.
+const OPTIONAL_LINE_ARGS: Record<string, readonly string[]> = {
+	rotate_api_key_runbook: ["workspace_id"],
+	audit_workspace_runbook: [],
+	investigate_errors_runbook: ["workspace_id", "provider", "model"],
+};
+
+const REQUIRED_ARGS: Record<string, readonly string[]> = {
+	rotate_api_key_runbook: ["api_key_id"],
+	audit_workspace_runbook: ["workspace_id"],
+	investigate_errors_runbook: [],
+};
+
+// Stand-ins for argument values. Distinct, alphanumeric and valid for the
+// schemas, so rendering with them shows the template with each value's slot.
+const NEUTRAL: Record<string, string> = {
+	api_key_id: "00000000-0000-4000-8000-0000000000aa",
+	workspace_id: "WSNEUTRAL",
+	time_range: "TRNEUTRAL",
+	provider: "PROVNEUTRAL",
+	model: "MODELNEUTRAL",
+};
+
+function chars(codePoints: readonly number[]): string[] {
+	return codePoints.map((codePoint) => String.fromCodePoint(codePoint));
+}
+
+function containsAny(value: string, candidates: readonly string[]): boolean {
+	return candidates.some((candidate) => value.includes(candidate));
+}
+
+function runbookNamed(name: string): RunbookDefinition {
+	const runbook = RUNBOOKS.find((entry) => entry.name === name);
+	assert.ok(runbook, `${name} is defined`);
+	return runbook;
+}
+
+function argSchema(runbook: string, arg: string): z.core.$ZodType {
+	const schema = runbookNamed(runbook).argsSchema.shape[arg];
+	assert.ok(schema, `${runbook} has an argument ${arg}`);
+	return schema;
+}
+
+function accepts(schema: z.core.$ZodType, value: unknown): boolean {
+	return z.safeParse(schema, value).success;
+}
+
+// ---------------------------------------------------------------------------
+// Reference predicates
+// ---------------------------------------------------------------------------
+
+function isForbiddenInFreeText(codePoint: number, char: string): boolean {
+	return (
+		codePoint <= 0x1f || // C0 controls, including CR, LF, VT, FF and tab
+		(codePoint >= 0x7f && codePoint <= 0x9f) || // DEL and C1, including NEL
+		codePoint === 0x2028 || // LINE SEPARATOR
+		codePoint === 0x2029 || // PARAGRAPH SEPARATOR
+		/^\p{Cf}$/u.test(char) // bidi controls, zero-width and tag characters
+	);
+}
+
+// The cap counts code points: an astral character is one, a lone surrogate is
+// one.
+function codePointLength(value: string): number {
+	let length = 0;
+	for (const _char of value) {
+		length++;
+	}
+	return length;
+}
+
+function referenceAcceptsTimeRange(value: string): boolean {
+	const length = codePointLength(value);
+	if (length < 1 || length > TIME_RANGE_CAP) {
+		return false;
+	}
+	for (const char of value) {
+		const codePoint = char.codePointAt(0);
+		if (codePoint === undefined || isForbiddenInFreeText(codePoint, char)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function isAsciiAlnum(code: number): boolean {
+	return (
+		(code >= 0x30 && code <= 0x39) ||
+		(code >= 0x41 && code <= 0x5a) ||
+		(code >= 0x61 && code <= 0x7a)
+	);
+}
+
+function referenceAcceptsText(
+	value: string,
+	extraAllowed: readonly number[],
+): boolean {
+	if (value.length < 1 || value.length > ID_CAP) {
+		return false;
+	}
+	for (let index = 0; index < value.length; index++) {
+		const code = value.charCodeAt(index);
+		if (!isAsciiAlnum(code) && !extraAllowed.includes(code)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// . _ -
+const referenceAcceptsId = (value: string): boolean =>
+	referenceAcceptsText(value, [0x2e, 0x5f, 0x2d]);
+
+// . _ - : /
+const referenceAcceptsFilter = (value: string): boolean =>
+	referenceAcceptsText(value, [0x2e, 0x5f, 0x2d, 0x3a, 0x2f]);
+
+function isHex(text: string): boolean {
+	for (let index = 0; index < text.length; index++) {
+		const code = text.charCodeAt(index);
+		const digit = code >= 0x30 && code <= 0x39;
+		const lower = code >= 0x61 && code <= 0x66;
+		const upper = code >= 0x41 && code <= 0x46;
+		if (!digit && !lower && !upper) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function referenceAcceptsUuid(value: string): boolean {
+	if (value === UUID_NIL || value === UUID_MAX) {
+		return true;
+	}
+	const groups = value.split("-");
+	const widths = [8, 4, 4, 4, 12];
+	if (
+		groups.length !== 5 ||
+		groups.some((group, index) => group.length !== widths[index])
+	) {
+		return false;
+	}
+	if (!groups.every(isHex)) {
+		return false;
+	}
+	const version = groups[2]?.[0] ?? "";
+	const variant = (groups[3]?.[0] ?? "").toLowerCase();
+	return "12345678".includes(version) && "89ab".includes(variant);
+}
+
+// ---------------------------------------------------------------------------
+// Generators
+// ---------------------------------------------------------------------------
+
+// LF, CR, CRLF, VT, FF, NEL, LINE SEPARATOR, PARAGRAPH SEPARATOR
+const LINE_BREAKS = [
+	"\n",
+	"\r",
+	"\r\n",
+	...chars([0x0b, 0x0c, 0x85, 0x2028, 0x2029]),
+];
+// LRE, RLE, PDF, LRO, RLO, LRI, RLI, FSI, PDI, LRM, RLM, ALM
+const BIDI = chars([
+	0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
+	0x200e, 0x200f, 0x061c,
+]);
+// ZWSP, ZWNJ, ZWJ, word joiner, BOM, soft hyphen, tag characters
+const INVISIBLE = chars([
+	0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0xad, 0xe0001, 0xe0041, 0xe007f,
+]);
+// Text that is fine in a time range. Includes spaces other than U+0020, astral
+// characters, an e-acute, a CJK character and replacement-pattern lookalikes.
+const PLAIN_UNITS = [
+	"a",
+	"Z",
+	"0",
+	" ",
+	"-",
+	":",
+	".",
+	"T",
+	"$&",
+	"$1",
+	"`",
+	"'",
+	"{",
+	"\\",
+	...chars([0xe9, 0x65e5, 0x1f600, 0xa0, 0x2003, 0x3000]),
+];
+const LONE_SURROGATES = chars([0xd800, 0xdbff, 0xdc00, 0xdfff]);
+
+const controlUnit = fc
+	.oneof(
+		fc.integer({ min: 0x00, max: 0x1f }),
+		fc.integer({ min: 0x7f, max: 0x9f }),
+	)
+	.map((codePoint) => String.fromCodePoint(codePoint));
+const anyUnit = fc.string({ unit: "binary", minLength: 1, maxLength: 1 });
+
+const mixedUnit = fc.oneof(
+	{ weight: 8, arbitrary: fc.constantFrom(...PLAIN_UNITS) },
+	{ weight: 1, arbitrary: fc.constantFrom(...LINE_BREAKS) },
+	{ weight: 1, arbitrary: fc.constantFrom(...BIDI) },
+	{ weight: 1, arbitrary: fc.constantFrom(...INVISIBLE) },
+	{ weight: 1, arbitrary: controlUnit },
+	{ weight: 1, arbitrary: fc.constantFrom(...LONE_SURROGATES) },
+	{ weight: 1, arbitrary: anyUnit },
+);
+
+const badUnit = fc.oneof(
+	fc.constantFrom(...LINE_BREAKS),
+	fc.constantFrom(...BIDI),
+	fc.constantFrom(...INVISIBLE),
+	controlUnit,
+);
+
+// Exactly `length` code points of plain text, ending in an astral character
+// (two UTF-16 units) when `astral` is set.
+function plainOfLength(length: number, astral: boolean): string {
+	return astral && length >= 1
+		? `${"a".repeat(length - 1)}${String.fromCodePoint(0x1f600)}`
+		: "a".repeat(length);
+}
+
+// Plain text of 76..84 code points, so some strings sit on each side of the
+// cap, with one bad character inserted at a random spot about half the time.
+const aroundTimeRangeCap = fc
+	.tuple(
+		fc.integer({ min: 76, max: 84 }),
+		fc.boolean(),
+		fc.option(fc.tuple(fc.nat(), badUnit), { nil: undefined }),
+	)
+	.map(([length, astral, bad]) => {
+		const text = plainOfLength(length, astral);
+		if (!bad) {
+			return text;
+		}
+		const [position, char] = bad;
+		const at = position % (text.length + 1);
+		return text.slice(0, at) + char + text.slice(at);
+	});
+
+const timeRangeInput = fc.oneof(
+	{
+		weight: 4,
+		arbitrary: fc
+			.array(mixedUnit, { maxLength: 90 })
+			.map((units) => units.join("")),
+	},
+	{ weight: 3, arbitrary: aroundTimeRangeCap },
+	{ weight: 1, arbitrary: fc.string({ unit: "binary", maxLength: 100 }) },
+	{ weight: 1, arbitrary: fc.constantFrom("", " ", "last 6 hours") },
+);
+
+const ID_CHARS = [..."abcXYZ019._-"];
+const FILTER_CHARS = [...ID_CHARS, ":", "/"];
+const BAD_ID_UNITS = [
+	"\n",
+	" ",
+	"%",
+	"\\",
+	"*",
+	"@",
+	...chars([0x00, 0x2028, 0xe9, 0x1f600]),
+];
+
+function textInput(
+	goodChars: readonly string[],
+	cap: number,
+): fc.Arbitrary<string> {
+	const good = fc.constantFrom(...goodChars);
+	const mixed = fc.oneof(
+		{ weight: 6, arbitrary: good },
+		{ weight: 1, arbitrary: fc.constantFrom(...BAD_ID_UNITS) },
+	);
+	return fc.oneof(
+		{
+			weight: 4,
+			arbitrary: fc
+				.array(good, { maxLength: cap + 2 })
+				.map((units) => units.join("")),
+		},
+		{
+			weight: 3,
+			arbitrary: fc
+				.array(mixed, { maxLength: 12 })
+				.map((units) => units.join("")),
+		},
+		{
+			weight: 2,
+			arbitrary: fc
+				.tuple(
+					fc.integer({ min: cap - 2, max: cap + 2 }),
+					fc.option(fc.constantFrom(...BAD_ID_UNITS), { nil: undefined }),
+				)
+				.map(([length, bad]) => `${"a".repeat(length)}${bad ?? ""}`),
+		},
+		{ weight: 1, arbitrary: fc.string({ unit: "binary", maxLength: 8 }) },
+	);
+}
+
+const idInput = textInput(ID_CHARS, ID_CAP);
+const filterInput = textInput(FILTER_CHARS, ID_CAP);
+
+function replaceAt(text: string, at: number, char: string): string {
+	return text.slice(0, at) + char + text.slice(at + 1);
+}
+
+const HEX = [..."0123456789abcdefABCDEF"];
+const uuidInput = fc.oneof(
+	{ weight: 2, arbitrary: fc.uuid() },
+	{ weight: 1, arbitrary: fc.uuid().map((uuid) => uuid.toUpperCase()) },
+	{
+		weight: 2,
+		arbitrary: fc
+			.tuple(fc.uuid(), fc.nat(40), fc.constantFrom(..."0gG\n- zZ9fF"))
+			.map(([uuid, at, char]) => replaceAt(uuid, at, char)),
+	},
+	{
+		// The version and variant nibbles.
+		weight: 2,
+		arbitrary: fc
+			.tuple(fc.uuid(), fc.constantFrom(14, 19), fc.constantFrom(...HEX))
+			.map(([uuid, at, char]) => replaceAt(uuid, at, char)),
+	},
+	{ weight: 1, arbitrary: fc.uuid().map((uuid) => `${uuid}\n`) },
+	{ weight: 1, arbitrary: fc.uuid().map((uuid) => `\n${uuid}`) },
+	{ weight: 1, arbitrary: fc.uuid().map((uuid) => uuid.replace(/-/g, "")) },
+	{ weight: 1, arbitrary: fc.constantFrom(UUID_NIL, UUID_MAX, "") },
+	{ weight: 1, arbitrary: fc.string({ unit: "binary", maxLength: 40 }) },
+);
+
+// Accepted values only, built from the allowed alphabets.
+const acceptedId = fc.oneof(
+	fc
+		.array(fc.constantFrom(...ID_CHARS), { minLength: 1, maxLength: ID_CAP })
+		.map((units) => units.join("")),
+	fc.integer({ min: ID_CAP - 2, max: ID_CAP }).map((n) => "a".repeat(n)),
+);
+const acceptedFilter = fc
+	.array(fc.constantFrom(...FILTER_CHARS), { minLength: 1, maxLength: ID_CAP })
+	.map((units) => units.join(""));
+const acceptedUuid = fc.uuid().filter(referenceAcceptsUuid);
+const acceptedTimeRange = fc
+	.array(fc.constantFrom(...PLAIN_UNITS, ...LONE_SURROGATES), {
+		minLength: 1,
+		maxLength: TIME_RANGE_CAP,
+	})
+	.map((units) => units.join("").slice(0, TIME_RANGE_CAP));
+
+const ACCEPTED_ARGS: Record<string, fc.Arbitrary<Args>> = {
+	rotate_api_key_runbook: fc.record(
+		{ api_key_id: acceptedUuid, workspace_id: acceptedId },
+		{ requiredKeys: ["api_key_id"] },
+	) as fc.Arbitrary<Args>,
+	audit_workspace_runbook: fc.record({
+		workspace_id: acceptedId,
+	}) as fc.Arbitrary<Args>,
+	investigate_errors_runbook: fc.record(
+		{
+			time_range: acceptedTimeRange,
+			workspace_id: acceptedId,
+			provider: acceptedFilter,
+			model: acceptedFilter,
+		},
+		{ requiredKeys: [] },
+	) as fc.Arbitrary<Args>,
+};
+
+// ---------------------------------------------------------------------------
+// Argument cases: one per validated argument of each runbook
+// ---------------------------------------------------------------------------
+
+interface ArgCase {
+	label: string;
+	runbook: string;
+	arg: string;
+	accepts: (value: string) => boolean;
+	input: fc.Arbitrary<string>;
+}
+
+const ARG_CASES: readonly ArgCase[] = [
+	{
+		label: "rotate api_key_id",
+		runbook: "rotate_api_key_runbook",
+		arg: "api_key_id",
+		accepts: referenceAcceptsUuid,
+		input: uuidInput,
+	},
+	{
+		label: "rotate workspace_id",
+		runbook: "rotate_api_key_runbook",
+		arg: "workspace_id",
+		accepts: referenceAcceptsId,
+		input: idInput,
+	},
+	{
+		label: "audit workspace_id",
+		runbook: "audit_workspace_runbook",
+		arg: "workspace_id",
+		accepts: referenceAcceptsId,
+		input: idInput,
+	},
+	{
+		label: "investigate time_range",
+		runbook: "investigate_errors_runbook",
+		arg: "time_range",
+		accepts: referenceAcceptsTimeRange,
+		input: timeRangeInput,
+	},
+	{
+		label: "investigate workspace_id",
+		runbook: "investigate_errors_runbook",
+		arg: "workspace_id",
+		accepts: referenceAcceptsId,
+		input: idInput,
+	},
+	{
+		label: "investigate provider",
+		runbook: "investigate_errors_runbook",
+		arg: "provider",
+		accepts: referenceAcceptsFilter,
+		input: filterInput,
+	},
+	{
+		label: "investigate model",
+		runbook: "investigate_errors_runbook",
+		arg: "model",
+		accepts: referenceAcceptsFilter,
+		input: filterInput,
+	},
+];
+
+// ---------------------------------------------------------------------------
+// Rendering helpers
+// ---------------------------------------------------------------------------
+
+// Every way Unicode starts a new line: CRLF, LF, VT, FF, CR, NEL, LS and PS.
+const LINE_BREAK_PATTERN = new RegExp(
+	`\\r\\n|[\\n\\v\\f\\r\\x85${chars([0x2028, 0x2029]).join("")}]`,
+);
+
+function countLines(text: string): number {
+	return text.split(LINE_BREAK_PATTERN).length;
+}
+
+function neutralize(args: Args): Args {
+	return Object.fromEntries(
+		Object.keys(args).map((key) => [key, NEUTRAL[key] ?? "NEUTRAL"]),
+	);
+}
+
+/**
+ * What the prompt should be: the template rendered with stand-in values, with
+ * each stand-in replaced by the real value in one pass.
+ */
+function expectedRender(runbook: RunbookDefinition, args: Args): string {
+	const byNeutral = new Map(
+		Object.entries(args).map(([key, value]) => [NEUTRAL[key], value]),
+	);
+	const pattern = new RegExp(Object.values(NEUTRAL).join("|"), "g");
+	return runbook
+		.render(neutralize(args))
+		.replace(pattern, (token) => byNeutral.get(token) ?? token);
+}
+
+function requiredOnly(name: string): Args {
+	return Object.fromEntries(
+		(REQUIRED_ARGS[name] ?? []).map((key) => [key, NEUTRAL[key] ?? "x"]),
+	);
+}
+
+let toolVerbs = new Set<string>();
+
+function mentionedTools(text: string): Set<string> {
+	const found = new Set<string>();
+	for (const token of text.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g) ?? []) {
+		const verb = token.split("_")[0] ?? "";
+		if (toolVerbs.has(verb) && !NON_TOOL_TOKENS.has(token)) {
+			found.add(token);
+		}
+	}
+	return found;
+}
+
+// ---------------------------------------------------------------------------
+// Server helpers
+// ---------------------------------------------------------------------------
+
+interface ServerView {
+	tools: Map<string, boolean | undefined>;
+	prompts: string[];
+	rendered: Map<string, string>;
+}
+
+async function inspectServer(
+	options: CreateMcpServerOptions,
+): Promise<ServerView> {
+	const { server } = createMcpServer(options);
+	const client = new Client({
+		name: "runbook-property-client",
+		version: "1.0.0",
+	});
+	const [clientTransport, serverTransport] =
+		InMemoryTransport.createLinkedPair();
+	try {
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+
+		const tools = new Map<string, boolean | undefined>();
+		let cursor: string | undefined;
+		do {
+			const page = await client.listTools(cursor ? { cursor } : undefined);
+			for (const tool of page.tools) {
+				tools.set(tool.name, tool.annotations?.readOnlyHint);
+			}
+			cursor = page.nextCursor;
+		} while (cursor);
+
+		const prompts = (await client.listPrompts()).prompts.map(
+			(prompt) => prompt.name,
+		);
+		const rendered = new Map<string, string>();
+		for (const name of prompts) {
+			if (name in MAX_ARGS) {
+				const result = await client.getPrompt({
+					name,
+					arguments: MAX_ARGS[name] ?? {},
+				});
+				const content = result.messages[0]?.content;
+				assert.ok(content?.type === "text");
+				rendered.set(name, content.text);
+			}
+		}
+		return { tools, prompts, rendered };
+	} finally {
+		await Promise.allSettled([client.close(), server.close()]);
+	}
+}
+
+const ORIGINAL_ENV = { ...process.env };
+let fullCatalog = new Map<string, boolean | undefined>();
+const domainCatalog = new Map<ToolDomain, Map<string, boolean | undefined>>();
+// What each runbook's template names at its fullest, read from the text and not
+// from the runbook's own tool list.
+const mentionedAtMax = new Map<string, Set<string>>();
+let neededDomains: ToolDomain[] = [];
+
+let sharedClient: Client | undefined;
+let closeSharedServer: (() => Promise<void>) | undefined;
+
+before(async () => {
+	delete process.env.PORTKEY_TOOL_DOMAINS;
+	delete process.env.MCP_TOOL_DOMAINS;
+	delete process.env.PORTKEY_READ_ONLY;
+	process.env.PORTKEY_API_KEY = "test-dummy-key";
+
+	fullCatalog = (await inspectServer({})).tools;
+	toolVerbs = new Set(
+		[...fullCatalog.keys()].map((name) => name.split("_")[0] ?? ""),
+	);
+	for (const domain of TOOL_DOMAIN_NAMES) {
+		const view = await inspectServer({ toolDomains: [domain] });
+		domainCatalog.set(domain, view.tools);
+	}
+	for (const runbook of RUNBOOKS) {
+		mentionedAtMax.set(
+			runbook.name,
+			mentionedTools(runbook.render(MAX_ARGS[runbook.name] ?? {})),
+		);
+	}
+	const needed = new Set(
+		[...mentionedAtMax.values()].flatMap((names) => [...names]),
+	);
+	neededDomains = TOOL_DOMAIN_NAMES.filter((domain) =>
+		[...(domainCatalog.get(domain)?.keys() ?? [])].some((tool) =>
+			needed.has(tool),
+		),
+	);
+
+	const { server } = createMcpServer();
+	const client = new Client({
+		name: "runbook-property-shared",
+		version: "1.0.0",
+	});
+	const [clientTransport, serverTransport] =
+		InMemoryTransport.createLinkedPair();
+	await server.connect(serverTransport);
+	await client.connect(clientTransport);
+	sharedClient = client;
+	closeSharedServer = async () => {
+		await Promise.allSettled([client.close(), server.close()]);
+	};
+});
+
+after(async () => {
+	await closeSharedServer?.();
+	process.env = { ...ORIGINAL_ENV };
+});
+
+function configurations(): fc.Arbitrary<{
+	domains: ToolDomain[];
+	readOnly: boolean;
+}> {
+	const all = [...TOOL_DOMAIN_NAMES];
+	const domains = fc.oneof(
+		{ weight: 1, arbitrary: fc.subarray(all) },
+		{
+			weight: 2,
+			arbitrary: fc
+				.subarray(all)
+				.map((subset) => [...new Set([...subset, ...neededDomains])]),
+		},
+		{ weight: 2, arbitrary: fc.subarray([...neededDomains]) },
+		{ weight: 1, arbitrary: fc.constant(all) },
+	);
+	return fc.record({ domains, readOnly: fc.boolean() });
+}
+
+// The tools a server with these domains and read-only setting should register,
+// worked out from the per-domain catalogs, and the runbooks whose templates
+// name only those tools.
+function referenceRegistered(
+	domains: readonly ToolDomain[],
+	readOnly: boolean,
+): { tools: Set<string>; runbooks: string[] } {
+	const tools = new Set<string>();
+	for (const domain of domains) {
+		for (const [name, hint] of domainCatalog.get(domain) ?? []) {
+			if (!readOnly || hint === true) {
+				tools.add(name);
+			}
+		}
+	}
+	const runbooks = RUNBOOKS.map((runbook) => runbook.name).filter((name) =>
+		[...(mentionedAtMax.get(name) ?? [])].every((tool) => tools.has(tool)),
+	);
+	return { tools, runbooks };
+}
+
+// ---------------------------------------------------------------------------
+// Properties
+// ---------------------------------------------------------------------------
+
+describe("runbook argument validators", () => {
+	for (const argCase of ARG_CASES) {
+		it(`${argCase.label} accepts exactly what the reference accepts`, () => {
+			const schema = argSchema(argCase.runbook, argCase.arg);
+			fc.assert(
+				fc.property(argCase.input, (value) => {
+					assert.equal(
+						accepts(schema, value),
+						argCase.accepts(value),
+						`${argCase.label}: ${JSON.stringify(value)}`,
+					);
+				}),
+			);
+		});
+	}
+
+	it("generators reach both outcomes and both sides of each cap", () => {
+		for (const argCase of ARG_CASES) {
+			const samples = fc.sample(argCase.input, { numRuns: 400, seed: SEED });
+			const accepted = samples.filter(argCase.accepts);
+			assert.ok(accepted.length >= 20, `${argCase.label}: accepted samples`);
+			assert.ok(
+				samples.length - accepted.length >= 20,
+				`${argCase.label}: rejected samples`,
+			);
+		}
+		const times = fc.sample(timeRangeInput, { numRuns: 400, seed: SEED });
+		assert.ok(
+			times.some(
+				(value) =>
+					codePointLength(value) === TIME_RANGE_CAP &&
+					referenceAcceptsTimeRange(value),
+			),
+		);
+		assert.ok(
+			times.some((value) => codePointLength(value) === TIME_RANGE_CAP + 1),
+		);
+		// An astral character on the boundary: 80 code points but 81 UTF-16 units.
+		assert.ok(
+			times.some(
+				(value) =>
+					value.length === TIME_RANGE_CAP + 1 &&
+					referenceAcceptsTimeRange(value),
+			),
+		);
+		assert.ok(
+			times.some((value) => containsAny(value, chars([0x2028, 0x2029, 0x85]))),
+		);
+		assert.ok(times.some((value) => containsAny(value, BIDI)));
+		assert.ok(times.some((value) => containsAny(value, INVISIBLE)));
+		assert.ok(times.some((value) => containsAny(value, LONE_SURROGATES)));
+		assert.equal(TIME_RANGE_MAX_LENGTH, TIME_RANGE_CAP);
+	});
+
+	for (const argCase of ARG_CASES) {
+		it(`${argCase.label}: a rejected value never renders`, async () => {
+			const runbook = runbookNamed(argCase.runbook);
+			const client = sharedClient;
+			assert.ok(client);
+			await fc.assert(
+				fc.asyncProperty(
+					argCase.input.filter((value) => !argCase.accepts(value)),
+					async (value) => {
+						const args = { ...MAX_ARGS[argCase.runbook], [argCase.arg]: value };
+						assert.throws(() => runbook.render(args));
+						await assert.rejects(
+							client.getPrompt({ name: argCase.runbook, arguments: args }),
+						);
+					},
+				),
+			);
+		});
+	}
+});
+
+describe("runbook rendering", () => {
+	for (const runbook of RUNBOOKS) {
+		it(`${runbook.name}: accepted arguments fill their slots and add no line`, () => {
+			const accepted = ACCEPTED_ARGS[runbook.name];
+			assert.ok(accepted);
+			const minimalLines = countLines(
+				runbook.render(requiredOnly(runbook.name)),
+			);
+			fc.assert(
+				fc.property(accepted, (args) => {
+					for (const [key, value] of Object.entries(args)) {
+						assert.ok(
+							accepts(argSchema(runbook.name, key), value),
+							`generated ${key} is accepted`,
+						);
+					}
+					const text = runbook.render(args);
+
+					// Each value appears verbatim, and only, where the template puts it.
+					assert.equal(text, expectedRender(runbook, args));
+					for (const value of Object.values(args)) {
+						assert.ok(text.includes(value));
+					}
+
+					// No value starts a line: the count is the template's for the same
+					// arguments, and the template's for no optional arguments plus one
+					// line per optional argument that has a line of its own.
+					assert.equal(
+						countLines(text),
+						countLines(runbook.render(neutralize(args))),
+					);
+					const extraLines = (OPTIONAL_LINE_ARGS[runbook.name] ?? []).filter(
+						(key) => key in args,
+					).length;
+					assert.equal(countLines(text), minimalLines + extraLines);
+				}),
+			);
+		});
+	}
+});
+
+describe("runbook tool references", () => {
+	for (const runbook of RUNBOOKS) {
+		it(`${runbook.name}: every named tool is declared, and the declaration is complete`, () => {
+			const accepted = ACCEPTED_ARGS[runbook.name];
+			assert.ok(accepted);
+			const declared = new Set(runbook.tools);
+			fc.assert(
+				fc.property(accepted, (args) => {
+					for (const tool of mentionedTools(runbook.render(args))) {
+						assert.ok(declared.has(tool), `${tool} is not in the tool list`);
+					}
+				}),
+			);
+			// At its fullest the text names exactly the declared tools, so the list
+			// can't carry a tool the text no longer calls.
+			assert.deepEqual(
+				[...(mentionedAtMax.get(runbook.name) ?? [])].sort(),
+				[...declared].sort(),
+			);
+			for (const tool of declared) {
+				assert.ok(fullCatalog.has(tool), `${tool} exists in the catalog`);
+			}
+		});
+	}
+
+	it("every tool a registered runbook names is registered, and read-only in read-only mode", async () => {
+		await fc.assert(
+			fc.asyncProperty(configurations(), async ({ domains, readOnly }) => {
+				const view = await inspectServer({ toolDomains: domains, readOnly });
+				for (const [name, text] of view.rendered) {
+					const mentioned = mentionedTools(text);
+					assert.ok(mentioned.size > 0, `${name} names tools`);
+					for (const tool of mentioned) {
+						assert.ok(
+							view.tools.has(tool),
+							`${name} names unregistered ${tool}`,
+						);
+						if (readOnly) {
+							assert.equal(
+								view.tools.get(tool),
+								true,
+								`${name} names ${tool} without readOnlyHint in read-only mode`,
+							);
+						}
+					}
+				}
+			}),
+		);
+	});
+});
+
+describe("runbook registration", () => {
+	it("generators reach registered and unregistered runbooks, with and without read-only", () => {
+		const samples = fc.sample(configurations(), { numRuns: 400, seed: SEED });
+		for (const runbook of RUNBOOKS) {
+			for (const readOnly of [true, false]) {
+				const outcomes = new Set(
+					samples
+						.filter((sample) => sample.readOnly === readOnly)
+						.map((sample) =>
+							referenceRegistered(sample.domains, readOnly).runbooks.includes(
+								runbook.name,
+							),
+						),
+				);
+				if (runbook.name === "rotate_api_key_runbook" && readOnly) {
+					// Read-only mode drops rotate_api_key, so it is never registered.
+					assert.deepEqual([...outcomes], [false]);
+				} else {
+					assert.equal(
+						outcomes.size,
+						2,
+						`${runbook.name} readOnly=${readOnly} reaches both outcomes`,
+					);
+				}
+			}
+		}
+	});
+
+	it("registers a runbook if and only if every tool it names is registered", async () => {
+		await fc.assert(
+			fc.asyncProperty(configurations(), async ({ domains, readOnly }) => {
+				const view = await inspectServer({ toolDomains: domains, readOnly });
+				const reference = referenceRegistered(domains, readOnly);
+
+				assert.deepEqual(
+					[...view.tools.keys()].sort(),
+					[...reference.tools].sort(),
+					"the reference agrees with tools/list",
+				);
+				assert.deepEqual(
+					view.prompts.filter((name) => name in MAX_ARGS).sort(),
+					[...reference.runbooks].sort(),
+				);
+				assert.ok(view.prompts.includes("plan_portkey_admin_workflow"));
+			}),
+		);
+	});
+});
