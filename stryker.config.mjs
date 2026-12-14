@@ -49,6 +49,17 @@ export default {
 	htmlReporter: { fileName: "reports/mutation/mutation.html" },
 	jsonReporter: { fileName: "reports/mutation/mutation.json" },
 	tempDirName: ".stryker-tmp",
+	// Local qlty runs symlink cache dirs into .qlty (logs holds a unix socket
+	// the sandbox copy can't handle: ENOTSUP). Keep the tracked qlty.toml,
+	// which release-readiness reads, and skip qlty's local runtime output.
+	ignorePatterns: [
+		".qlty/logs",
+		".qlty/out",
+		".qlty/plugin_cachedir",
+		".qlty/results",
+		".qlty/sources",
+		".qlty/configs",
+	],
 	cleanTempDir: true,
 	thresholds: { high: 80, low: 60, break: null },
 };
