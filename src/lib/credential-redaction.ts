@@ -173,19 +173,51 @@ export function isCredentialHeaderName(name: string): boolean {
 }
 
 /**
+ * True for Portkey's config header, which holds either a config id such as
+ * `pc-abc123` or an inline JSON config that can carry `api_key` values.
+ */
+function isPortkeyConfigHeaderName(name: string): boolean {
+	return normalizeKey(name) === "xportkeyconfig";
+}
+
+/**
+ * Masks credentials inside an inline `x-portkey-config` value. A JSON object
+ * (as a string or already parsed) goes through `redactCredentials`. A config id,
+ * a string that isn't a JSON object, and an inline config that holds nothing to
+ * mask come back exactly as they were.
+ */
+function redactPortkeyConfigValue(value: unknown): unknown {
+	if (isPlainObject(value)) return redactCredentials(value);
+	if (typeof value !== "string") return value;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(value);
+	} catch {
+		return value;
+	}
+	if (!isPlainObject(parsed)) return value;
+	const redacted = JSON.stringify(redactCredentials(parsed));
+	return redacted === JSON.stringify(parsed) ? value : redacted;
+}
+
+/**
  * Masks the values of credential-named headers in a header map and leaves every
- * other header, and the original spelling of every name, as it was. Unlike
- * `redactCredentials`, which masks every value under a `headers` key, this is
- * for logs, where Content-Type and trace headers are worth reading. A value
- * that isn't a plain object comes back unchanged.
+ * other header, and the original spelling of every name, as it was. An inline
+ * JSON `x-portkey-config` is masked inside. Unlike `redactCredentials`, which
+ * masks every value under a `headers` key, this is for logs, where
+ * Content-Type and trace headers are worth reading. A value that isn't a plain
+ * object comes back unchanged.
  */
 export function redactCredentialHeaders(headers: unknown): unknown {
 	if (!isPlainObject(headers)) return headers;
 	return Object.fromEntries(
-		Object.entries(headers).map(([name, value]) => [
-			name,
-			isCredentialHeaderName(name) ? REDACTED : value,
-		]),
+		Object.entries(headers).map(([name, value]) => {
+			if (isCredentialHeaderName(name)) return [name, REDACTED];
+			if (isPortkeyConfigHeaderName(name)) {
+				return [name, redactPortkeyConfigValue(value)];
+			}
+			return [name, value];
+		}),
 	);
 }
 
@@ -229,11 +261,8 @@ export function redactAuditRequestHeaders(raw: unknown): unknown {
 		return raw;
 	}
 	if (!isPlainObject(parsed)) return raw;
-	const redacted = redactCredentialHeaders(parsed) as Record<string, unknown>;
-	const masked = Object.keys(parsed).some((name) =>
-		isCredentialHeaderName(name),
-	);
-	return masked ? JSON.stringify(redacted) : raw;
+	const redacted = JSON.stringify(redactCredentialHeaders(parsed));
+	return redacted === JSON.stringify(parsed) ? raw : redacted;
 }
 
 /**

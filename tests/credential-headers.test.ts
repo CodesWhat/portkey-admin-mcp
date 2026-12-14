@@ -153,3 +153,108 @@ describe("redactAuditRequestHeaders", () => {
 		assert.equal(redactAuditRequestHeaders(7), 7);
 	});
 });
+
+describe("x-portkey-config header", () => {
+	const inlineConfig = {
+		strategy: { mode: "fallback" },
+		retry: { attempts: 3 },
+		targets: [
+			{
+				provider: "openai",
+				api_key: "SECRET-CFG-1",
+				override_params: { model: "gpt-4o" },
+			},
+			{
+				virtual_key: "vk-slug",
+				custom_headers: { "x-upstream": "SECRET-CFG-2" },
+			},
+		],
+	};
+	const maskedConfig = {
+		strategy: { mode: "fallback" },
+		retry: { attempts: 3 },
+		targets: [
+			{
+				provider: "openai",
+				api_key: MASK,
+				override_params: { model: "gpt-4o" },
+			},
+			{ virtual_key: "vk-slug", custom_headers: { "x-upstream": MASK } },
+		],
+	};
+
+	it("is not a credential name, so a config id passes through", () => {
+		assert.equal(isCredentialHeaderName("x-portkey-config"), false);
+		for (const id of ["pc-abc123", "my-config-slug", "", "42", "[1,2]"]) {
+			const headers = { "x-portkey-config": id, accept: "*/*" };
+			assert.deepEqual(redactCredentialHeaders(headers), headers, id);
+		}
+	});
+
+	it("masks credentials inside an inline JSON config", () => {
+		const headers = {
+			"x-portkey-config": JSON.stringify(inlineConfig),
+			accept: "*/*",
+		};
+		const snapshot = structuredClone(headers);
+
+		const result = redactCredentialHeaders(headers) as Record<string, string>;
+
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(result["x-portkey-config"] as string),
+			maskedConfig,
+		);
+		assert.equal(result.accept, "*/*");
+		assert.deepEqual(headers, snapshot, "input must not be mutated");
+	});
+
+	it("matches the name whatever the case and separator", () => {
+		for (const name of [
+			"X-Portkey-Config",
+			"X_PORTKEY_CONFIG",
+			"x-portkey-config",
+		]) {
+			const result = redactCredentialHeaders({
+				[name]: JSON.stringify(inlineConfig),
+			}) as Record<string, string>;
+			assert.ok(!JSON.stringify(result).includes("SECRET-CFG"), name);
+			assert.deepEqual(JSON.parse(result[name] as string), maskedConfig, name);
+		}
+	});
+
+	it("masks a config that arrives already parsed", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({ "x-portkey-config": inlineConfig }),
+			{ "x-portkey-config": maskedConfig },
+		);
+	});
+
+	it("keeps a credential-free inline config byte for byte", () => {
+		const pretty = JSON.stringify({ strategy: { mode: "single" } }, null, 2);
+		assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": pretty }), {
+			"x-portkey-config": pretty,
+		});
+	});
+
+	it("masks it in a gateway log and in audit request_headers", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const log = redactLogHeaders({
+			request: { headers: { "x-portkey-config": raw } },
+		}) as { request: { headers: Record<string, string> } };
+		assert.ok(!JSON.stringify(log).includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(log.request.headers["x-portkey-config"] as string),
+			maskedConfig,
+		);
+
+		const audit = redactAuditRequestHeaders(
+			JSON.stringify({ "x-portkey-config": raw }),
+		) as string;
+		assert.ok(!audit.includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(JSON.parse(audit)["x-portkey-config"] as string),
+			maskedConfig,
+		);
+	});
+});
