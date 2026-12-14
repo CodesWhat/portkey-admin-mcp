@@ -113,7 +113,8 @@ child in a test, pass `...process.env` to it so the mutant stays active.
 
 Jazzer.js runs coverage-guided fuzz targets from `fuzz/`, one file per target:
 the request-path classifiers, the Host and Origin allow-list, the private-host
-guard, credential redaction, `buildQueryString` and `diffJson`. Each target
+guard, credential redaction, header redaction for logs and audit records,
+`buildQueryString` and `diffJson`. Each target
 throws when an invariant breaks and judges the code against the oracles the
 seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
 replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a
@@ -146,6 +147,12 @@ If the input shows a bug in `src/`, add it as a regression test in `tests/`
 and fix the code. If the oracle in the target was wrong, fix the target. Either
 way, copy a small input that taught the fuzzer something into
 `fuzz/corpus/<target>/`.
+
+`package.json` overrides `tar` to 8.1.8 under `@jazzer.js/core`. Jazzer.js
+doesn't depend on `tar` itself. It comes in through `@jazzer.js/fuzzer`, then
+`cmake-js@8.0.1` (which asks for `tar@^7.5.6`) to build the native addon, and
+`npm audit` flagged that 7.x range. The override clears it. Drop it once
+`cmake-js` ships a `tar` range that audits clean. `npm ls tar` shows the path.
 
 ## Commit messages
 

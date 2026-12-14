@@ -1,0 +1,695 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+	isCredentialHeaderName,
+	redactAuditRequestHeaders,
+	redactCredentialHeaders,
+	redactLogHeaders,
+} from "../src/lib/credential-redaction.js";
+
+const MASK = "[REDACTED]";
+
+describe("isCredentialHeaderName", () => {
+	const credentialNames = [
+		"Authorization",
+		"Proxy-Authorization",
+		"Cookie",
+		"Set-Cookie",
+		"x-api-key",
+		"api-key",
+		"x-portkey-api-key",
+		"x-portkey-virtual-key",
+		"x-goog-api-key",
+		"x-amz-security-token",
+		"x-portkey-aws-secret-access-key",
+		"x-auth-token",
+	];
+	const plainNames = [
+		"Content-Type",
+		"Content-Length",
+		"Accept",
+		"User-Agent",
+		"x-portkey-trace-id",
+		"x-portkey-span-id",
+		"x-portkey-provider",
+		"x-request-id",
+		"x-ratelimit-remaining-tokens",
+		"x-token-count",
+	];
+
+	it("matches credential names whatever the case", () => {
+		for (const name of credentialNames) {
+			for (const variant of [name, name.toUpperCase(), name.toLowerCase()]) {
+				assert.equal(isCredentialHeaderName(variant), true, variant);
+			}
+		}
+	});
+
+	it("leaves ordinary headers alone", () => {
+		for (const name of plainNames) {
+			assert.equal(isCredentialHeaderName(name), false, name);
+		}
+	});
+});
+
+describe("redactCredentialHeaders", () => {
+	it("masks credential values, keeps the rest and the original spelling", () => {
+		const headers = {
+			AUTHORIZATION: "Bearer secret",
+			"Content-Type": "application/json",
+			"X-Portkey-Api-Key": "pk-secret",
+			"set-cookie": ["a=1", "b=2"],
+			"x-portkey-trace-id": "trace-1",
+		};
+		const snapshot = structuredClone(headers);
+
+		const result = redactCredentialHeaders(headers);
+
+		assert.deepEqual(result, {
+			AUTHORIZATION: MASK,
+			"Content-Type": "application/json",
+			"X-Portkey-Api-Key": MASK,
+			"set-cookie": MASK,
+			"x-portkey-trace-id": "trace-1",
+		});
+		assert.deepEqual(Object.keys(result as object), Object.keys(headers));
+		assert.deepEqual(headers, snapshot, "input must not be mutated");
+	});
+
+	it("passes non-objects through", () => {
+		assert.equal(redactCredentialHeaders(undefined), undefined);
+		assert.equal(redactCredentialHeaders(null), null);
+		assert.equal(
+			redactCredentialHeaders("Authorization: x"),
+			"Authorization: x",
+		);
+		const list = [{ Authorization: "x" }];
+		assert.equal(redactCredentialHeaders(list), list);
+	});
+});
+
+describe("redactLogHeaders", () => {
+	it("masks every headers and portkeyHeaders map but never a body", () => {
+		const log = {
+			request: {
+				headers: { Authorization: "a", Accept: "*/*" },
+				portkeyHeaders: { "x-portkey-api-key": "b", "x-portkey-trace-id": "t" },
+				body: { headers: { Authorization: "kept" } },
+			},
+			response: { headers: { "Set-Cookie": "c" } },
+			nested: [{ headers: { cookie: "d", "x-keep": "1" } }],
+			headers: "not a map",
+		};
+
+		assert.deepEqual(redactLogHeaders(log), {
+			request: {
+				headers: { Authorization: MASK, Accept: "*/*" },
+				portkeyHeaders: {
+					"x-portkey-api-key": MASK,
+					"x-portkey-trace-id": "t",
+				},
+				body: { headers: { Authorization: "kept" } },
+			},
+			response: { headers: { "Set-Cookie": MASK } },
+			nested: [{ headers: { cookie: MASK, "x-keep": "1" } }],
+			headers: "not a map",
+		});
+	});
+
+	it("passes values that are not logs through", () => {
+		assert.equal(redactLogHeaders(undefined), undefined);
+		assert.equal(redactLogHeaders("text"), "text");
+		assert.deepEqual(redactLogHeaders([]), []);
+	});
+});
+
+describe("redactAuditRequestHeaders", () => {
+	it("masks a parseable string and re-stringifies it", () => {
+		assert.equal(
+			redactAuditRequestHeaders('{"Authorization":"x","accept":"*/*"}'),
+			'{"Authorization":"[REDACTED]","accept":"*/*"}',
+		);
+	});
+
+	it("returns the original string when it holds no credential", () => {
+		for (const raw of [
+			"",
+			"null",
+			"42",
+			'["Authorization"]',
+			'{ "accept" : "*/*" }',
+		]) {
+			assert.equal(redactAuditRequestHeaders(raw), raw);
+		}
+	});
+
+	it("masks a header map that arrives already parsed, and ignores other types", () => {
+		assert.deepEqual(redactAuditRequestHeaders({ Cookie: "x", a: "1" }), {
+			Cookie: MASK,
+			a: "1",
+		});
+		assert.equal(redactAuditRequestHeaders(undefined), undefined);
+		assert.equal(redactAuditRequestHeaders(7), 7);
+	});
+});
+
+describe("isCredentialHeaderName without a listed word", () => {
+	const credentialNames = [
+		"Ocp-Apim-Subscription-Key",
+		"x-auth-key",
+		"x-functions-key",
+		"x-goog-api-key",
+		"x-ms-encryption-key",
+		"x-amz-server-side-encryption-customer-key",
+		"apikey",
+		"APIKEY",
+		"x-apikey",
+		"x-access-key",
+		"x_access_key",
+		"x-subscriptionkey",
+		"key",
+		"Key",
+		"x-signature",
+		"x-hub-signature-256",
+		"X-Amz-Signature",
+		"x-session-id",
+		"Mcp-Session-Id",
+		"x-session",
+		"x-cookie",
+		"cookie2",
+		"x-cloud-cookie",
+	];
+	const plainNames = [
+		"x-idempotency-key",
+		"Idempotency-Key",
+		"x-cache-key",
+		"x_partition_key",
+		"x-sort-key",
+		"x-routing-key",
+		"x-shard-key",
+		"keyboard-layout",
+		"x-key-id",
+		"x-keyed-by",
+		"x-request-id",
+		"x-portkey-config",
+		"x-portkey-trace-id",
+	];
+
+	it("masks names whose last word is key, or that join to a key phrase", () => {
+		for (const name of credentialNames) {
+			assert.equal(isCredentialHeaderName(name), true, name);
+			assert.equal(isCredentialHeaderName(name.toUpperCase()), true, name);
+		}
+	});
+
+	it("leaves non-secret key headers and look-alikes alone", () => {
+		for (const name of plainNames) {
+			assert.equal(isCredentialHeaderName(name), false, name);
+			assert.equal(isCredentialHeaderName(name.toUpperCase()), false, name);
+		}
+	});
+
+	it("ignores letter case inside a word", () => {
+		for (const name of [
+			"x-functions-kEy",
+			"x-auth-kEY",
+			"x-auth-tOken",
+			"X-Amz-Security-ToKen",
+			"Ocp-Apim-SubscriptioN-Key",
+			"x-FUNCTIONS-keY",
+			"X_Ms_Blob_kEy",
+		]) {
+			assert.equal(isCredentialHeaderName(name), true, name);
+		}
+		for (const name of [
+			"x-idempotency-kEy",
+			"x-cAche-key",
+			"X-CACHE-kEY",
+			"x-pArtition-key",
+		]) {
+			assert.equal(isCredentialHeaderName(name), false, name);
+		}
+	});
+
+	it("still masks an idempotency or cache name that also names a credential", () => {
+		for (const name of [
+			"x-idempotency-api-key",
+			"x-cache-secret-key",
+			"x-cache-access-key",
+			"x-partition-token",
+		]) {
+			assert.equal(isCredentialHeaderName(name), true, name);
+		}
+	});
+
+	it("masks them in a header map and keeps the other headers", () => {
+		const headers = {
+			"Ocp-Apim-Subscription-Key": "SECRET-APIM",
+			"x-functions-key": "SECRET-FN",
+			"x-idempotency-key": "idem-1",
+			"x-request-id": "req-1",
+		};
+		assert.deepEqual(redactCredentialHeaders(headers), {
+			"Ocp-Apim-Subscription-Key": MASK,
+			"x-functions-key": MASK,
+			"x-idempotency-key": "idem-1",
+			"x-request-id": "req-1",
+		});
+	});
+});
+
+describe("header shapes other than a map", () => {
+	const configJson = JSON.stringify({ targets: [{ api_key: "SECRET-CFG-9" }] });
+	const maskedConfigJson = JSON.stringify({ targets: [{ api_key: MASK }] });
+	const mapForm = {
+		Authorization: "Bearer SECRET-A",
+		"Content-Type": "application/json",
+		"Ocp-Apim-Subscription-Key": "SECRET-B",
+		"x-portkey-config": configJson,
+	};
+	const maskedMap = {
+		Authorization: MASK,
+		"Content-Type": "application/json",
+		"Ocp-Apim-Subscription-Key": MASK,
+		"x-portkey-config": maskedConfigJson,
+	};
+	const pairs = Object.entries(mapForm);
+	const maskedPairs = Object.entries(maskedMap);
+	const nameValue = pairs.map(([name, value]) => ({ name, value }));
+	const maskedNameValue = maskedPairs.map(([name, value]) => ({ name, value }));
+	const keyValue = pairs.map(([key, value]) => ({ key, value }));
+	const maskedKeyValue = maskedPairs.map(([key, value]) => ({ key, value }));
+
+	function headersOf(log: unknown): unknown {
+		return (log as { request: { headers: unknown } }).request.headers;
+	}
+
+	it("masks a JSON string of a header object, and keeps the rest of the string", () => {
+		const raw = JSON.stringify(mapForm);
+		const result = headersOf(redactLogHeaders({ request: { headers: raw } }));
+		assert.equal(typeof result, "string");
+		assert.deepEqual(JSON.parse(result as string), maskedMap);
+		assert.ok(!(result as string).includes("SECRET"));
+	});
+
+	it("masks a JSON string of an array of pairs or of name/value objects", () => {
+		for (const [input, expected] of [
+			[pairs, maskedPairs],
+			[nameValue, maskedNameValue],
+			[keyValue, maskedKeyValue],
+		] as const) {
+			const result = headersOf(
+				redactLogHeaders({ request: { headers: JSON.stringify(input) } }),
+			);
+			assert.deepEqual(JSON.parse(result as string), expected);
+		}
+	});
+
+	it("masks an array of [name, value] pairs", () => {
+		const input = structuredClone(pairs);
+		const result = headersOf(redactLogHeaders({ request: { headers: input } }));
+		assert.deepEqual(result, maskedPairs);
+		assert.deepEqual(input, pairs, "input must not be mutated");
+	});
+
+	it("masks an array of {name, value} and {key, value} objects", () => {
+		assert.deepEqual(
+			headersOf(redactLogHeaders({ request: { headers: nameValue } })),
+			maskedNameValue,
+		);
+		assert.deepEqual(
+			headersOf(redactLogHeaders({ request: { headers: keyValue } })),
+			maskedKeyValue,
+		);
+	});
+
+	it("keeps extra fields on an object entry and masks every value of a long pair", () => {
+		assert.deepEqual(
+			redactCredentialHeaders([
+				{ name: "Cookie", value: "a=1", note: "kept" },
+				["Set-Cookie", "a=1", "b=2"],
+			]),
+			[
+				{ name: "Cookie", value: MASK, note: "kept" },
+				["Set-Cookie", MASK, MASK],
+			],
+		);
+	});
+
+	it("masks portkeyHeaders in every shape too", () => {
+		const result = redactLogHeaders({
+			portkeyHeaders: JSON.stringify(mapForm),
+			request: { portkeyHeaders: pairs },
+		}) as { portkeyHeaders: string; request: { portkeyHeaders: unknown } };
+		assert.deepEqual(JSON.parse(result.portkeyHeaders), maskedMap);
+		assert.deepEqual(result.request.portkeyHeaders, maskedPairs);
+	});
+
+	it("returns unknown shapes unchanged", () => {
+		const unknownShapes: unknown[] = [
+			"Authorization: SECRET-RAW",
+			"not json",
+			"",
+			"42",
+			'"Authorization"',
+			"null",
+			42,
+			null,
+			true,
+			[],
+			["Authorization"],
+			[["Authorization"]],
+			[[1, 2]],
+			[{ name: "Authorization" }],
+			[{ name: 1, value: "x" }],
+			[null, 4, "x"],
+			JSON.stringify([["Authorization"]]),
+			JSON.stringify({ accept: "*/*" }, null, 2),
+		];
+		for (const shape of unknownShapes) {
+			assert.deepEqual(redactCredentialHeaders(shape), shape, String(shape));
+			assert.deepEqual(
+				headersOf(redactLogHeaders({ request: { headers: shape } })),
+				shape,
+				String(shape),
+			);
+		}
+		const list = [{ Authorization: "x" }];
+		assert.equal(redactCredentialHeaders(list), list);
+	});
+
+	it("masks audit request_headers that parse to an array", () => {
+		for (const input of [pairs, nameValue, keyValue]) {
+			const result = redactAuditRequestHeaders(JSON.stringify(input));
+			assert.equal(typeof result, "string");
+			assert.ok(!(result as string).includes("SECRET"));
+			assert.deepEqual(
+				JSON.parse(result as string),
+				input === pairs
+					? maskedPairs
+					: input === nameValue
+						? maskedNameValue
+						: maskedKeyValue,
+			);
+		}
+		assert.deepEqual(redactAuditRequestHeaders(pairs), maskedPairs);
+	});
+
+	it("is idempotent for every shape", () => {
+		for (const input of [
+			mapForm,
+			pairs,
+			nameValue,
+			keyValue,
+			JSON.stringify(mapForm),
+			JSON.stringify(pairs),
+		]) {
+			const once = redactCredentialHeaders(input);
+			assert.deepEqual(redactCredentialHeaders(once), once);
+		}
+	});
+});
+
+describe("x-portkey-config header", () => {
+	const inlineConfig = {
+		strategy: { mode: "fallback" },
+		retry: { attempts: 3 },
+		targets: [
+			{
+				provider: "openai",
+				api_key: "SECRET-CFG-1",
+				override_params: { model: "gpt-4o" },
+			},
+			{
+				virtual_key: "vk-slug",
+				custom_headers: { "x-upstream": "SECRET-CFG-2" },
+			},
+		],
+	};
+	const maskedConfig = {
+		strategy: { mode: "fallback" },
+		retry: { attempts: 3 },
+		targets: [
+			{
+				provider: "openai",
+				api_key: MASK,
+				override_params: { model: "gpt-4o" },
+			},
+			{ virtual_key: "vk-slug", custom_headers: { "x-upstream": MASK } },
+		],
+	};
+
+	it("is not a credential name, so a config id passes through", () => {
+		assert.equal(isCredentialHeaderName("x-portkey-config"), false);
+		for (const id of ["pc-abc123", "my-config-slug", "", "42", "[1,2]"]) {
+			const headers = { "x-portkey-config": id, accept: "*/*" };
+			assert.deepEqual(redactCredentialHeaders(headers), headers, id);
+		}
+	});
+
+	it("masks credentials inside an inline JSON config", () => {
+		const headers = {
+			"x-portkey-config": JSON.stringify(inlineConfig),
+			accept: "*/*",
+		};
+		const snapshot = structuredClone(headers);
+
+		const result = redactCredentialHeaders(headers) as Record<string, string>;
+
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(result["x-portkey-config"] as string),
+			maskedConfig,
+		);
+		assert.equal(result.accept, "*/*");
+		assert.deepEqual(headers, snapshot, "input must not be mutated");
+	});
+
+	it("matches the name whatever the case and separator", () => {
+		for (const name of [
+			"X-Portkey-Config",
+			"X_PORTKEY_CONFIG",
+			"x-portkey-config",
+		]) {
+			const result = redactCredentialHeaders({
+				[name]: JSON.stringify(inlineConfig),
+			}) as Record<string, string>;
+			assert.ok(!JSON.stringify(result).includes("SECRET-CFG"), name);
+			assert.deepEqual(JSON.parse(result[name] as string), maskedConfig, name);
+		}
+	});
+
+	it("masks a config that arrives already parsed", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({ "x-portkey-config": inlineConfig }),
+			{ "x-portkey-config": maskedConfig },
+		);
+	});
+
+	it("masks an inline config in every element of an array value", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const rawMasked = JSON.stringify(maskedConfig);
+		const result = redactCredentialHeaders({
+			"x-portkey-config": ["pc-abc", raw, inlineConfig],
+		}) as { "x-portkey-config": unknown[] };
+
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.equal(result["x-portkey-config"][0], "pc-abc");
+		assert.deepEqual(
+			JSON.parse(result["x-portkey-config"][1] as string),
+			JSON.parse(rawMasked),
+		);
+		assert.deepEqual(result["x-portkey-config"][2], maskedConfig);
+	});
+
+	it("masks an inline config in any value of a [name, ...values] pair", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const result = redactCredentialHeaders([
+			["x-portkey-config", "pc-abc", raw],
+		]) as [string, string, string][];
+
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.equal(result[0]?.[1], "pc-abc");
+		assert.deepEqual(JSON.parse(result[0]?.[2] as string), maskedConfig);
+	});
+
+	it("masks an inline config in an array value of a {name, value} entry", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const log = redactLogHeaders({
+			request: { headers: [{ name: "x-portkey-config", value: [raw] }] },
+		}) as { request: { headers: { name: string; value: string[] }[] } };
+
+		assert.ok(!JSON.stringify(log).includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(log.request.headers[0]?.value[0] as string),
+			maskedConfig,
+		);
+	});
+
+	it("masks a config that is a JSON array, and keeps one with nothing to mask", () => {
+		const raw = JSON.stringify([inlineConfig]);
+		const result = redactCredentialHeaders({
+			"x-portkey-config": raw,
+		}) as Record<string, string>;
+		assert.ok(!JSON.stringify(result).includes("SECRET-CFG"));
+		assert.deepEqual(JSON.parse(result["x-portkey-config"] as string), [
+			maskedConfig,
+		]);
+
+		const plain = JSON.stringify([1, 2, "pc-abc"], null, 2);
+		assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": plain }), {
+			"x-portkey-config": plain,
+		});
+	});
+
+	it("keeps a credential-free inline config byte for byte", () => {
+		const pretty = JSON.stringify({ strategy: { mode: "single" } }, null, 2);
+		assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": pretty }), {
+			"x-portkey-config": pretty,
+		});
+	});
+
+	it("masks it in a gateway log and in audit request_headers", () => {
+		const raw = JSON.stringify(inlineConfig);
+		const log = redactLogHeaders({
+			request: { headers: { "x-portkey-config": raw } },
+		}) as { request: { headers: Record<string, string> } };
+		assert.ok(!JSON.stringify(log).includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(log.request.headers["x-portkey-config"] as string),
+			maskedConfig,
+		);
+
+		const audit = redactAuditRequestHeaders(
+			JSON.stringify({ "x-portkey-config": raw }),
+		) as string;
+		assert.ok(!audit.includes("SECRET-CFG"));
+		assert.deepEqual(
+			JSON.parse(JSON.parse(audit)["x-portkey-config"] as string),
+			maskedConfig,
+		);
+	});
+});
+
+describe("auth, csrf and sas header names", () => {
+	const credentialNames = [
+		"X-Auth",
+		"x-auth-user",
+		"x-pwd",
+		"x-pass",
+		"x-csrf",
+		"x-xsrf",
+		"x-sas",
+		"DPoP",
+		"X-CSRF-Token",
+		"x_sas_uri",
+	];
+	const plainNames = [
+		"Idempotency-Key",
+		"x-cache-key",
+		"Content-Type",
+		"x-request-id",
+		"x-portkey-trace-id",
+	];
+
+	it("masks them whatever the case or separator", () => {
+		for (const name of credentialNames) {
+			for (const variant of [name, name.toUpperCase(), name.toLowerCase()]) {
+				assert.equal(isCredentialHeaderName(variant), true, variant);
+			}
+		}
+	});
+
+	it("keeps identifier and ordinary names readable", () => {
+		for (const name of plainNames) {
+			assert.equal(isCredentialHeaderName(name), false, name);
+		}
+	});
+
+	it("masks their values in a header map", () => {
+		const result = redactCredentialHeaders({
+			"X-Auth": "SECRET-1",
+			"x-pwd": "SECRET-2",
+			DPoP: "SECRET-3",
+			"x-sas": "SECRET-4",
+			"Idempotency-Key": "idem-1",
+		});
+		assert.deepEqual(result, {
+			"X-Auth": MASK,
+			"x-pwd": MASK,
+			DPoP: MASK,
+			"x-sas": MASK,
+			"Idempotency-Key": "idem-1",
+		});
+	});
+});
+
+describe("request_headers and response_headers carriers in a log", () => {
+	it("masks them wherever they sit, in every spelling", () => {
+		const log = {
+			request_headers: { Authorization: "a", Accept: "*/*" },
+			requestHeaders: { Cookie: "b", Accept: "*/*" },
+			nested: {
+				response_headers: JSON.stringify({ "x-api-key": "c", a: "1" }),
+				responseHeaders: [["Set-Cookie", "d"]],
+				REQUEST_HEADERS: { "x-csrf": "e" },
+			},
+			body: { request_headers: { Authorization: "kept" } },
+		};
+
+		assert.deepEqual(redactLogHeaders(log), {
+			request_headers: { Authorization: MASK, Accept: "*/*" },
+			requestHeaders: { Cookie: MASK, Accept: "*/*" },
+			nested: {
+				response_headers: JSON.stringify({ "x-api-key": MASK, a: "1" }),
+				responseHeaders: [["Set-Cookie", MASK]],
+				REQUEST_HEADERS: { "x-csrf": MASK },
+			},
+			body: { request_headers: { Authorization: "kept" } },
+		});
+	});
+});
+
+describe("redactAuditRequestHeaders on a string that isn't JSON", () => {
+	it("masks a truncated header string whole", () => {
+		assert.equal(
+			redactAuditRequestHeaders('{"Authorization":"Bearer abc","x":"'),
+			MASK,
+		);
+		assert.equal(redactAuditRequestHeaders("Authorization: SECRET {"), MASK);
+	});
+
+	it("leaves an empty string and valid JSON of any shape as before", () => {
+		assert.equal(redactAuditRequestHeaders(""), "");
+		assert.equal(redactAuditRequestHeaders("null"), "null");
+		assert.equal(redactAuditRequestHeaders("42"), "42");
+		assert.equal(redactAuditRequestHeaders('["a"]'), '["a"]');
+	});
+
+	it("does not change what a log's plain headers string does", () => {
+		assert.equal(redactCredentialHeaders("{not json"), "{not json");
+	});
+});
+
+describe("capitalised Name and Key header entries", () => {
+	it("masks { Name, Value } and { Key, Value } entries", () => {
+		const list = [
+			{ Name: "Authorization", Value: "SECRET-1" },
+			{ Key: "x-api-key", Value: "SECRET-2" },
+			{ Name: "Accept", Value: "*/*" },
+		];
+		assert.deepEqual(redactCredentialHeaders(list), [
+			{ Name: "Authorization", Value: MASK },
+			{ Key: "x-api-key", Value: MASK },
+			{ Name: "Accept", Value: "*/*" },
+		]);
+	});
+
+	it("masks an inline x-portkey-config in a capitalised entry", () => {
+		const raw = JSON.stringify({ api_key: "SECRET-CFG" });
+		const out = redactCredentialHeaders([
+			{ Name: "x-portkey-config", Value: raw },
+		]) as Array<{ Value: string }>;
+		assert.ok(!JSON.stringify(out).includes("SECRET-CFG"));
+	});
+});
