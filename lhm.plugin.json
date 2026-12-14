@@ -3075,7 +3075,7 @@
 		},
 		{
 			"name": "update_config",
-			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Returns the update acknowledgement and new version_id.",
+			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. Returns the update acknowledgement and new version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3140,6 +3140,10 @@
 								}
 							}
 						}
+					},
+					"dry_run": {
+						"description": "When true, return the request body and a diff against the current config without updating",
+						"type": "boolean"
 					}
 				},
 				"required": ["slug"],
@@ -10937,7 +10941,7 @@
 		},
 		{
 			"name": "update_guardrail",
-			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first; returns the updated id, slug, and version_id.",
+			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. Returns the updated id, slug, and version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11046,6 +11050,10 @@
 								"type": "string"
 							}
 						}
+					},
+					"dry_run": {
+						"description": "When true, return the request body and a diff against the current guardrail without updating",
+						"type": "boolean"
 					}
 				},
 				"required": ["guardrail_id"],
