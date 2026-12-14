@@ -6,7 +6,8 @@
  * by the middleware's own try/catch).
  */
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import crypto from "node:crypto";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
 	assertSafeHttpAuthConfig,
 	getHttpAuthConfig,
@@ -37,7 +38,10 @@ interface MockState {
 	nextCalled: boolean;
 }
 
-async function runMiddleware(authorization: string | undefined): Promise<{
+async function runMiddleware(
+	authorization: string | undefined,
+	onNext: () => void = () => {},
+): Promise<{
 	state: MockState;
 	locals: Record<string, unknown>;
 }> {
@@ -61,6 +65,7 @@ async function runMiddleware(authorization: string | undefined): Promise<{
 	};
 	await mcpAuthMiddleware(req as never, res as never, () => {
 		state.nextCalled = true;
+		onNext();
 	});
 	return { state, locals };
 }
@@ -158,5 +163,91 @@ describe("bearer middleware rejections", () => {
 		assert.equal(state.nextCalled, true);
 		assert.equal(state.statusCode, undefined);
 		assert.equal((locals.authPrincipal as { mode: string }).mode, "bearer");
+	});
+
+	it("builds the bearer principal with a hashed id and no roles or permissions", async () => {
+		const credential = "expected-secret-token";
+		const { locals } = await runMiddleware(`Bearer ${credential}`);
+		assert.deepEqual(locals.authPrincipal, {
+			id: `bearer:${crypto.createHash("sha256").update(credential, "utf8").digest("hex")}`,
+			mode: "bearer",
+			roles: [],
+			permissions: [],
+		});
+	});
+});
+
+describe("bearer middleware failure logging", () => {
+	beforeEach(() => {
+		process.env.MCP_AUTH_MODE = "bearer";
+		process.env.MCP_AUTH_TOKEN = "expected-secret-token";
+		resetHttpAuthStateForTest();
+	});
+
+	afterEach(() => {
+		mock.restoreAll();
+	});
+
+	function captureWarnings(): Array<Record<string, unknown>> {
+		const entries: Array<Record<string, unknown>> = [];
+		mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
+			const entry = JSON.parse(String(chunk)) as Record<string, unknown>;
+			if (entry.message === "MCP auth failed") {
+				entries.push(entry);
+			}
+			return true;
+		});
+		return entries;
+	}
+
+	it("logs one warn entry with the request and the mismatch reason", async () => {
+		const entries = captureWarnings();
+		await runMiddleware("Bearer wrong-secret-token");
+		assert.equal(entries.length, 1);
+		const [entry] = entries;
+		assert.equal(entry?.level, "warn");
+		assert.equal(entry?.method, "POST");
+		assert.equal(entry?.path, "/mcp");
+		assert.deepEqual(entry?.metadata, {
+			mode: "bearer",
+			reason: "Bearer token mismatch",
+		});
+	});
+
+	it("reports an unknown reason when a non-Error is thrown", async () => {
+		const entries = captureWarnings();
+		const { state } = await runMiddleware(
+			"Bearer expected-secret-token",
+			() => {
+				throw "downstream failure";
+			},
+		);
+		assert.equal(state.statusCode, 401);
+		assert.deepEqual(state.body, {
+			error: "Unauthorized: Token validation failed",
+		});
+		assert.equal(entries.length, 1);
+		assert.deepEqual(entries[0]?.metadata, {
+			mode: "bearer",
+			reason: "Unknown error",
+		});
+	});
+
+	it("logs the message of a thrown Error as the reason", async () => {
+		const entries = captureWarnings();
+		await runMiddleware("Bearer expected-secret-token", () => {
+			throw new Error("downstream failure");
+		});
+		assert.equal(entries.length, 1);
+		assert.deepEqual(entries[0]?.metadata, {
+			mode: "bearer",
+			reason: "downstream failure",
+		});
+	});
+
+	it("does not log when the credential is accepted", async () => {
+		const entries = captureWarnings();
+		await runMiddleware("Bearer expected-secret-token");
+		assert.equal(entries.length, 0);
 	});
 });
