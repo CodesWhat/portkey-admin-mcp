@@ -27,6 +27,7 @@ release until that reference and the release notes say so.
 ### Tests
 
 - The weekly `Mutation` workflow now fails below an 85% mutation score. The first full Stryker run scored 88.82% over the core modules.
+- Coverage-guided fuzzing with Jazzer.js (`@jazzer.js/core`, pinned to 4.0.0) on the request-path classifiers, the Host and Origin allow-list, the private-host guard, credential redaction, `buildQueryString` and `diffJson`. Each target in `fuzz/` checks its invariants against the oracles the property tests use and has a seed corpus and dictionary. `npm run fuzz -- <target>` runs one, `npm run fuzz:smoke` runs all six for 10 seconds each, and the weekly `Fuzz` workflow runs each for 10 minutes and uploads any crash input. Not part of per-PR CI.
 
 ## [0.16.17] - 2026-12-14
 

@@ -109,6 +109,44 @@ environment, and `scripts/stryker-child-coverage.mjs` reports which mutants the
 child reached back to the test process during the dry run. If you spawn another
 child in a test, pass `...process.env` to it so the mutant stays active.
 
+## Fuzzing
+
+Jazzer.js runs coverage-guided fuzz targets from `fuzz/`, one file per target:
+the request-path classifiers, the Host and Origin allow-list, the private-host
+guard, credential redaction, `buildQueryString` and `diffJson`. Each target
+throws when an invariant breaks and judges the code against the oracles the
+seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
+replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a
+week and on manual dispatch, not on pull requests.
+
+Run one target locally for 30 seconds:
+
+```sh
+npm run fuzz -- request-path --seconds 30
+```
+
+`npm run fuzz:smoke` runs every target for 10 seconds each. Keep local runs
+short and leave long ones to CI.
+
+Jazzer.js can't instrument TypeScript directly (under tsx the code runs with no
+coverage feedback), so `scripts/fuzz.mjs` transpiles `fuzz/` and `src/` to
+plain ESM in `.fuzz-build/` first and instruments only `src/`. New inputs go to
+`.fuzz-corpus/<target>/`. The committed seeds in `fuzz/corpus/<target>/` and
+the dictionaries in `fuzz/dict/` are read but never written. A target reads its
+integer choices from the end of the input and its strings from the front.
+
+A crash, timeout or out-of-memory input is written to `.fuzz-artifacts/`. In
+CI it is the `fuzz-crash-<target>` artifact on the failed job. Replay it with:
+
+```sh
+npm run fuzz -- request-path --repro .fuzz-artifacts/request-path-crash-<hash>
+```
+
+If the input shows a bug in `src/`, add it as a regression test in `tests/`
+and fix the code. If the oracle in the target was wrong, fix the target. Either
+way, copy a small input that taught the fuzzer something into
+`fuzz/corpus/<target>/`.
+
 ## Commit messages
 
 Use Conventional Commits:
