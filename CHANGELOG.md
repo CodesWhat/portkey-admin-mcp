@@ -15,6 +15,10 @@ release until that reference and the release notes say so.
 
 - Each GitHub Release now carries the npm tarball and a CycloneDX SBOM of its production dependencies, both with GitHub artifact attestations (build provenance for the tarball, an SBOM attestation naming the tarball as subject). Verify with `gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp`. The npm publish and its `--provenance` are unchanged and don't wait on the new job.
 
+### Tests
+
+- Stryker mutation testing over the auth, security, HTTP app, credential redaction, limits and request path modules plus the base service. A weekly `Mutation` workflow (also manual dispatch) publishes the score and an HTML/JSON report. It doesn't run on pull requests and has no failing threshold yet.
+
 ## [0.16.16] - 2026-12-13
 
 Rate-limit settings now reject integers too large to represent exactly. More generated and mutation tests.

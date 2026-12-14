@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { z } from "zod";
 import { registerAnalyticsTools } from "../src/tools/analytics.tools.js";
 import { registerIntegrationsTools } from "../src/tools/integrations.tools.js";
 import { registerLabelsTools } from "../src/tools/labels.tools.js";
@@ -1508,5 +1509,449 @@ describe("integration model and workspace query callbacks", () => {
 				last_updated_at: "2026-01-02T00:00:00.000Z",
 			},
 		]);
+	});
+});
+
+describe("MCP server tool input schemas", () => {
+	function schemaFor(tool: string) {
+		const schemas = new Map<string, z.ZodType>();
+		registerMcpServersTools(
+			{
+				registerTool(
+					name: string,
+					config: { inputSchema: z.ZodRawShape },
+					_callback: unknown,
+				) {
+					schemas.set(name, z.object(config.inputSchema));
+					return {} as never;
+				},
+			} as never,
+			{ mcpServers: {} } as never,
+		);
+		const schema = schemas.get(tool);
+		assert.ok(schema, `expected ${tool} to be registered`);
+		return schema;
+	}
+	const accepts = (tool: string, input: unknown) =>
+		schemaFor(tool).safeParse(input).success;
+	const uuid = "123e4567-e89b-42d3-a456-426614174000";
+
+	it("bounds search and page sizes at their documented limits", () => {
+		assert.equal(
+			accepts("list_mcp_servers", { search: "a".repeat(255) }),
+			true,
+		);
+		assert.equal(
+			accepts("list_mcp_servers", { search: "a".repeat(256) }),
+			false,
+		);
+		for (const tool of [
+			"list_mcp_server_capabilities",
+			"list_mcp_server_user_access",
+			"list_mcp_server_connections",
+		]) {
+			assert.equal(accepts(tool, { id: "s", page_size: 500 }), true, tool);
+			assert.equal(accepts(tool, { id: "s", page_size: 501 }), false, tool);
+			assert.equal(accepts(tool, { id: "s", page_size: 0 }), false, tool);
+		}
+	});
+
+	it("limits capability types per tool and requires non-empty updates", () => {
+		for (const type of ["tool", "prompt", "resource", "resource_template"]) {
+			assert.equal(
+				accepts("list_mcp_server_capabilities", { id: "s", type }),
+				true,
+				type,
+			);
+		}
+		assert.equal(
+			accepts("list_mcp_server_capabilities", { id: "s", type: "other" }),
+			false,
+		);
+		const update = (capabilities: unknown) =>
+			accepts("update_mcp_server_capabilities", { id: "s", capabilities });
+		assert.equal(update([]), false);
+		for (const type of ["tool", "prompt", "resource"]) {
+			assert.equal(update([{ name: "n", type, enabled: true }]), true, type);
+		}
+		assert.equal(
+			update([{ name: "n", type: "resource_template", enabled: true }]),
+			false,
+		);
+		assert.equal(update([{ name: "n", type: "tool" }]), false);
+	});
+
+	it("validates user access updates and connection user ids", () => {
+		const access = (extra: Record<string, unknown>) =>
+			accepts("update_mcp_server_user_access", { id: "s", ...extra });
+		assert.equal(access({ users: [] }), false);
+		assert.equal(access({ users: [{ user_id: "u", enabled: true }] }), true);
+		assert.equal(access({ default_user_access: "allow" }), true);
+		assert.equal(access({ default_user_access: "deny" }), true);
+		assert.equal(access({ default_user_access: "block" }), false);
+		for (const tool of [
+			"list_mcp_server_connections",
+			"disconnect_mcp_server_connection",
+		]) {
+			assert.equal(accepts(tool, { id: "s", user_id: uuid }), true, tool);
+			assert.equal(accepts(tool, { id: "s", user_id: "user-1" }), false, tool);
+		}
+	});
+
+	it("requires the identifying fields", () => {
+		assert.equal(
+			accepts("create_mcp_server", { name: "n", mcp_integration_id: "i" }),
+			true,
+		);
+		assert.equal(
+			accepts("create_mcp_server", { mcp_integration_id: "i" }),
+			false,
+		);
+		assert.equal(accepts("create_mcp_server", { name: "n" }), false);
+		assert.equal(accepts("update_mcp_server", { id: "s" }), true);
+		assert.equal(accepts("update_mcp_server", { name: "n" }), false);
+	});
+});
+
+describe("MCP server tool outputs", () => {
+	it("rejects an empty access update naming the users field", async () => {
+		const callbacks = callbacksFor(registerMcpServersTools, "mcpServers", {
+			updateMcpServerUserAccess: async () => {
+				throw new Error("service must not be reached");
+			},
+		});
+		const update = callbacks.get("update_mcp_server_user_access");
+		assert.ok(update);
+		await assert.rejects(
+			() => update({ id: "server-1" }),
+			(error: unknown) => {
+				const issues = (error as z.ZodError).issues;
+				assert.equal(issues.length, 1);
+				assert.deepEqual(issues[0]?.path, ["users"]);
+				assert.equal(
+					issues[0]?.message,
+					"Provide users, default_user_access, or both",
+				);
+				return true;
+			},
+		);
+	});
+
+	it("never sends an empty access update to the service", async () => {
+		let calls = 0;
+		const callbacks = callbacksFor(registerMcpServersTools, "mcpServers", {
+			updateMcpServerUserAccess: async () => {
+				calls += 1;
+			},
+		});
+		const update = callbacks.get("update_mcp_server_user_access");
+		assert.ok(update);
+		await assert.rejects(() => update({ id: "server-1" }));
+		assert.equal(calls, 0);
+	});
+
+	it("redacts configuration values in listed servers and keeps the other fields", async () => {
+		const callbacks = callbacksFor(registerMcpServersTools, "mcpServers", {
+			listMcpServers: async () => ({
+				total: 7,
+				data: [
+					{
+						id: "server-1",
+						name: "With details",
+						slug: "with-details",
+						description: "Server description",
+						tags: { team: "support" },
+						mcp_integration_id: "integration-1",
+						mcp_integration_details: {
+							id: "integration-1",
+							slug: "integration-slug",
+							status: "active",
+							url: "https://mcp.example.com",
+							transport: "http",
+							auth_type: "headers",
+							configurations: { api_key: "secret-value-a" },
+						},
+						status: "active",
+						created_at: "2026-01-01T00:00:00.000Z",
+					},
+					{
+						id: "server-2",
+						name: "No configurations",
+						slug: "no-configurations",
+						mcp_integration_id: "integration-1",
+						mcp_integration_details: {
+							id: "integration-1",
+							slug: "integration-slug",
+							status: "active",
+							url: "https://mcp.example.com",
+							transport: "http",
+							auth_type: "none",
+						},
+						status: "archived",
+						created_at: "2026-01-02T00:00:00.000Z",
+					},
+					{
+						id: "server-3",
+						name: "Null details",
+						slug: "null-details",
+						mcp_integration_id: "integration-1",
+						mcp_integration_details: null,
+						status: "active",
+						created_at: "2026-01-03T00:00:00.000Z",
+					},
+					{
+						id: "server-4",
+						name: "Missing details",
+						slug: "missing-details",
+						mcp_integration_id: "integration-1",
+						status: "active",
+						created_at: "2026-01-04T00:00:00.000Z",
+					},
+				],
+			}),
+		});
+		const list = callbacks.get("list_mcp_servers");
+		assert.ok(list);
+		const result = await list({});
+		const payload = parseToolResult(result);
+		assert.ok(!JSON.stringify(payload).includes("secret-value-a"));
+		assert.equal(payload.total, 7);
+		const servers = payload.servers as Array<Record<string, unknown>>;
+		assert.equal(servers.length, 4);
+		assert.equal(servers[0]?.description, "Server description");
+		assert.deepEqual(servers[0]?.tags, { team: "support" });
+		assert.deepEqual(servers[0]?.mcp_integration_details, {
+			id: "integration-1",
+			slug: "integration-slug",
+			status: "active",
+			url: "https://mcp.example.com",
+			transport: "http",
+			auth_type: "headers",
+			configuration_keys: ["api_key"],
+		});
+		assert.deepEqual(servers[1]?.mcp_integration_details, {
+			id: "integration-1",
+			slug: "integration-slug",
+			status: "active",
+			url: "https://mcp.example.com",
+			transport: "http",
+			auth_type: "none",
+		});
+		assert.equal(servers[2]?.mcp_integration_details, null);
+		assert.equal("mcp_integration_details" in (servers[3] ?? {}), false);
+	});
+
+	it("reports the identifiers and names the caller supplied", async () => {
+		const received: unknown[] = [];
+		const callbacks = callbacksFor(registerMcpServersTools, "mcpServers", {
+			createMcpServer: async (params: unknown) => {
+				received.push(["create", params]);
+				return { id: "new-id", slug: "new-slug" };
+			},
+			updateMcpServer: async () => undefined,
+			deleteMcpServer: async () => undefined,
+		});
+		const create = callbacks.get("create_mcp_server");
+		const update = callbacks.get("update_mcp_server");
+		const remove = callbacks.get("delete_mcp_server");
+		assert.ok(create && update && remove);
+
+		const created = parseToolResult(
+			await create({
+				name: "Display name",
+				mcp_integration_id: "integration-1",
+				slug: "requested-slug",
+				tags: { team: "support" },
+			}),
+		);
+		assert.deepEqual(created, {
+			message: 'Successfully created MCP server "Display name"',
+			id: "new-id",
+			slug: "new-slug",
+		});
+		assert.deepEqual(received, [
+			[
+				"create",
+				{
+					name: "Display name",
+					mcp_integration_id: "integration-1",
+					slug: "requested-slug",
+					tags: { team: "support" },
+				},
+			],
+		]);
+		assert.deepEqual(
+			parseToolResult(await update({ id: "server-id", name: "Other name" })),
+			{
+				message: 'Successfully updated MCP server "server-id"',
+				success: true,
+			},
+		);
+		assert.deepEqual(parseToolResult(await remove({ id: "server-id" })), {
+			message: 'Successfully deleted MCP server "server-id"',
+			success: true,
+		});
+	});
+
+	it("passes through a failed connectivity test without extra fields", async () => {
+		const callbacks = callbacksFor(registerMcpServersTools, "mcpServers", {
+			testMcpServer: async () => ({
+				success: false,
+				server_name: "Support MCP",
+				url: "https://mcp.example.com",
+				status_code: 503,
+				response_time_ms: 12,
+				error: "upstream unavailable",
+				raw_headers: { authorization: "Bearer should-not-leak" },
+			}),
+		});
+		const test = callbacks.get("test_mcp_server");
+		assert.ok(test);
+		assert.deepEqual(parseToolResult(await test({ id: "server-1" })), {
+			success: false,
+			server_name: "Support MCP",
+			url: "https://mcp.example.com",
+			status_code: 503,
+			response_time_ms: 12,
+			error: "upstream unavailable",
+		});
+	});
+
+	it("returns connection pages and the disconnect result", async () => {
+		const calls: unknown[] = [];
+		const callbacks = callbacksFor(registerMcpServersTools, "mcpServers", {
+			listMcpServerConnections: async (id: string, params: unknown) => {
+				calls.push(["list", id, params]);
+				return { total: 5, has_more: true, data: [{ user_id: "user-9" }] };
+			},
+			disconnectMcpServerConnection: async (id: string, params: unknown) => {
+				calls.push(["disconnect", id, params]);
+				return { success: true };
+			},
+		});
+		const list = callbacks.get("list_mcp_server_connections");
+		const disconnect = callbacks.get("disconnect_mcp_server_connection");
+		assert.ok(list && disconnect);
+
+		assert.deepEqual(
+			parseToolResult(
+				await list({
+					id: "server-1",
+					user_id: "user-1",
+					workspace_id: "workspace-1",
+					current_page: 2,
+					page_size: 50,
+				}),
+			),
+			{ total: 5, has_more: true, connections: [{ user_id: "user-9" }] },
+		);
+		assert.deepEqual(
+			parseToolResult(
+				await disconnect({
+					id: "server-slug",
+					user_id: "user-1",
+					workspace_id: "workspace-1",
+				}),
+			),
+			{
+				message: 'Disconnected MCP server connection for "server-slug"',
+				success: true,
+			},
+		);
+		assert.deepEqual(calls, [
+			[
+				"list",
+				"server-1",
+				{
+					user_id: "user-1",
+					workspace_id: "workspace-1",
+					current_page: 2,
+					page_size: 50,
+				},
+			],
+			[
+				"disconnect",
+				"server-slug",
+				{ user_id: "user-1", workspace_id: "workspace-1" },
+			],
+		]);
+	});
+
+	it("forwards distinct page numbers and sizes for capability and access lists", async () => {
+		const calls: unknown[] = [];
+		const callbacks = callbacksFor(registerMcpServersTools, "mcpServers", {
+			listMcpServerCapabilities: async (id: string, params: unknown) => {
+				calls.push(["capabilities", id, params]);
+				return { total: 0, has_more: false, data: [] };
+			},
+			listMcpServerUserAccess: async (id: string, params: unknown) => {
+				calls.push(["user-access", id, params]);
+				return {
+					default_user_access: "allow",
+					total: 9,
+					has_more: false,
+					data: [
+						{
+							user_id: "user-1",
+							first_name: "Ada",
+							last_name: "Lovelace",
+							enabled: true,
+							has_override: false,
+							connection_status: "connected",
+						},
+					],
+				};
+			},
+			updateMcpServerCapabilities: async () => undefined,
+			updateMcpServerUserAccess: async () => undefined,
+		});
+		await callbacks.get("list_mcp_server_capabilities")?.({
+			id: "server-1",
+			current_page: 2,
+			page_size: 50,
+			type: "tool",
+		});
+		const access = parseToolResult(
+			await callbacks.get("list_mcp_server_user_access")?.({
+				id: "server-1",
+				current_page: 3,
+				page_size: 25,
+				search: "ada",
+			}),
+		);
+		assert.equal(access.total, 9);
+		assert.deepEqual(calls, [
+			[
+				"capabilities",
+				"server-1",
+				{ current_page: 2, page_size: 50, type: "tool" },
+			],
+			[
+				"user-access",
+				"server-1",
+				{ current_page: 3, page_size: 25, search: "ada" },
+			],
+		]);
+
+		const capabilities = parseToolResult(
+			await callbacks.get("update_mcp_server_capabilities")?.({
+				id: "server-slug",
+				capabilities: [{ name: "search", type: "tool", enabled: true }],
+			}),
+		);
+		const users = parseToolResult(
+			await callbacks.get("update_mcp_server_user_access")?.({
+				id: "server-slug",
+				default_user_access: "deny",
+			}),
+		);
+		assert.equal(
+			capabilities.message,
+			'Successfully updated capabilities for MCP server "server-slug"',
+		);
+		assert.equal(
+			users.message,
+			'Successfully updated user access for MCP server "server-slug"',
+		);
 	});
 });
