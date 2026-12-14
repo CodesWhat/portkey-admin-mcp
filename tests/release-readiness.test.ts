@@ -219,6 +219,45 @@ test("every publishing job uses the protected release environment", () => {
 	assert.doesNotMatch(releaseGuide, /Prevent self-review/i);
 });
 
+test("release assets get an SBOM and attestations without gating the npm publish", () => {
+	const workflowSource = readFileSync(
+		`${root}.github/workflows/release.yml`,
+		"utf8",
+	);
+	const jobBlock = (name: string): string => {
+		const match = workflowSource.match(
+			new RegExp(
+				`^ {2}${name}:\\n[\\s\\S]*?(?=^ {2}[a-z][\\w-]*:\\n|(?![\\s\\S]))`,
+				"m",
+			),
+		);
+		assert.ok(match, `release.yml must define the ${name} job`);
+		return match[0];
+	};
+	const attestJob = jobBlock("attest-release-assets");
+	const publishJob = jobBlock("publish-npm");
+
+	assert.match(workflowSource, /node scripts\/generate-sbom\.mjs "\$sbom"/);
+	assert.match(
+		attestJob,
+		/needs: \[release-ref, github-release, package-npm\]/,
+	);
+	assert.match(
+		attestJob,
+		/permissions:\n\s+contents: write.*\n\s+id-token: write.*\n\s+attestations: write.*\n/,
+	);
+	assert.match(attestJob, /actions\/attest-build-provenance@[0-9a-f]{40}/);
+	assert.match(attestJob, /actions\/attest@[0-9a-f]{40}/);
+	assert.match(attestJob, /sbom-path:/);
+	assert.match(attestJob, /gh release upload .* --clobber/);
+	assert.doesNotMatch(
+		publishJob,
+		/attest-release-assets/,
+		"publish-npm must not wait on the attestation job",
+	);
+	assert.match(publishJob, /--provenance/);
+});
+
 test("the npm artifact includes every local document linked from README", () => {
 	const packageJson = readJson("package.json");
 	const files = packageJson.files as string[];

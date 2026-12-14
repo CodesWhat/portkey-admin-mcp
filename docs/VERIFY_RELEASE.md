@@ -34,6 +34,25 @@ The npm provenance attestation connects the registry package to the GitHub
 Actions build identity. It does not claim that separately generated GitHub
 Release source archives are byte-for-byte identical to the npm tarball.
 
+## Verify release assets
+
+Each GitHub Release carries the npm tarball
+(`portkey-admin-mcp-<version>.tgz`) and a CycloneDX SBOM of its production
+dependencies (`portkey-admin-mcp-<version>.cdx.json`). Both have GitHub
+artifact attestations. Download the assets, then verify them with the GitHub
+CLI:
+
+```bash
+gh release download v<version> --repo CodesWhat/portkey-admin-mcp --pattern 'portkey-admin-mcp-*'
+gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp
+gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp --predicate-type https://cyclonedx.org/bom
+```
+
+The first verify checks the SLSA build provenance. The second checks the SBOM
+attestation, which names the tarball as its subject, so verify the `.tgz` and
+not the `.cdx.json`. Releases published before the attestations were added
+have neither asset.
+
 ## Verify project metadata
 
 Confirm that the selected version agrees across these public records:
