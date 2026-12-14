@@ -50,6 +50,7 @@ jobs:
             node scripts/mutation-summary.mjs "$report" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "No mutation report was written." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
 
       - name: Upload mutation report

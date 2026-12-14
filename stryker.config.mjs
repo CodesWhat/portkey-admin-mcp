@@ -42,6 +42,11 @@ export default {
 		"src/lib/path-segment.ts",
 		"src/services/base.service.ts",
 	],
+	// Known gap: tests/http-server.test.ts runs src/server.ts in a child
+	// process without Stryker's hook, so no mutant is ever active there and
+	// that suite can't kill mutants under any coverage mode. http-app.ts is
+	// exercised in-process by http-app-guards and http-edge-runtime, which do
+	// count. Activating mutants in spawned children is tracked on the roadmap.
 	coverageAnalysis: "perTest",
 	ignoreStatic: true,
 	incremental: false,
