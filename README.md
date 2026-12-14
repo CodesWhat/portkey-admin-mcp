@@ -247,7 +247,7 @@ credentials, and Providers manage workspace provider configurations.
 
 ### Prompts
 
-The server also publishes MCP prompts that clients can offer as slash commands or templates. Each runbook renders a step-by-step plan that uses only tools from this server, and tells the agent to stay within the tool domains the server is configured with.
+The server also publishes MCP prompts that clients can offer as slash commands or templates. Each runbook renders a step-by-step plan that uses only tools from this server, and tells the agent to stay within the tool domains the server is configured with. A runbook is listed only when every tool it names is registered, so `PORTKEY_READ_ONLY=true` hides `rotate_api_key_runbook` (it calls `rotate_api_key`), and a `PORTKEY_TOOL_DOMAINS` subset hides each runbook that needs a tool outside it. `time_range` takes one line of plain text up to 80 characters, with no control, line-separator or invisible format characters.
 
 | Prompt                        | Arguments                                                  | What it does                                                                                                                  |
 | ----------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |

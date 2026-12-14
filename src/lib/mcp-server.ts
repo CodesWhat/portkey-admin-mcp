@@ -252,6 +252,25 @@ export function logReadOnlyMode(): void {
 }
 
 /**
+ * Wrap `server` so every tool that reaches `registerTool` is added to `names`.
+ * Tool filters run inside registerAllTools before it calls registerTool, so the
+ * set holds exactly the tools tools/list will return.
+ */
+function recordRegisteredTools(
+	server: McpServer,
+	names: Set<string>,
+): McpServer {
+	const registerTool = server.registerTool.bind(server);
+	const recording = Object.create(server) as McpServer;
+	recording.registerTool = ((name: string, ...rest: unknown[]) => {
+		const registered = Reflect.apply(registerTool, server, [name, ...rest]);
+		names.add(name);
+		return registered;
+	}) as McpServer["registerTool"];
+	return recording;
+}
+
+/**
  * Result of creating an MCP server
  */
 export interface McpServerResult {
@@ -310,13 +329,16 @@ export function createMcpServer(
 	);
 
 	registerServerPromptsAndResources(server);
-	registerRunbookPrompts(server);
 
-	// Register all Admin API tools
-	registerAllTools(server, service, {
+	// Register all Admin API tools, recording which ones survive the domain and
+	// read-only filters (and any name filter later added to registerAllTools),
+	// because a runbook is only offered when every tool it names is registered.
+	const registeredTools = new Set<string>();
+	registerAllTools(recordRegisteredTools(server, registeredTools), service, {
 		domains: resolveToolDomains(options.toolDomains),
 		readOnly,
 	});
+	registerRunbookPrompts(server, registeredTools);
 
 	return {
 		server,

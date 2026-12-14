@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { createMcpServer } from "../src/lib/mcp-server.js";
+import {
+	type CreateMcpServerOptions,
+	createMcpServer,
+} from "../src/lib/mcp-server.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -27,11 +30,13 @@ afterEach(() => {
 
 async function withConnectedServer(
 	run: (client: Client) => Promise<void>,
+	options: CreateMcpServerOptions = {},
 ): Promise<void> {
 	delete process.env.PORTKEY_TOOL_DOMAINS;
 	delete process.env.MCP_TOOL_DOMAINS;
+	delete process.env.PORTKEY_READ_ONLY;
 	process.env.PORTKEY_API_KEY = "test-dummy-key";
-	const { server } = createMcpServer();
+	const { server } = createMcpServer(options);
 	const client = new Client({ name: "runbook-test-client", version: "1.0.0" });
 	const [clientTransport, serverTransport] =
 		InMemoryTransport.createLinkedPair();
@@ -245,6 +250,33 @@ describe("runbook prompts", () => {
 			});
 			assert.ok(accepted.includes("x".repeat(80)));
 		});
+	});
+
+	it("lists a runbook only when every tool it calls is registered", async () => {
+		const listed = async (options: CreateMcpServerOptions) => {
+			let names: string[] = [];
+			await withConnectedServer(async (client) => {
+				names = (await client.listPrompts()).prompts
+					.map((prompt) => prompt.name)
+					.filter((name) => name.endsWith("_runbook"));
+			}, options);
+			return names.sort();
+		};
+
+		// Read-only mode drops rotate_api_key, so the rotation runbook goes with it.
+		assert.deepEqual(await listed({ readOnly: true }), [
+			"audit_workspace_runbook",
+			"investigate_errors_runbook",
+		]);
+		assert.deepEqual(await listed({}), [...RUNBOOKS].sort());
+
+		// A domain subset hides every runbook that needs a tool outside it.
+		assert.deepEqual(
+			await listed({ toolDomains: ["keys", "analytics", "workspaces"] }),
+			["rotate_api_key_runbook"],
+		);
+		assert.deepEqual(await listed({ toolDomains: ["keys"] }), []);
+		assert.deepEqual(await listed({ toolDomains: ["prompts"] }), []);
 	});
 
 	it("only mentions tools that exist in the registry", async () => {

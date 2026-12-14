@@ -3,7 +3,11 @@
  *
  * Each prompt renders a single user message that walks an agent through a fixed
  * sequence of existing MCP tools. Every tool name written here must exist in the
- * tool registry; tests/prompts-runbooks.test.ts enforces that.
+ * tool registry, and each runbook lists the tools its text can name in `tools`.
+ * A runbook is only registered when every one of them is registered on the
+ * server, so a read-only, domain-limited or name-filtered server never offers a
+ * walkthrough it can't finish. tests/prompts-runbooks.test.ts and
+ * tests/property-runbooks.test.ts enforce both.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -42,10 +46,44 @@ const filterValue = z
 	.max(100)
 	.regex(/^[A-Za-z0-9._:/-]+$/, "must be a plain provider or model name");
 
-function renderRotateApiKeyRunbook(args: {
-	api_key_id: string;
-	workspace_id?: string | undefined;
-}): string {
+const rotateApiKeyArgs = z.object({
+	api_key_id: z
+		.string()
+		.uuid()
+		.describe("UUID of the Portkey API key to rotate"),
+	workspace_id: idOrSlug
+		.optional()
+		.describe("Optional workspace UUID or slug the key belongs to"),
+});
+
+const auditWorkspaceArgs = z.object({
+	workspace_id: idOrSlug.describe("Workspace UUID or slug to audit"),
+});
+
+/** Longest time_range the investigation runbook accepts, in UTF-16 code units. */
+export const TIME_RANGE_MAX_LENGTH = 80;
+
+const investigateErrorsArgs = z.object({
+	time_range: singleLine
+		.max(TIME_RANGE_MAX_LENGTH)
+		.optional()
+		.describe(
+			"Optional time range, such as 'last 6 hours' or two ISO 8601 timestamps; defaults to the last 24 hours",
+		),
+	workspace_id: idOrSlug
+		.optional()
+		.describe("Optional workspace UUID or slug to scope the analysis"),
+	provider: filterValue
+		.optional()
+		.describe("Optional provider to focus on, such as openai"),
+	model: filterValue
+		.optional()
+		.describe("Optional model to focus on, such as gpt-4o"),
+});
+
+function renderRotateApiKeyRunbook(
+	args: z.output<typeof rotateApiKeyArgs>,
+): string {
 	const { api_key_id, workspace_id } = args;
 	return [
 		`Run the API key rotation runbook for API key ${api_key_id}.`,
@@ -74,7 +112,9 @@ function renderRotateApiKeyRunbook(args: {
 		.join("\n");
 }
 
-function renderAuditWorkspaceRunbook(args: { workspace_id: string }): string {
+function renderAuditWorkspaceRunbook(
+	args: z.output<typeof auditWorkspaceArgs>,
+): string {
 	const { workspace_id } = args;
 	return [
 		`Run the read-only workspace audit runbook for workspace ${workspace_id}.`,
@@ -102,12 +142,9 @@ function renderAuditWorkspaceRunbook(args: { workspace_id: string }): string {
 	].join("\n");
 }
 
-function renderInvestigateErrorsRunbook(args: {
-	time_range?: string | undefined;
-	workspace_id?: string | undefined;
-	provider?: string | undefined;
-	model?: string | undefined;
-}): string {
+function renderInvestigateErrorsRunbook(
+	args: z.output<typeof investigateErrorsArgs>,
+): string {
 	const { time_range, workspace_id, provider, model } = args;
 	const providerModel =
 		provider && model ? `${provider}__${model}` : (provider ?? model);
@@ -143,90 +180,130 @@ function renderInvestigateErrorsRunbook(args: {
 		.join("\n");
 }
 
-export function registerRunbookPrompts(server: McpServer): void {
-	server.registerPrompt(
-		"rotate_api_key_runbook",
-		{
-			title: "Rotate API Key Runbook",
-			description:
-				"Walk through rotating one Portkey API key: confirm it, check usage, rotate, verify, and hand off consumer updates.",
-			argsSchema: z.object({
-				api_key_id: z
-					.string()
-					.uuid()
-					.describe("UUID of the Portkey API key to rotate"),
-				workspace_id: idOrSlug
-					.optional()
-					.describe("Optional workspace UUID or slug the key belongs to"),
-			}),
-		},
-		async (args) => ({
-			description: "Rotate a Portkey API key safely",
-			messages: [
-				{
-					role: "user",
-					content: { type: "text", text: renderRotateApiKeyRunbook(args) },
-				},
-			],
-		}),
-	);
+export interface RunbookDefinition {
+	name: string;
+	title: string;
+	description: string;
+	/** Description of the rendered prompt result. */
+	resultDescription: string;
+	/**
+	 * Every tool the rendered text can name, across all argument combinations.
+	 * The runbook is only registered when all of them are registered.
+	 */
+	tools: readonly string[];
+	argsSchema: z.ZodObject<z.ZodRawShape>;
+	/** Parse the raw arguments with `argsSchema`, then render the prompt text. */
+	render: (rawArgs: unknown) => string;
+}
 
-	server.registerPrompt(
-		"audit_workspace_runbook",
-		{
-			title: "Audit Workspace Runbook",
-			description:
-				"Read-only audit of one Portkey workspace: members, keys, limits, configs, guardrails and audit logs, ending in a findings report.",
-			argsSchema: z.object({
-				workspace_id: idOrSlug.describe("Workspace UUID or slug to audit"),
-			}),
-		},
-		async (args) => ({
-			description: "Audit a Portkey workspace without changing it",
-			messages: [
-				{
-					role: "user",
-					content: { type: "text", text: renderAuditWorkspaceRunbook(args) },
-				},
-			],
-		}),
-	);
+function defineRunbook<Schema extends z.ZodObject<z.ZodRawShape>>(definition: {
+	name: string;
+	title: string;
+	description: string;
+	resultDescription: string;
+	tools: readonly string[];
+	argsSchema: Schema;
+	render: (args: z.output<Schema>) => string;
+}): RunbookDefinition {
+	const { render, ...rest } = definition;
+	return {
+		...rest,
+		render: (rawArgs) => render(definition.argsSchema.parse(rawArgs)),
+	};
+}
 
-	server.registerPrompt(
-		"investigate_errors_runbook",
-		{
-			title: "Investigate Errors Runbook",
-			description:
-				"Investigate a rise in gateway errors: error rate, status codes and stacks, then localise by provider and model and summarise causes.",
-			argsSchema: z.object({
-				time_range: singleLine
-					.max(80)
-					.optional()
-					.describe(
-						"Optional time range, such as 'last 6 hours' or two ISO 8601 timestamps; defaults to the last 24 hours",
-					),
-				workspace_id: idOrSlug
-					.optional()
-					.describe("Optional workspace UUID or slug to scope the analysis"),
-				provider: filterValue
-					.optional()
-					.describe("Optional provider to focus on, such as openai"),
-				model: filterValue
-					.optional()
-					.describe("Optional model to focus on, such as gpt-4o"),
-			}),
-		},
-		async (args) => ({
-			description: "Investigate Portkey gateway errors",
-			messages: [
-				{
-					role: "user",
-					content: {
-						type: "text",
-						text: renderInvestigateErrorsRunbook(args),
+export const RUNBOOKS: readonly RunbookDefinition[] = [
+	defineRunbook({
+		name: "rotate_api_key_runbook",
+		title: "Rotate API Key Runbook",
+		description:
+			"Walk through rotating one Portkey API key: confirm it, check usage, rotate, verify, and hand off consumer updates.",
+		resultDescription: "Rotate a Portkey API key safely",
+		tools: [
+			"get_api_key",
+			"get_request_analytics",
+			"get_user_requests_analytics",
+			"get_workspace",
+			"rotate_api_key",
+		],
+		argsSchema: rotateApiKeyArgs,
+		render: renderRotateApiKeyRunbook,
+	}),
+	defineRunbook({
+		name: "audit_workspace_runbook",
+		title: "Audit Workspace Runbook",
+		description:
+			"Read-only audit of one Portkey workspace: members, keys, limits, configs, guardrails and audit logs, ending in a findings report.",
+		resultDescription: "Audit a Portkey workspace without changing it",
+		tools: [
+			"get_workspace",
+			"list_api_keys",
+			"list_audit_logs",
+			"list_configs",
+			"list_guardrails",
+			"list_rate_limits",
+			"list_usage_limits",
+			"list_virtual_keys",
+			"list_workspace_members",
+		],
+		argsSchema: auditWorkspaceArgs,
+		render: renderAuditWorkspaceRunbook,
+	}),
+	defineRunbook({
+		name: "investigate_errors_runbook",
+		title: "Investigate Errors Runbook",
+		description:
+			"Investigate a rise in gateway errors: error rate, status codes and stacks, then localise by provider and model and summarise causes.",
+		resultDescription: "Investigate Portkey gateway errors",
+		tools: [
+			"get_analytics_group_models",
+			"get_analytics_group_providers",
+			"get_error_rate_analytics",
+			"get_error_stacks_analytics",
+			"get_error_status_codes_analytics",
+			"get_log",
+			"get_workspace",
+		],
+		argsSchema: investigateErrorsArgs,
+		render: renderInvestigateErrorsRunbook,
+	}),
+];
+
+/** The runbooks whose tools are all in `availableTools`. */
+export function availableRunbooks(
+	availableTools: ReadonlySet<string>,
+): RunbookDefinition[] {
+	return RUNBOOKS.filter((runbook) =>
+		runbook.tools.every((tool) => availableTools.has(tool)),
+	);
+}
+
+/**
+ * Register each runbook whose tools are all in `availableTools`, the names of
+ * the tools actually registered on the server after the domain, read-only and
+ * name filters. Call it after the tools are registered.
+ */
+export function registerRunbookPrompts(
+	server: McpServer,
+	availableTools: ReadonlySet<string>,
+): void {
+	for (const runbook of availableRunbooks(availableTools)) {
+		server.registerPrompt(
+			runbook.name,
+			{
+				title: runbook.title,
+				description: runbook.description,
+				argsSchema: runbook.argsSchema,
+			},
+			async (args) => ({
+				description: runbook.resultDescription,
+				messages: [
+					{
+						role: "user",
+						content: { type: "text", text: runbook.render(args) },
 					},
-				},
-			],
-		}),
-	);
+				],
+			}),
+		);
+	}
 }
