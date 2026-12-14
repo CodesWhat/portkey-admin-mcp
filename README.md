@@ -332,8 +332,10 @@ curl https://mcp.example.com/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-- The value must be 1 to 512 printable ASCII characters with no whitespace or
+- The value must be 16 to 512 printable ASCII characters with no whitespace or
   control characters. Anything else gets a 400 and the value is never echoed.
+  The 16-character floor is there because the key is scrubbed from results by
+  exact match, and a very short value would mangle every response.
 - No header means the server falls back to `PORTKEY_API_KEY`. If that isn't set
   either, the request gets a 401 JSON-RPC error saying a key is required. With
   the flag on, `PORTKEY_API_KEY` is optional at startup.
@@ -341,7 +343,12 @@ curl https://mcp.example.com/mcp \
 - Each request with a caller key gets its own service for that key, built for
   that request only. The key is never cached, logged, or returned in a tool
   result, an error message, or a status page. An upstream error body that
-  echoes it is masked before it reaches a log or a result.
+  echoes it is masked before it reaches a log or a result. In a result it is
+  masked in the payload only (`structuredContent` values and property names,
+  the text block built from them, and error message text), so the MCP envelope
+  fields such as `content[].type` and `isError` are never rewritten. If two
+  property names mask to the same text, the later ones get a `#2`, `#3`
+  suffix so no value is lost.
 - The caller key is the caller's Portkey credential. It doesn't replace the
   server's own `MCP_AUTH_MODE` auth, which still gates the endpoint, and rate
   limits still key on client IP or auth identity.

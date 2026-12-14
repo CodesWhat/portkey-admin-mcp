@@ -504,7 +504,7 @@ function createMcpRequestHandler(
 				respondJsonRpcClientError(
 					res,
 					400,
-					`Invalid ${CALLER_KEY_HEADER} header. Send 1 to 512 printable ASCII characters with no spaces.`,
+					`Invalid ${CALLER_KEY_HEADER} header. Send 16 to 512 printable ASCII characters with no spaces.`,
 				);
 				return;
 			}
