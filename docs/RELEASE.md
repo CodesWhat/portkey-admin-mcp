@@ -88,8 +88,23 @@ Everything after the merge is automatic:
     the workflow; only then does the job install with lifecycle scripts disabled,
     build without OIDC permission, install that exact tarball into a fresh prefix
     with lifecycle scripts disabled, verify both executable links, initialize
-    stdio, start the HTTP binary on loopback, and upload a one-day artifact.
+    stdio, start the HTTP binary on loopback, and upload a 14-day artifact.
     Existing-version backfills skip dependency execution and packaging entirely.
+    After the smoke test it also writes a CycloneDX SBOM of the production
+    dependency tree (`scripts/generate-sbom.mjs`, which wraps `npm sbom` and
+    drops dev-only packages) and uploads it as a separate 14-day artifact.
+  - **`attest-release-assets`** runs beside `publish-npm`, after `package-npm`
+    and `github-release`, and is skipped when the version is already on npm.
+    It creates GitHub artifact attestations for the tarball (build provenance)
+    and for the tarball's SBOM, then attaches
+    `portkey-admin-mcp-<version>.tgz` and `portkey-admin-mcp-<version>.cdx.json`
+    to the GitHub Release with `gh release upload --clobber`, so a rerun
+    replaces the assets instead of failing on them. `publish-npm` does not wait
+    for it and its `--provenance` publish is unchanged, so an attestation
+    outage never blocks the npm release. If this job fails, use "Re-run failed
+    jobs" within 14 days, while the `npm-package` and `release-sbom` artifacts
+    are retained; a full re-run sees the version on npm and skips it. See
+    [Verify a Published Release](./VERIFY_RELEASE.md#verify-release-assets).
   - **`publish-npm`** downloads and verifies that tarball, then publishes it via
     OIDC trusted publishing with provenance and lifecycle scripts disabled. No
     checkout, dependency install, long-lived npm token, or build step occurs in

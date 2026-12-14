@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Security
+
+- Each GitHub Release now carries the npm tarball and a CycloneDX SBOM of its production dependencies, both with GitHub artifact attestations (build provenance for the tarball, an SBOM attestation naming the tarball as subject). Verify with `gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp`. The npm publish and its `--provenance` are unchanged and don't wait on the new job.
+
 ### Fixed
 
 - An upstream error body with an empty `message` string produced a blank error. `parseErrorResponse` now falls back to the HTTP status text, as it does for a missing message.

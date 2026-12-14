@@ -30,6 +30,17 @@ Counts belong only in generated or release-specific records. `README.md`,
 `ENDPOINTS.md`, and `lhm.plugin.json` are regenerated or verified from the
 runtime catalog before release.
 
+### GitHub Release assets
+
+The release workflow attaches the npm tarball and a CycloneDX SBOM
+(`portkey-admin-mcp-<version>.tgz` and `.cdx.json`) to each GitHub Release, and
+creates a build-provenance attestation for the tarball and an SBOM attestation
+with the tarball as its subject. The npm package keeps its own `--provenance`.
+Verify with `gh attestation verify portkey-admin-mcp-<version>.tgz --repo
+CodesWhat/portkey-admin-mcp`; add `--predicate-type
+https://cyclonedx.org/bom` for the SBOM. Steps are in
+[VERIFY_RELEASE.md](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/docs/VERIFY_RELEASE.md#verify-release-assets).
+
 ### 0.16.16 publication checks, 2026-12-13
 
 - GitHub [v0.16.16](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.16.16)
