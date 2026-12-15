@@ -28,7 +28,9 @@ const { redactCredentials } = await import(
 const { createHttpAppRuntime } = await import("../src/lib/http-app.js");
 const { Logger } = await import("../src/lib/logger.js");
 const { createMcpServer } = await import("../src/lib/mcp-server.js");
-const { redactResultValues } = await import("../src/lib/redact-values.js");
+const { redactResultValues, redactStringValues } = await import(
+	"../src/lib/redact-values.js"
+);
 const { resetSecurityStateForTest } = await import("../src/lib/security.js");
 const { getSharedPortkeyService } = await import("../src/services/index.js");
 const { registerAllTools } = await import("../src/tools/index.js");
@@ -1566,6 +1568,33 @@ describe("redaction of tool results", { concurrency: false }, () => {
 		assert.equal(failed.isError, true);
 		assert.ok(!JSON.stringify(failed).includes(lowerHex));
 		assert.match(JSON.stringify(failed), /api_key=\[REDACTED\]/);
+	});
+
+	it("scrubs a key echoed with mixed-case percent escapes in one string", async () => {
+		const secret = "caller+key/ABCD=EFGH~1234";
+		// %2B stays uppercase while %2f and %3d go lowercase: neither the
+		// all-uppercase nor the all-lowercase spelling matches this echo.
+		const mixed = "caller%2Bkey%2fABCD%3dEFGH~1234";
+		assert.notEqual(mixed, encodeURIComponent(secret));
+
+		const ok = await redactingTool([secret], {
+			echoed: `https://api.example.com/v1/x?api_key=${mixed}&page=1`,
+			twice: `${mixed} and ${mixed}`,
+			[mixed]: "named",
+		})({ id: "e" }, {});
+		const okText = JSON.stringify(ok);
+		assert.ok(!okText.includes(mixed), okText);
+		assert.deepEqual((ok.structuredContent as { data: unknown }).data, {
+			echoed: "https://api.example.com/v1/x?api_key=[REDACTED]&page=1",
+			twice: "[REDACTED] and [REDACTED]",
+			"[REDACTED]": "named",
+		});
+
+		// Text that only looks like an escape, and other hex, is left alone.
+		assert.equal(
+			redactStringValues("%zz %2 100%25 %2b", [secret]),
+			"%zz %2 100%25 %2b",
+		);
 	});
 
 	it("leaves a key alone that has no percent-encoded spelling of its own", () => {

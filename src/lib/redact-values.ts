@@ -17,39 +17,65 @@ export const REDACTED_VALUE = "[REDACTED]";
 
 /**
  * Every spelling to remove, in the order they are removed: for each value, its
- * JSON-escaped spelling, its percent-encoded spelling (in uppercase and, when
- * that differs, lowercase hex), then the value itself.
+ * JSON-escaped spelling, its percent-encoded spelling (matched whatever the
+ * case of each hex escape), then the value itself.
  * Built once per redaction call so a walk over a large result doesn't rebuild
  * them for every string and property name.
  */
-type Needles = readonly string[];
+interface Needle {
+	readonly text: string;
+	/** Set for a percent-encoded spelling, whose escapes match in any hex case. */
+	readonly pattern?: RegExp;
+}
+type Needles = readonly Needle[];
 
 function prepareNeedles(values: readonly string[]): Needles {
-	const needles: string[] = [];
+	const needles: Needle[] = [];
 	for (const value of values) {
 		// The JSON-escaped spelling first: the envelope text is JSON inside a
 		// string, so a value holding a quote or backslash appears escaped there.
 		const escaped = JSON.stringify(value).slice(1, -1);
 		if (escaped !== value) {
-			needles.push(escaped);
+			needles.push({ text: escaped });
 		}
 		// The percent-encoded spelling, as an upstream echoes it back in a URL or
-		// a query string.
+		// a query string. Some upstreams and proxies echo escapes in lowercase
+		// hex (%2b for %2B) or mix the two in one string, so each escape matches
+		// in either case.
 		const encoded = encodeURIComponent(value);
 		if (encoded !== value) {
-			needles.push(encoded);
-			// Some upstreams and proxies echo the same escapes in lowercase hex
-			// (%2b for %2B), which an exact match on the uppercase form misses.
-			const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, (hex) =>
-				hex.toLowerCase(),
-			);
-			if (lowerHex !== encoded) {
-				needles.push(lowerHex);
-			}
+			needles.push({ text: encoded, pattern: percentEncodedPattern(encoded) });
 		}
-		needles.push(value);
+		needles.push({ text: value });
 	}
 	return needles;
+}
+
+/**
+ * A pattern that matches a percent-encoded spelling with each escape's hex
+ * letters in either case, and everything else exactly. Only literals and
+ * two-letter classes, so matching it can't backtrack badly, and one pass over
+ * the text finds every occurrence however the escapes are mixed.
+ */
+function percentEncodedPattern(encoded: string): RegExp {
+	let source = "";
+	for (let index = 0; index < encoded.length; index += 1) {
+		const char = encoded[index] as string;
+		if (char === "%") {
+			source += `%${hexClass(encoded[index + 1])}${hexClass(encoded[index + 2])}`;
+			index += 2;
+		} else {
+			source += char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		}
+	}
+	return new RegExp(source, "g");
+}
+
+function hexClass(digit: string | undefined): string {
+	const char = digit as string;
+	const lower = char.toLowerCase();
+	const upper = char.toUpperCase();
+	return lower === upper ? char : `[${lower}${upper}]`;
 }
 
 /**
@@ -61,8 +87,12 @@ function prepareNeedles(values: readonly string[]): Needles {
 function scrubText(text: string, needles: Needles): string {
 	let redacted = text;
 	for (const needle of needles) {
-		if (redacted.includes(needle)) {
-			redacted = redacted.split(needle).join(REDACTED_VALUE);
+		if (needle.pattern) {
+			if (redacted.includes("%")) {
+				redacted = redacted.replace(needle.pattern, REDACTED_VALUE);
+			}
+		} else if (redacted.includes(needle.text)) {
+			redacted = redacted.split(needle.text).join(REDACTED_VALUE);
 		}
 	}
 	return redacted;

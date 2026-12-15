@@ -1889,3 +1889,117 @@ describe("SR4 config header arrays", () => {
 		assert.deepEqual(result["x-portkey-config"], [masked, [masked]]);
 	});
 });
+
+describe("SR4 leftovers", () => {
+	it("masks a malformed inline config behind zero-width characters", () => {
+		const truncated = '{"provider":"openai","api_key":"sk-ZW-SECRET-1';
+		const zeroWidth = [
+			String.fromCharCode(0x200b),
+			String.fromCharCode(0x200c),
+			String.fromCharCode(0x200d),
+			String.fromCharCode(0x2060),
+			String.fromCharCode(0xfeff),
+		];
+		for (const char of zeroWidth) {
+			for (const raw of [
+				`${char}${truncated}`,
+				` ${char}${char}\n${truncated}`,
+				`${char}[${truncated.slice(1)}`,
+			]) {
+				const result = redactCredentialHeaders({
+					"x-portkey-config": raw,
+				}) as Record<string, string>;
+				assert.equal(result["x-portkey-config"], MASK, JSON.stringify(raw));
+			}
+		}
+		// A prefix that isn't whitespace or zero-width is no inline config, and
+		// ordinary slugs stay readable.
+		for (const id of [
+			"pc-{abc",
+			"x{",
+			`x${String.fromCharCode(0x200b)}{`,
+			"pc-abc123",
+			"my-config-slug",
+			`pc-abc${String.fromCharCode(0x200b)}`,
+		]) {
+			const headers = { "x-portkey-config": id };
+			assert.deepEqual(redactCredentialHeaders(headers), headers, id);
+		}
+	});
+
+	it("reads a key of repeated token and id words in linear time", () => {
+		for (const key of [
+			"token_id_".repeat(25000),
+			`max_${"token_id_".repeat(25000)}`,
+		]) {
+			const start = performance.now();
+			assert.equal(isRedactedKey(key), false);
+			assert.ok(performance.now() - start < 250, "key words scan too slow");
+		}
+		assert.equal(isRedactedKey(`${"token_id_".repeat(25000)}token`), true);
+	});
+
+	it("reads token words the way the earlier-word rescan did", () => {
+		const pieces = [
+			"token",
+			"accesstoken",
+			"Token",
+			"max",
+			"min",
+			"MAX",
+			"url",
+			"id",
+			"count",
+			"limit",
+			"a",
+			"x1",
+			"_",
+			"-",
+			".",
+			"__",
+		];
+		fc.assert(
+			fc.property(
+				fc.array(fc.constantFrom(...pieces), { maxLength: 14 }),
+				(parts) => {
+					const key = parts.join("");
+					assert.equal(isRedactedKey(key), referenceIsTokenKey(key), key);
+				},
+			),
+			{ seed: 0x4d6f5, numRuns: 5000 },
+		);
+	});
+
+	it("refuses a write payload nested past the depth cap instead of overflowing", () => {
+		let deep: unknown = { value: MASK };
+		for (let level = 0; level < 10000; level += 1) {
+			deep = { next: deep };
+		}
+		for (const check of [assertNoRedactedMarkers, findRedactedMarkers]) {
+			assert.throws(
+				() => check(deep),
+				(error: Error) => {
+					assert.ok(!(error instanceof RangeError), error.message);
+					assert.match(error.message, /nested more than 64 levels/);
+					return true;
+				},
+			);
+		}
+		let deepArray: unknown = [MASK];
+		for (let level = 0; level < 10000; level += 1) {
+			deepArray = [deepArray];
+		}
+		assert.throws(
+			() => assertNoRedactedMarkers(deepArray),
+			/nested more than 64 levels/,
+		);
+
+		// Anything under the cap is walked as before, marker included.
+		let shallow: unknown = { value: MASK };
+		for (let level = 0; level < 30; level += 1) {
+			shallow = { next: shallow };
+		}
+		assert.equal(findRedactedMarkers(shallow).length, 1);
+		assert.doesNotThrow(() => assertNoRedactedMarkers({ a: { b: [1, "x"] } }));
+	});
+});

@@ -43,16 +43,24 @@ function keyWords(key: string): string[] {
  * url, uri, type or id word marks a numeric setting or locator instead.
  */
 function isTokenCredential(words: readonly string[]): boolean {
-	return words.some((word, index) => {
-		if (word !== "token" && !(word.length > 5 && word.endsWith("token"))) {
-			return false;
+	// One pass: `afterLimitWord` records whether a max or min word came before
+	// the current one, so a long key isn't rescanned from the start per word.
+	let afterLimitWord = false;
+	for (let index = 0; index < words.length; index += 1) {
+		const word = words[index] as string;
+		if (word === "max" || word === "min") {
+			afterLimitWord = true;
+		} else if (
+			!afterLimitWord &&
+			(word === "token" || (word.length > 5 && word.endsWith("token")))
+		) {
+			const next = words[index + 1];
+			if (next === undefined || !TOKEN_NON_SECRET_NEXT.has(next)) {
+				return true;
+			}
 		}
-		if (words.slice(0, index).some((w) => w === "max" || w === "min")) {
-			return false;
-		}
-		const next = words[index + 1];
-		return next === undefined || !TOKEN_NON_SECRET_NEXT.has(next);
-	});
+	}
+	return false;
 }
 
 function normalizeKey(key: string): string {
@@ -128,29 +136,47 @@ export function diffRedacted(before: unknown, after: unknown): JsonChange[] {
 
 const PLAIN_PATH_KEY = /^[A-Za-z_$][\w$-]*$/;
 
+/**
+ * Walks a write payload for the marker. Unlike the log walkers, it can't swap
+ * a too-deep subtree for the marker and carry on: a marker hidden down there
+ * would pass unseen and overwrite a stored credential. It throws a clear error
+ * at MAX_REDACTION_DEPTH instead, so a payload nested thousands deep is
+ * refused rather than overflowing the stack.
+ */
 function collectRedactedMarkers(
 	value: unknown,
 	path: string,
 	found: (path: string) => void,
+	depth = 0,
 ): void {
 	if (value === REDACTED) {
 		found(path);
 		return;
 	}
-	if (Array.isArray(value)) {
-		value.forEach((item, index) => {
-			collectRedactedMarkers(item, `${path}[${index}]`, found);
-		});
-		return;
-	}
 	if (value && typeof value === "object") {
+		if (depth >= MAX_REDACTION_DEPTH) {
+			throw new Error(
+				`Refusing a payload nested more than ${MAX_REDACTION_DEPTH} levels deep: it can't be checked for ${REDACTED} markers. Send a flatter value.`,
+			);
+		}
+		if (Array.isArray(value)) {
+			for (let index = 0; index < value.length; index += 1) {
+				collectRedactedMarkers(
+					value[index],
+					`${path}[${index}]`,
+					found,
+					depth + 1,
+				);
+			}
+			return;
+		}
 		for (const [key, inner] of Object.entries(value)) {
 			const next = PLAIN_PATH_KEY.test(key)
 				? path === ""
 					? key
 					: `${path}.${key}`
 				: `${path}[${JSON.stringify(key)}]`;
-			collectRedactedMarkers(inner, next, found);
+			collectRedactedMarkers(inner, next, found, depth + 1);
 		}
 	}
 }
@@ -403,8 +429,10 @@ function isPortkeyConfigHeaderName(name: string): boolean {
 	return normalizeKey(name) === "xportkeyconfig";
 }
 
-// A value that opens like a JSON object or array, after any leading whitespace.
-const INLINE_CONFIG_START = /^\s*[{[]/;
+// A value that opens like a JSON object or array, after any leading whitespace
+// or zero-width characters (zero-width space, non-joiner, joiner, word joiner
+// and the BOM). Other prefixes, such as `x{`, don't make an inline config.
+const INLINE_CONFIG_START = /^[\s\u200B-\u200D\u2060\uFEFF]*[{[]/;
 
 /**
  * Masks credentials inside an inline `x-portkey-config` value. A JSON object or
