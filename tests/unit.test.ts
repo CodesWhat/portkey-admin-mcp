@@ -882,6 +882,50 @@ describe("parseErrorResponse", () => {
 		assert.equal(err.message, "from error");
 	});
 
+	it("uses a string body.error as the message", async () => {
+		const res = fakeResponse(400, { error: "Invalid workspace" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Invalid workspace");
+		assert.equal(err.status_code, 400);
+	});
+
+	it("prefers a top-level message over a string body.error", async () => {
+		const res = fakeResponse(400, {
+			error: "Bad Request",
+			message: "workspace_id is required",
+			code: "E1",
+		});
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "workspace_id is required");
+		assert.equal(err.code, "E1");
+	});
+
+	it("falls back to the generic message for an empty string body.error", async () => {
+		const res = fakeResponse(400, { error: "", detail: "ignored" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "HTTP error! status: 400");
+	});
+
+	it("uses a string detail as the message", async () => {
+		const res = fakeResponse(404, { detail: "Not Found" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Not Found");
+	});
+
+	it("prefers a string error over detail", async () => {
+		const res = fakeResponse(400, { error: "Invalid workspace", detail: "d" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Invalid workspace");
+	});
+
+	it("ignores a non-string, non-object error as before", async () => {
+		for (const error of [false, 7, ["x"]]) {
+			const res = fakeResponse(500, { error, message: "top", detail: "d" });
+			const err = await parseErrorResponse(res);
+			assert.equal(err.message, "HTTP error! status: 500");
+		}
+	});
+
 	it("falls back to generic message when body is not JSON", async () => {
 		const res = {
 			ok: false,
