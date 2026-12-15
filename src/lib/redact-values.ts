@@ -138,14 +138,21 @@ function scrubRecord(
 			taken.add(names[index] as string);
 		}
 	}
+	// The next suffix to try for each scrubbed name. `taken` only grows, so a
+	// suffix below the one a base reached stays taken, and starting there gives
+	// the same numbering as starting over at 2 without the quadratic rescans.
+	const nextSuffix = new Map<string, number>();
 	for (let index = 0; index < names.length; index += 1) {
 		const name = names[index] as string;
 		let scrubbed = scrubbedNames[index] as string;
 		if (scrubbed !== name) {
 			const base = scrubbed;
-			for (let suffix = 2; taken.has(scrubbed); suffix += 1) {
+			let suffix = nextSuffix.get(base) ?? 2;
+			while (taken.has(scrubbed)) {
 				scrubbed = `${base}#${suffix}`;
+				suffix += 1;
 			}
+			nextSuffix.set(base, suffix);
 			taken.add(scrubbed);
 		}
 		setOwn(result, scrubbed, scrubValue(name));

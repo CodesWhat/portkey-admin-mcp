@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import fc from "fast-check";
 import {
 	assertNoRedactedMarkers,
+	findRedactedMarkers,
 	isCredentialHeaderName,
 	isRedactedKey,
 	redactAuditRequestHeaders,
@@ -1637,5 +1639,216 @@ describe("MT37 depth cap in redactCredentials", () => {
 			hops: 63,
 			end: "leaf",
 		});
+	});
+});
+
+// SR4: the key-word split, the marker diagnostic and the config-header array
+// walk each did work out of proportion to a hostile input.
+
+/** The key split as it was before it was made linear. */
+function referenceKeyWords(key: string): string[] {
+	return key
+		.replace(/([a-z\d])([A-Z])/g, "$1 $2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+		.split(/[_\-.\s]+/)
+		.filter(Boolean)
+		.map((word) => word.toLowerCase());
+}
+
+const REFERENCE_NON_SECRET_NEXT = new Set([
+	"limit",
+	"count",
+	"budget",
+	"endpoint",
+	"url",
+	"uri",
+	"type",
+	"id",
+]);
+
+function referenceIsTokenKey(key: string): boolean {
+	const words = referenceKeyWords(key);
+	return words.some((word, index) => {
+		if (word !== "token" && !(word.length > 5 && word.endsWith("token"))) {
+			return false;
+		}
+		if (words.slice(0, index).some((w) => w === "max" || w === "min")) {
+			return false;
+		}
+		const next = words[index + 1];
+		return next === undefined || !REFERENCE_NON_SECRET_NEXT.has(next);
+	});
+}
+
+describe("SR4 key word split", () => {
+	it("reads upper-case runs the way the quadratic split did", () => {
+		const pieces = [
+			"token",
+			"TOKEN",
+			"Token",
+			"max",
+			"MAX",
+			"Min",
+			"MIN",
+			"url",
+			"Url",
+			"ID",
+			"Id",
+			"count",
+			"AB",
+			"Ab",
+			"ABC",
+			"X",
+			"a",
+			"b",
+			"1",
+			"_",
+			"-",
+			".",
+			" ",
+			"__",
+		];
+		fc.assert(
+			fc.property(
+				fc.array(fc.constantFrom(...pieces), { maxLength: 8 }),
+				(parts) => {
+					const key = parts.join("");
+					assert.equal(isRedactedKey(key), referenceIsTokenKey(key), key);
+				},
+			),
+			{ seed: 0x5a4c7, numRuns: 5000 },
+		);
+	});
+
+	it("reads fixed upper-case runs as before", () => {
+		const cases: Array<[string, boolean]> = [
+			["AUTHToken", true],
+			["APITokenId", false],
+			["MAXTokenValue", false],
+			["XMLHTTPToken", true],
+			["ABcTOKENCount", false],
+			["ABcdEFToken", true],
+			["TOKENlimit", false],
+			["aBCDeToken", true],
+		];
+		for (const [key, expected] of cases) {
+			assert.equal(referenceIsTokenKey(key), expected, `reference ${key}`);
+			assert.equal(isRedactedKey(key), expected, key);
+		}
+	});
+
+	it("splits a 100 KB upper-case name in linear time", () => {
+		const start = performance.now();
+		const plain = isRedactedKey("A".repeat(100_000));
+		const credential = isRedactedKey(`${"A".repeat(100_000)}Token`);
+		const elapsed = performance.now() - start;
+
+		assert.equal(plain, false);
+		assert.equal(credential, true);
+		// The quadratic split took about 7 s on the first.
+		assert.ok(elapsed < 500, `took ${elapsed.toFixed(0)} ms`);
+	});
+});
+
+describe("SR4 marker diagnostic", () => {
+	function manyMarkers(count: number, nameLength: number): unknown {
+		const inner: Record<string, string> = {};
+		for (let i = 0; i < count; i += 1) inner[String(i)] = MASK;
+		return { ["k".repeat(nameLength)]: inner };
+	}
+
+	it("keeps every path when there are few", () => {
+		assert.throws(
+			() => assertNoRedactedMarkers({ a: MASK, b: [MASK], c: { d: MASK } }),
+			/ at a, b\[0\], c\.d\. \[REDACTED\] is the mask/,
+		);
+	});
+
+	it("names the first 20 paths and counts the rest", () => {
+		const value = { a: Array.from({ length: 21 }, () => MASK) };
+
+		let message = "";
+		try {
+			assertNoRedactedMarkers(value);
+		} catch (error) {
+			message = (error as Error).message;
+		}
+
+		assert.match(message, / at a\[0\], a\[1\], /);
+		assert.match(message, /a\[19\], \+1 more\. \[REDACTED\] is the mask/);
+		assert.ok(!message.includes("a[20]"), message);
+	});
+
+	it("bounds the message when many markers sit under one long name", () => {
+		const value = manyMarkers(20_000, 1_000);
+
+		let message = "";
+		const start = performance.now();
+		try {
+			assertNoRedactedMarkers(value);
+		} catch (error) {
+			message = (error as Error).message;
+		}
+		const elapsed = performance.now() - start;
+
+		// Before, this message was about 20 MB.
+		assert.ok(message.length < 6_000, `${message.length} characters`);
+		assert.match(message, /, \+19980 more\. /);
+		assert.ok(elapsed < 1000, `took ${elapsed.toFixed(0)} ms`);
+	});
+
+	it("cuts a path that is long by itself", () => {
+		let message = "";
+		try {
+			assertNoRedactedMarkers({ [`${"k".repeat(5_000)}`]: MASK });
+		} catch (error) {
+			message = (error as Error).message;
+		}
+
+		assert.ok(message.includes(`${"k".repeat(200)}...`), message.slice(0, 300));
+		assert.ok(!message.includes("k".repeat(201)), "path was not cut");
+		assert.ok(message.length < 600, `${message.length} characters`);
+	});
+
+	it("still reports every path from findRedactedMarkers", () => {
+		const paths = findRedactedMarkers(manyMarkers(1_000, 1_000));
+
+		assert.equal(paths.length, 1_000);
+		assert.equal(paths[0]?.length, 1_000 + `["0"]`.length);
+	});
+});
+
+describe("SR4 config header arrays", () => {
+	it("does not overflow the stack on an array nested 10,000 deep", () => {
+		const result = redactCredentialHeaders({
+			"x-portkey-config": nestArray(10_000, "x"),
+		}) as Record<string, unknown>;
+
+		const { hops, end } = descendArray(result["x-portkey-config"]);
+		assert.equal(end, MASK);
+		assert.ok(hops <= 64, `${hops} levels kept`);
+	});
+
+	it("keeps the credentials masked in an array that stops at the cap", () => {
+		const config = JSON.stringify({ api_key: "sk-secret" });
+		const result = redactCredentialHeaders({
+			"x-portkey-config": nestArray(10_000, config),
+		}) as Record<string, unknown>;
+
+		assert.ok(
+			!JSON.stringify(result).includes("sk-secret"),
+			"a credential came back",
+		);
+	});
+
+	it("masks a config inside a shallow array as before", () => {
+		const config = JSON.stringify({ api_key: "sk-secret", retry: 2 });
+
+		const result = redactCredentialHeaders({
+			"x-portkey-config": [config, [config]],
+		}) as { "x-portkey-config": [string, [string]] };
+
+		const masked = JSON.stringify({ api_key: MASK, retry: 2 });
+		assert.deepEqual(result["x-portkey-config"], [masked, [masked]]);
 	});
 });

@@ -898,3 +898,62 @@ describe("redact-values.ts MT37 envelope walk", () => {
 		);
 	});
 });
+
+describe("redact-values.ts SR4 collision numbering", () => {
+	it("numbers colliding names in order and skips a suffix an untouched name holds", () => {
+		const out = scrubPayload(
+			{ k1: 1, k2: 2, k3: 3, "[REDACTED]#3": 4, k4: 5 },
+			["k1", "k2", "k3", "k4"],
+		);
+
+		assert.deepStrictEqual(Object.entries(out as Record<string, number>), [
+			["[REDACTED]", 1],
+			["[REDACTED]#2", 2],
+			["[REDACTED]#4", 3],
+			["[REDACTED]#3", 4],
+			["[REDACTED]#5", 5],
+		]);
+	});
+
+	it("numbers each base name on its own counter", () => {
+		const out = scrubPayload({ ak1: 1, ak2: 2, bk1: 3, bk2: 4, ak3: 5 }, [
+			"k1",
+			"k2",
+			"k3",
+		]);
+
+		assert.deepStrictEqual(Object.entries(out as Record<string, number>), [
+			["a[REDACTED]", 1],
+			["a[REDACTED]#2", 2],
+			["b[REDACTED]", 3],
+			["b[REDACTED]#2", 4],
+			["a[REDACTED]#3", 5],
+		]);
+	});
+
+	it("scrubs 20,000 colliding names in linear time", () => {
+		const letters = "abcdefghijklmnopqrstuvwxyz".split("");
+		const record: Record<string, number> = {};
+		const count = 20_000;
+		for (let i = 0; i < count; i += 1) {
+			let name = "";
+			let rest = i;
+			for (let k = 0; k < 4; k += 1) {
+				name += letters[rest % 26];
+				rest = Math.floor(rest / 26);
+			}
+			record[name] = i;
+		}
+
+		const start = performance.now();
+		const out = scrubPayload(record, letters) as Record<string, number>;
+		const elapsed = performance.now() - start;
+
+		const keys = Object.keys(out);
+		assert.equal(keys.length, count);
+		assert.equal(keys[0], `${REDACTED_VALUE.repeat(4)}`);
+		assert.equal(keys[count - 1], `${REDACTED_VALUE.repeat(4)}#${count}`);
+		// The quadratic version took about 30 s here.
+		assert.ok(elapsed < 2000, `took ${elapsed.toFixed(0)} ms`);
+	});
+});

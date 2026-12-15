@@ -23,6 +23,7 @@ import {
 	type ToolAnnotations,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactStringValues } from "../lib/redact-values.js";
 import type { PortkeyService } from "../services/index.js";
 import {
 	type RegisterAllToolsOptions,
@@ -46,6 +47,10 @@ const EMPTY_OBJECT_SCHEMA = { type: "object", properties: {} };
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 50;
 const MAX_SUMMARY_LENGTH = 160;
+/** Longest search query accepted. Real queries are a few words. */
+const MAX_QUERY_LENGTH = 500;
+/** How much of an unknown tool name an error repeats, in code points. */
+const MAX_REFLECTED_NAME_LENGTH = 100;
 
 /**
  * Query separator: any run of characters that are not Unicode letters or
@@ -96,6 +101,8 @@ interface RegistryInternals {
 export interface ToolRegistry {
 	/** Every tool that passed the filters, in registration order. */
 	readonly tools: ReadonlyMap<string, DiscoverableTool>;
+	/** Exact values (a caller's Portkey key) scrubbed from every result and error. */
+	readonly redactValues?: readonly string[];
 	/** The JSON Schema full mode advertises for the tool's input, if it exists. */
 	inputSchemaJson(name: string): Record<string, unknown> | undefined;
 	/**
@@ -145,6 +152,7 @@ export function createToolRegistry(
 
 	return {
 		tools,
+		redactValues: registerOptions.redactValues,
 		inputSchemaJson: (name) => server.toolInputSchemaJson(name),
 		call: async (discoverable, args, ctx) => {
 			const { tool, name } = discoverable;
@@ -185,9 +193,32 @@ export function createToolRegistry(
 	};
 }
 
-function unknownToolResult(name: string): CallToolResult {
+/** The first MAX_REFLECTED_NAME_LENGTH code points of a name, marked when cut. */
+function clipName(name: string): string {
+	let end = 0;
+	let points = 0;
+	for (const point of name) {
+		if (points === MAX_REFLECTED_NAME_LENGTH) {
+			return `${name.slice(0, end)}...`;
+		}
+		end += point.length;
+		points += 1;
+	}
+	return name;
+}
+
+/**
+ * The error for a name that isn't a tool. The caller chose the name, so it is
+ * scrubbed of the values a tool result is scrubbed of, then clipped, which
+ * keeps the error small without a size check.
+ */
+function unknownToolResult(
+	name: string,
+	redactValues: readonly string[] = [],
+): CallToolResult {
+	const shown = clipName(redactStringValues(name, redactValues));
 	return {
-		content: [{ type: "text", text: `Tool ${name} not found` }],
+		content: [{ type: "text", text: `Tool ${shown} not found` }],
 		isError: true,
 	};
 }
@@ -230,13 +261,29 @@ function compareNames(a: string, b: string): number {
 	return a < b ? -1 : 1;
 }
 
-function scoreTool(tool: DiscoverableTool, tokens: string[]): number {
+/**
+ * Each distinct word of the query with the number of times it was written. A
+ * word said twice scores twice, so ranking is the same as scoring every
+ * occurrence, but a tool is only checked once per distinct word.
+ */
+function countTokens(tokens: readonly string[]): Map<string, number> {
+	const counts = new Map<string, number>();
+	for (const token of tokens) {
+		counts.set(token, (counts.get(token) ?? 0) + 1);
+	}
+	return counts;
+}
+
+function scoreTool(
+	tool: DiscoverableTool,
+	tokens: ReadonlyMap<string, number>,
+): number {
 	const name = tool.name.toLowerCase();
 	const title = tool.title.toLowerCase();
 	const domain = tool.domain.toLowerCase();
 	const description = tool.description.toLowerCase();
 	let total = 0;
-	for (const token of tokens) {
+	for (const [token, count] of tokens) {
 		const score =
 			(name.includes(token) ? NAME_WEIGHT : 0) +
 			(title.includes(token) ? TITLE_WEIGHT : 0) +
@@ -246,7 +293,7 @@ function scoreTool(tool: DiscoverableTool, tokens: string[]): number {
 		if (score === 0) {
 			return 0;
 		}
-		total += score;
+		total += score * count;
 	}
 	return total;
 }
@@ -256,12 +303,14 @@ export function searchTools(
 	query: string,
 	limit: number,
 ) {
-	const tokens = query
-		.toLowerCase()
-		.split(NON_ALPHANUMERIC)
-		.filter((token) => token.length > 0);
+	const tokens = countTokens(
+		query
+			.toLowerCase()
+			.split(NON_ALPHANUMERIC)
+			.filter((token) => token.length > 0),
+	);
 	const matches =
-		tokens.length === 0
+		tokens.size === 0
 			? []
 			: [...registry.tools.values()]
 					// A disabled tool is hidden from tools/list, so search hides it too.
@@ -306,6 +355,7 @@ export function registerDiscoverTools(
 					.string()
 					.trim()
 					.min(1)
+					.max(MAX_QUERY_LENGTH)
 					.describe(
 						"Keywords to look for, such as 'list configs' or 'rate limit'",
 					),
@@ -347,7 +397,7 @@ export function registerDiscoverTools(
 			const tool = registry.tools.get(name);
 			// tools/list leaves a disabled tool out, so it isn't described either.
 			if (!tool || tool.tool.enabled === false) {
-				return unknownToolResult(name);
+				return unknownToolResult(name, registry.redactValues);
 			}
 			return jsonResult({
 				name: tool.name,
@@ -391,7 +441,7 @@ export function registerDiscoverTools(
 		async ({ name, arguments: args }, ctx) => {
 			const tool = registry.tools.get(name);
 			if (!tool) {
-				return unknownToolResult(name);
+				return unknownToolResult(name, registry.redactValues);
 			}
 			const result = await registry.call(tool, args, ctx);
 			if (isInputRequiredResult(result)) {

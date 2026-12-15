@@ -2052,3 +2052,144 @@ describe("discover mode over HTTP", () => {
 		}
 	});
 });
+
+describe("SR4 resource bounds in discover mode", () => {
+	function plainTool(
+		name: string,
+		description: string,
+		domain: DiscoverableTool["domain"] = "keys",
+	): DiscoverableTool {
+		return {
+			name,
+			domain,
+			title: name,
+			description,
+			annotations: { readOnlyHint: true },
+			readOnly: true,
+			tool: {} as DiscoverableTool["tool"],
+		};
+	}
+
+	function plainRegistry(tools: DiscoverableTool[]): ToolRegistry {
+		return {
+			tools: new Map(tools.map((tool) => [tool.name, tool])),
+			inputSchemaJson: () => undefined,
+			call: async () => {
+				throw new Error("not used");
+			},
+		};
+	}
+
+	it("rejects a query over 500 characters with the normal validation error and accepts 500", async () => {
+		const { client } = await connectDiscover();
+
+		const tooLong = await callDirect(client, "search_tools", {
+			query: "list ".repeat(101),
+		});
+		assert.equal(tooLong.isError, true);
+		assert.match(textOf(tooLong), /Invalid arguments for tool search_tools/);
+
+		const huge = await callDirect(client, "search_tools", {
+			query: "list ".repeat(200_000),
+		});
+		assert.equal(huge.isError, true);
+		assert.match(textOf(huge), /Invalid arguments for tool search_tools/);
+
+		// The cap counts the trimmed query, so 500 characters plus spaces pass.
+		const atLimit = await callDirect(client, "search_tools", {
+			query: `  ${"a".repeat(500)}  `,
+		});
+		assert.notEqual(atLimit.isError, true, JSON.stringify(atLimit.content));
+		const justOver = await callDirect(client, "search_tools", {
+			query: "a".repeat(501),
+		});
+		assert.equal(justOver.isError, true);
+	});
+
+	it("ranks a repeated word as many times as it is repeated", () => {
+		const registry = plainRegistry([
+			plainTool("list_alpha", "Works on configs."),
+			plainTool("aa_configs", "Does a list."),
+		]);
+		const names = (query: string) =>
+			searchTools(registry, query, 20).tools.map((hit) => hit.name);
+
+		// A tie on one mention each, so the name decides.
+		assert.deepEqual(names("list configs"), ["aa_configs", "list_alpha"]);
+		// Saying "list" twice counts it twice, as it did before words were deduped.
+		assert.deepEqual(names("list list configs"), ["list_alpha", "aa_configs"]);
+		assert.deepEqual(names("LIST, list/configs list"), [
+			"list_alpha",
+			"aa_configs",
+		]);
+	});
+
+	it("searches a very long query of repeated words quickly", () => {
+		const registry = createToolRegistry(getSharedPortkeyService(), {});
+		const query = "list ".repeat(400_000);
+
+		const start = performance.now();
+		const { total } = searchTools(registry, query, 20);
+		const elapsed = performance.now() - start;
+
+		assert.ok(total > 10);
+		// Scoring every word against every tool took about 2 s here.
+		assert.ok(elapsed < 400, `took ${elapsed.toFixed(0)} ms`);
+	});
+
+	it("clips and scrubs the tool name an unknown-tool error repeats", async () => {
+		const key = "pk-sr4-secret-key-value";
+		const server = new McpServer(
+			{ name: "probe", version: "1" },
+			{ capabilities: { tools: { listChanged: false } } },
+		);
+		const registry = createToolRegistry(getSharedPortkeyService(), {
+			domains: ["configs"],
+			redactValues: [key],
+		});
+		registerDiscoverTools(server, registry, { readOnly: false });
+		const client = new Client({ name: "sr4-test", version: "1" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		openConnections.push({
+			client,
+			close: async () => {
+				await Promise.allSettled([client.close(), server.close()]);
+			},
+		});
+
+		for (const tool of ["describe_tool", "call_tool"]) {
+			const long = await callDirect(client, tool, { name: "x".repeat(50_000) });
+			assert.equal(long.isError, true);
+			assert.equal(textOf(long), `Tool ${"x".repeat(100)}... not found`);
+
+			const keyed = await callDirect(client, tool, {
+				name: `before-${key}-after`,
+			});
+			assert.equal(textOf(keyed), "Tool before-[REDACTED]-after not found");
+
+			// A key that sits where the clip would fall is scrubbed whole first.
+			const straddling = await callDirect(client, tool, {
+				name: `${"y".repeat(90)}${key}${"z".repeat(500)}`,
+			});
+			const text = textOf(straddling);
+			assert.ok(!text.includes("pk-sr4"), text);
+			assert.ok(text.length < 150, `${text.length} characters`);
+
+			const short = await callDirect(client, tool, { name: "no_such_tool" });
+			assert.equal(textOf(short), "Tool no_such_tool not found");
+		}
+	});
+
+	it("does not split a surrogate pair when it clips a name", async () => {
+		const { client } = await connectDiscover();
+		const pair = String.fromCharCode(0xd83d, 0xde00);
+		const name = pair.repeat(150);
+
+		const result = await callDirect(client, "describe_tool", { name });
+
+		assert.equal(textOf(result), `Tool ${pair.repeat(100)}... not found`);
+	});
+});
