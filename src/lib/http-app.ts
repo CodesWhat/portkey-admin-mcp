@@ -30,6 +30,7 @@ import {
 	mcpAuthMiddleware,
 	warnIfDeprecatedAuthMode,
 } from "./auth.js";
+import { CALLER_KEY_HEADER, parseCallerKeyHeader } from "./caller-key.js";
 import { getServerConfig, type ServerConfig } from "./config.js";
 import { assertByteLimitsConfigured } from "./fetch.js";
 import { Logger } from "./logger.js";
@@ -494,6 +495,31 @@ function createMcpRequestHandler(
 			);
 			return;
 		}
+		// The caller's own Portkey key, for this request only. With the flag off
+		// the header is never read, so behaviour is exactly the shared-key path.
+		let portkeyApiKey: string | undefined;
+		if (config.callerKeys) {
+			const callerKey = parseCallerKeyHeader(req.headers[CALLER_KEY_HEADER]);
+			if (callerKey.status === "invalid") {
+				respondJsonRpcClientError(
+					res,
+					400,
+					`Invalid ${CALLER_KEY_HEADER} header. Send 16 to 512 printable ASCII characters with no spaces.`,
+				);
+				return;
+			}
+			if (callerKey.status === "valid") {
+				portkeyApiKey = callerKey.key;
+			} else if (!process.env.PORTKEY_API_KEY) {
+				respondJsonRpcClientError(
+					res,
+					401,
+					`A Portkey API key is required. Send it in the ${CALLER_KEY_HEADER} header.`,
+					-32001,
+				);
+				return;
+			}
+		}
 		if (activeRequests.size >= config.maxSessions) {
 			respondJsonRpcClientError(
 				res,
@@ -505,7 +531,7 @@ function createMcpRequestHandler(
 		}
 		let server: ReturnType<typeof createMcpServer>["server"] | undefined;
 		const handler = createMcpHandler(() => {
-			server = createMcpServer({ toolDomains }).server;
+			server = createMcpServer({ toolDomains, portkeyApiKey }).server;
 			return server;
 		});
 		let closePromise: Promise<void> | undefined;
@@ -797,6 +823,7 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 				readyCheckMode,
 				rateLimitEnabled: rateLimitConfig.enabled,
 				maxSessions: config.maxSessions,
+				callerKeys: config.callerKeys,
 				publicBaseUrl,
 			},
 		});

@@ -31,6 +31,13 @@
 					"isSecret": false
 				},
 				{
+					"name": "PORTKEY_CALLER_KEYS",
+					"description": "HTTP transport only: set to true to let each caller send their own Portkey key in the x-portkey-api-key header. Off by default; stdio ignores it",
+					"isRequired": false,
+					"format": "boolean",
+					"isSecret": false
+				},
+				{
 					"name": "PORTKEY_READ_ONLY",
 					"description": "Set to true to register only read tools (readOnlyHint=true). Accepts true, false, 1 or 0; any other value stops startup",
 					"isRequired": false,

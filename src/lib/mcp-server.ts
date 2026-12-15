@@ -4,10 +4,8 @@
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import {
-	getSharedPortkeyService,
-	type PortkeyService,
-} from "../services/index.js";
+import { MISSING_API_KEY_PLACEHOLDER } from "../services/base.service.js";
+import { getSharedPortkeyService, PortkeyService } from "../services/index.js";
 import {
 	createToolRegistry,
 	DISCOVER_TOOL_NAMES,
@@ -23,6 +21,7 @@ import {
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../tools/index.js";
+import { parseStrictBooleanFlag } from "./config.js";
 import { Logger } from "./logger.js";
 import { registerRunbookPrompts } from "./runbook-prompts.js";
 
@@ -225,22 +224,7 @@ export function resolveToolDomains(
 export function parseReadOnlyMode(
 	rawValue: string | undefined = process.env.PORTKEY_READ_ONLY,
 ): boolean {
-	const trimmed = rawValue?.trim();
-	if (!trimmed) {
-		return false;
-	}
-
-	const normalized = trimmed.toLowerCase();
-	if (normalized === "true" || normalized === "1") {
-		return true;
-	}
-	if (normalized === "false" || normalized === "0") {
-		return false;
-	}
-
-	throw new Error(
-		`Invalid PORTKEY_READ_ONLY value: ${trimmed}. Must be 'true', 'false', '1' or '0'`,
-	);
+	return parseStrictBooleanFlag("PORTKEY_READ_ONLY", rawValue);
 }
 
 /**
@@ -470,6 +454,12 @@ export interface McpServerResult {
 export interface CreateMcpServerOptions {
 	toolDomains?: readonly ToolDomain[];
 	/**
+	 * A caller's own Portkey API key (HTTP mode with PORTKEY_CALLER_KEYS). The
+	 * server gets a service built for this key alone, never cached or shared,
+	 * and the key is scrubbed from every tool result.
+	 */
+	portkeyApiKey?: string;
+	/**
 	 * Force read-only mode on. It can only tighten: PORTKEY_READ_ONLY=true
 	 * still applies when this is false or unset.
 	 */
@@ -490,14 +480,25 @@ export interface CreateMcpServerOptions {
 export function createMcpServer(
 	options: CreateMcpServerOptions = {},
 ): McpServerResult {
+	const { portkeyApiKey } = options;
 	const readOnly = parseReadOnlyMode() || options.readOnly === true;
 	const configuredToolMode = parseToolMode();
 	const toolMode = options.toolMode ?? configuredToolMode;
 	const nameFilter = resolveToolNameFilter();
 
-	// Reuse the service facade across MCP server instances to avoid rebuilding
-	// the entire domain-service graph for each stateless/request-scoped server.
-	const service = getSharedPortkeyService();
+	if (portkeyApiKey === MISSING_API_KEY_PLACEHOLDER || portkeyApiKey === "") {
+		throw new Error("A valid Portkey API key is required");
+	}
+	// A caller key gets a service graph of its own for this server only. It must
+	// never go through getSharedPortkeyService, which memoizes by key. Without
+	// one, reuse the shared facade across MCP server instances to avoid
+	// rebuilding the entire domain-service graph for each stateless server.
+	// Discover mode builds its registry from this same service, so call_tool
+	// runs with the caller's key too.
+	const service =
+		portkeyApiKey === undefined
+			? getSharedPortkeyService()
+			: new PortkeyService(portkeyApiKey);
 
 	// Create MCP server
 	const server = new McpServer(
@@ -547,6 +548,7 @@ export function createMcpServer(
 	const registeredTools = new Set<string>();
 	const toolOptions = {
 		domains: resolveToolDomains(options.toolDomains),
+		redactValues: portkeyApiKey === undefined ? undefined : [portkeyApiKey],
 		readOnly,
 		...nameFilter,
 	};

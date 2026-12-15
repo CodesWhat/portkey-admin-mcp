@@ -15,6 +15,10 @@ import {
 	takeListItems,
 } from "../lib/list-truncation.js";
 import { Logger } from "../lib/logger.js";
+import {
+	redactResultValues,
+	redactStringValues,
+} from "../lib/redact-values.js";
 import { isRecord } from "../lib/type-guards.js";
 import {
 	AccessPolicySchema,
@@ -102,6 +106,8 @@ export type ToolDomain = (typeof TOOL_DOMAIN_REGISTRARS)[number][0];
 
 export interface RegisterAllToolsOptions {
 	domains?: readonly ToolDomain[];
+	/** Exact strings (such as a caller's Portkey key) to scrub from tool results and error logs. */
+	redactValues?: readonly string[];
 	/**
 	 * Register only tools whose resolved annotations have `readOnlyHint === true`.
 	 * A tool with a missing, non-boolean or false hint is left out.
@@ -897,18 +903,27 @@ function enforceToolResultLimit(
 function wrapToolCallback(
 	toolName: string,
 	callback: ToolCallback,
+	redactValues: readonly string[] = [],
 	paging?: PagingInfo,
 ): ToolCallback {
 	return async (...args) => {
 		try {
+			// Scrub before the size check: "[REDACTED]" can be longer than the
+			// value it replaces, and the cap has to hold for what is returned.
 			return enforceToolResultLimit(
 				toolName,
-				normalizeToolResult((await callback(...args)) as CallToolResult),
+				redactResultValues(
+					normalizeToolResult((await callback(...args)) as CallToolResult),
+					redactValues,
+				),
 				args[0],
 				paging,
 			);
 		} catch (error) {
-			const message = getToolErrorMessage(error);
+			const message = redactStringValues(
+				getToolErrorMessage(error),
+				redactValues,
+			);
 			// A validation failure is the caller's to fix, not a tool malfunction,
 			// so it gets a prefix that says which it is.
 			const isValidationError = error instanceof z.ZodError;
@@ -1102,6 +1117,7 @@ function createSafeToolServer(
 	server: McpServer,
 	filter: ToolRegistrationFilter,
 	registered: ToolRegistrationState,
+	redactValues: readonly string[] = [],
 ): McpServer {
 	const originalRegisterTool = server.registerTool.bind(server);
 	const safeServer = Object.create(server) as McpServer;
@@ -1145,7 +1161,12 @@ function createSafeToolServer(
 				),
 				annotations,
 			},
-			wrapToolCallback(name, callback, pagingFor(name, config.inputSchema)),
+			wrapToolCallback(
+				name,
+				callback,
+				redactValues,
+				pagingFor(name, config.inputSchema),
+			),
 		]);
 		if (registered.onRegistered && registered.domain) {
 			registered.onRegistered({
@@ -1183,6 +1204,7 @@ export function registerAllTools(
 			exclude: options.excludeTools ? new Set(options.excludeTools) : undefined,
 		},
 		registered,
+		options.redactValues,
 	);
 	const selectedDomains = options.domains
 		? new Set(normalizeToolDomains(options.domains))

@@ -109,6 +109,43 @@ Evidence: [`docs/VERCEL_DEPLOYMENT.md`](docs/VERCEL_DEPLOYMENT.md),
 [`SECURITY.md`](SECURITY.md), and configuration tests in
 [`tests/config.test.ts`](tests/config.test.ts).
 
+### Per-caller Portkey keys
+
+With `PORTKEY_CALLER_KEYS=true` (HTTP only, off by default), a request may send
+its own Portkey key in `x-portkey-api-key`. The server builds a Portkey service
+for that key for that request alone: it is never cached, never stored in the
+shared-service memo, and no module-level cache holds a key or a per-key
+response (the tool schema caches are keyed by tool name, and the health probe
+cache lives on the instance, which `/ready` only builds from the env key). The
+header is validated
+(16 to 512 printable ASCII characters, no whitespace or control characters, not
+the internal sentinel) and a bad value gets a 400 that doesn't echo it. The
+16-character floor keeps exact-match scrubbing from mangling every response
+with a very short value, and sits above the 10 characters of `[REDACTED]` so a
+scrubbed result never grows. The key is masked in upstream error text before it
+reaches a log, an error, or a tool result, and again over the final tool
+result. That last pass runs before the response-size check, so the cap applies
+to what is returned. It scrubs the payload only: `structuredContent` values and
+property names (names that collide after masking get a `#2`, `#3` suffix, so no
+value is dropped), the text block rebuilt from them, and error message text.
+MCP envelope fields (`content[].type`, `isError`, `_meta`, and the `ok`, `data`
+and `error` fields) are left alone. Rate-limit buckets still key on client IP or
+auth identity, never on the Portkey key.
+
+The caller key is the caller's Portkey credential. It doesn't replace MCP
+authentication: bearer or Clerk auth still runs first and gates the endpoint.
+Keys travel in a header, so the endpoint must be served over TLS. A malicious
+or compromised server operator can read keys that pass through the process, so
+callers have to trust the operator; this feature moves authorization to Portkey
+per person, it doesn't hide the key from the server.
+
+Evidence: [`tests/caller-key.test.ts`](tests/caller-key.test.ts) (concurrent
+isolation, fallback, validation, log and response leak checks) and
+[`tests/property-caller-key.test.ts`](tests/property-caller-key.test.ts)
+(generated header values against a reference validator, the key planted at
+random depth in names and values, envelope shape, the response cap, concurrent
+requests through the HTTP app, and the strict flag parser).
+
 ### Test, dependency, and release controls
 
 CI applies Biome, unused-code analysis, production and test type checks,

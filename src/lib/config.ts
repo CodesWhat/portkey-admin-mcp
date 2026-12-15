@@ -20,6 +20,8 @@ export interface ServerConfig {
 	maxSessions: number;
 	/** Graceful shutdown timeout in milliseconds (default: 10000) */
 	shutdownTimeout: number;
+	/** Accept a per-caller Portkey key in the x-portkey-api-key header (HTTP only) */
+	callerKeys: boolean;
 	/** Optional native TLS config for HTTPS mode */
 	tls: {
 		enabled: boolean;
@@ -27,6 +29,54 @@ export interface ServerConfig {
 		certPath?: string;
 		caPath?: string;
 	};
+}
+
+/**
+ * Strict boolean parser shared by the on/off environment flags. Unset or blank
+ * is off; only true, false, 1 and 0 are accepted (any case, trimmed), so a
+ * typo stops startup instead of silently leaving a flag off (or on). `name`
+ * goes in the error so each flag reports its own variable.
+ */
+export function parseStrictBooleanFlag(
+	name: string,
+	raw: string | undefined,
+): boolean {
+	const trimmed = raw?.trim();
+	if (!trimmed) {
+		return false;
+	}
+	const normalized = trimmed.toLowerCase();
+	if (normalized === "true" || normalized === "1") {
+		return true;
+	}
+	if (normalized === "false" || normalized === "0") {
+		return false;
+	}
+	throw new Error(
+		`Invalid ${name} value: ${trimmed}. Must be 'true', 'false', '1' or '0'`,
+	);
+}
+
+/** Strict boolean parser for PORTKEY_CALLER_KEYS. */
+export function parseCallerKeysFlag(
+	raw: string | undefined = process.env.PORTKEY_CALLER_KEYS,
+): boolean {
+	return parseStrictBooleanFlag("PORTKEY_CALLER_KEYS", raw);
+}
+
+/**
+ * Whether per-caller Portkey keys are in effect for a transport. They only
+ * apply to HTTP; stdio has no per-request header, so the flag is ignored there.
+ */
+export function resolveCallerKeys(transport: "stdio" | "http"): boolean {
+	const enabled = parseCallerKeysFlag();
+	if (enabled && transport !== "http") {
+		Logger.debug(
+			"PORTKEY_CALLER_KEYS is ignored with the stdio transport; PORTKEY_API_KEY is used",
+		);
+		return false;
+	}
+	return enabled;
 }
 
 function parseStrictInteger(value: string): number {
@@ -132,6 +182,7 @@ export function getServerConfig(): ServerConfig {
 		host,
 		maxSessions,
 		shutdownTimeout,
+		callerKeys: resolveCallerKeys(transport),
 		tls: {
 			enabled: tlsEnabled,
 			keyPath,
