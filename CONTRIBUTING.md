@@ -117,8 +117,10 @@ the request-path classifiers, the Host and Origin allow-list, the private-host
 guard, credential redaction, header redaction for logs and audit records,
 `buildQueryString`, `diffJson`, the caller-key header check, exact-value
 scrubbing of tool results, the `time_range` grammar, the path segment guard,
-the bounded body readers (`readBoundedText` and `readBoundedJson`) and the tool
-wrapper's handling of bad arguments. Each target
+the bounded body readers (`readBoundedText` and `readBoundedJson`), upstream
+error bodies (`parseErrorResponse`), the normalised tool result
+(`normalizeToolResult`), the `PORTKEY_TOOLS` and `PORTKEY_TOOLS_EXCLUDE` name
+lists and the tool wrapper's handling of bad arguments. Each target
 throws when an invariant breaks and judges the code against the oracles the
 seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
 replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a

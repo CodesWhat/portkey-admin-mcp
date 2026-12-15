@@ -174,19 +174,24 @@ and passes that exact artifact to an OIDC-enabled npm publish job with provenanc
 The MCP Registry publish also uses GitHub OIDC.
 
 The request parsers and the redaction code also get coverage-guided fuzzing
-with Jazzer.js. The 19 targets in `fuzz/` cover the request-path and path
+with Jazzer.js. The 22 targets in `fuzz/` cover the request-path and path
 segment guards, the Host and Origin allow-list, the private-host guard and
 `PORTKEY_BASE_URL` parsing, the caller-key header parser, credential and header
 redaction, exact-value scrubbing of tool results, log body omission,
 `buildQueryString`, `diffJson`, the time-range check, the strict env flag
-parsers, tool-domain selection, discover-mode search, list truncation, bounded
-response reading, and every registered tool's handling of malformed arguments.
+parsers, tool-domain selection, the tool allow and exclude lists, discover-mode
+search, list truncation, bounded response reading, upstream error bodies, the
+normalised tool result, and every registered tool's handling of malformed
+arguments.
 Each throws when an invariant breaks: an accepted path carries no dot segment,
 no host or origin the WHATWG URL parser rejects is accepted, the private-host
 guard agrees with a `net.BlockList` of the documented ranges, no planted secret
 or key survives redaction in any spelling, a diff replays to its target, an
-oversized body is rejected without being buffered, and a tool given bad input
-returns an error result instead of throwing. The weekly `Fuzz` workflow runs
+oversized body is rejected without being buffered, an upstream error body gives
+the documented fields and never echoes the API key out of a request error, a
+tool name that isn't in the catalog stops startup, every tool result is an
+envelope with `ok: false` and a message when `isError` is set, and a tool given
+bad input returns an error result instead of throwing. The weekly `Fuzz` workflow runs
 each target for 10 minutes, keeps the corpus in the Actions cache and uploads
 any crash input. Fuzzing finds bugs but doesn't prove their absence, so it
 sits next to the seeded differential and property tests and the mutation run.
