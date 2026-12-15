@@ -90,7 +90,8 @@ Stryker mutates the security-critical core (`src/lib/auth.ts`, `security.ts`,
 `path-segment.ts` and `src/services/base.service.ts`) and reports which mutants
 the tests miss. The `Mutation` workflow runs it weekly and on manual dispatch,
 not on pull requests, and publishes the score in the job summary and a
-`mutation-report` artifact. The score has no failing threshold yet.
+`mutation-report` artifact. The run fails when the score drops below 85%
+(the first full run on 2026-12-14 scored 88.82%).
 
 To run it locally, mutate one small file at a time and keep the concurrency low:
 
@@ -107,6 +108,51 @@ Tests that spawn a child process, like `tests/http-server.test.ts` running
 environment, and `scripts/stryker-child-coverage.mjs` reports which mutants the
 child reached back to the test process during the dry run. If you spawn another
 child in a test, pass `...process.env` to it so the mutant stays active.
+
+## Fuzzing
+
+Jazzer.js runs coverage-guided fuzz targets from `fuzz/`, one file per target:
+the request-path classifiers, the Host and Origin allow-list, the private-host
+guard, credential redaction, header redaction for logs and audit records,
+`buildQueryString` and `diffJson`. Each target
+throws when an invariant breaks and judges the code against the oracles the
+seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
+replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a
+week and on manual dispatch, not on pull requests.
+
+Run one target locally for 30 seconds:
+
+```sh
+npm run fuzz -- request-path --seconds 30
+```
+
+`npm run fuzz:smoke` runs every target for 10 seconds each. Keep local runs
+short and leave long ones to CI.
+
+Jazzer.js can't instrument TypeScript directly (under tsx the code runs with no
+coverage feedback), so `scripts/fuzz.mjs` transpiles `fuzz/` and `src/` to
+plain ESM in `.fuzz-build/` first and instruments only `src/`. New inputs go to
+`.fuzz-corpus/<target>/`. The committed seeds in `fuzz/corpus/<target>/` and
+the dictionaries in `fuzz/dict/` are read but never written. A target reads its
+integer choices from the end of the input and its strings from the front.
+
+A crash, timeout or out-of-memory input is written to `.fuzz-artifacts/`. In
+CI it is the `fuzz-crash-<target>` artifact on the failed job. Replay it with:
+
+```sh
+npm run fuzz -- request-path --repro .fuzz-artifacts/request-path-crash-<hash>
+```
+
+If the input shows a bug in `src/`, add it as a regression test in `tests/`
+and fix the code. If the oracle in the target was wrong, fix the target. Either
+way, copy a small input that taught the fuzzer something into
+`fuzz/corpus/<target>/`.
+
+`package.json` overrides `tar` to 8.1.8 under `@jazzer.js/core`. Jazzer.js
+doesn't depend on `tar` itself. It comes in through `@jazzer.js/fuzzer`, then
+`cmake-js@8.0.1` (which asks for `tar@^7.5.6`) to build the native addon, and
+`npm audit` flagged that 7.x range. The override clears it. Drop it once
+`cmake-js` ships a `tar` range that audits clean. `npm ls tar` shows the path.
 
 ## Commit messages
 

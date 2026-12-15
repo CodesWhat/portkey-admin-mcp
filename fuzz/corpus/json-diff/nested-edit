@@ -1,0 +1,2 @@
+{"name":"a","tags":[1,2],"cfg":{"retry":1,"timeout":30}}
+{"name":"b","tags":[1,2,3],"cfg":{"retry":2},"extra":null}1
