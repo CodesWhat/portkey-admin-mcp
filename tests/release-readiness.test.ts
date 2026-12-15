@@ -240,7 +240,7 @@ test("release assets get an SBOM and attestations without gating the npm publish
 	assert.match(workflowSource, /node scripts\/generate-sbom\.mjs "\$sbom"/);
 	assert.match(
 		attestJob,
-		/needs: \[release-ref, github-release, package-npm\]/,
+		/needs: \[release-ref, github-release, package-npm, package-mcpb\]/,
 	);
 	assert.match(
 		attestJob,
@@ -322,20 +322,50 @@ test("the release workflow builds, attests and uploads the MCPB bundle", () => {
 		assert.ok(match, `release.yml must define the ${name} job`);
 		return match[0];
 	};
-	const packageJob = jobBlock("package-npm");
+	const npmJob = jobBlock("package-npm");
+	const mcpbJob = jobBlock("package-mcpb");
+	const publishJob = jobBlock("publish-npm");
 	const attestJob = jobBlock("attest-release-assets");
 
-	assert.match(packageJob, /node scripts\/build-mcpb\.mjs/);
-	assert.match(packageJob, /dist-mcpb\/portkey-admin-mcp-\$\{VERSION\}\.mcpb/);
-	assert.match(packageJob, /name: release-mcpb/);
+	// The bundle is built in its own read-only job so a bundle failure can
+	// never fail package-npm or hold up publish-npm.
+	assert.doesNotMatch(npmJob, /build-mcpb|release-mcpb/);
+	assert.match(mcpbJob, /node scripts\/build-mcpb\.mjs/);
+	assert.match(mcpbJob, /dist-mcpb\/portkey-admin-mcp-\$\{VERSION\}\.mcpb/);
+	assert.match(mcpbJob, /name: release-mcpb/);
+	assert.match(mcpbJob, /permissions:\n\s+contents: read\n/);
+	assert.doesNotMatch(mcpbJob, /id-token|attestations|contents: write/);
+	assert.match(mcpbJob, /needs: \[release-ref, ci, package-npm\]/);
+	assert.doesNotMatch(
+		// The block runs on into the next job's leading comment, so drop comments.
+		publishJob.replace(/^\s*#.*$/gm, ""),
+		/package-mcpb/,
+		"publish-npm must not wait on the MCPB job",
+	);
+
+	// attest-release-assets still ships the tarball and SBOM when the bundle
+	// job failed, and takes the bundle only when it succeeded.
+	assert.match(attestJob, /if: \$\{\{ !cancelled\(\) &&/);
+	assert.match(attestJob, /needs\.package-npm\.result == 'success'/);
+	assert.doesNotMatch(
+		attestJob.match(/^ {4}if: .*$/m)?.[0] ?? "",
+		/package-mcpb/,
+		"the attest job's if must not require the MCPB job",
+	);
 	assert.match(attestJob, /name: release-mcpb/);
 	assert.match(
 		attestJob,
-		/actions\/attest-build-provenance@[0-9a-f]{40}[\s\S]*?subject-path: \|\n\s+\$\{\{ steps\.assets\.outputs\.tarball \}\}\n\s+\$\{\{ steps\.assets\.outputs\.mcpb \}\}/,
+		/Download MCPB artifact\n\s+if: needs\.package-mcpb\.result == 'success'/,
 	);
 	assert.match(
 		attestJob,
-		/gh release upload .*"\$TARBALL" "\$SBOM" "\$MCPB" --clobber/,
+		/Attest MCPB build provenance\n\s+if: needs\.package-mcpb\.result == 'success'\n\s+uses: actions\/attest-build-provenance@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+subject-path: \$\{\{ steps\.assets\.outputs\.mcpb \}\}/,
+	);
+	assert.match(attestJob, /::warning::[^\n]*no \.mcpb bundle/);
+	assert.match(attestJob, /assets\+=\("\$MCPB"\)/);
+	assert.match(
+		attestJob,
+		/gh release upload "\$RELEASE_TAG" "\$\{assets\[@\]\}" --clobber/,
 	);
 });
 
