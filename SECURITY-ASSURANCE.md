@@ -112,7 +112,9 @@ Evidence: [`docs/VERCEL_DEPLOYMENT.md`](docs/VERCEL_DEPLOYMENT.md),
 ### Per-caller Portkey keys
 
 With `PORTKEY_CALLER_KEYS=true` (HTTP only, off by default), a request may send
-its own Portkey key in `x-portkey-api-key`. The server builds a Portkey service
+its own Portkey key in `x-portkey-api-key`. With `PORTKEY_CALLER_KEYS=required`
+it must: a request without the header gets a 401 even when `PORTKEY_API_KEY` is
+set, so no caller falls back to the operator key. The server builds a Portkey service
 for that key for that request alone: it is never cached, never stored in the
 shared-service memo, and no module-level cache holds a key or a per-key
 response (the tool schema caches are keyed by tool name, and the health probe

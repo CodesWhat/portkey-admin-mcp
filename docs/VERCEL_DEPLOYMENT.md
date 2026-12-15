@@ -60,7 +60,8 @@ Recommended:
 - `MCP_MAX_SESSIONS=100` (per-instance concurrent MCP request bound)
 - `PORTKEY_CALLER_KEYS=true` (optional: each caller sends their own Portkey key in
   `x-portkey-api-key`, and `PORTKEY_API_KEY` becomes optional. Vercel serves
-  HTTPS, which the header needs. Server auth still applies.)
+  HTTPS, which the header needs. Server auth still applies. Use `required` instead
+  of `true` to make every caller send their own key even when `PORTKEY_API_KEY` is set.)
 
 The rate-limit URL also accepts `MCP_REDIS_URL` then `REDIS_URL` as fallbacks.
 

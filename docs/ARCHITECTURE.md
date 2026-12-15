@@ -65,6 +65,8 @@ for the key for that request only. It bypasses `getSharedPortkeyService`, so the
 key is never memoized, and the tool wrapper masks it in tool results and error
 text. With no header the request uses the shared service built from
 `PORTKEY_API_KEY`; with neither it gets a 401 JSON-RPC error.
+`PORTKEY_CALLER_KEYS=required` drops that fallback: a request without the
+header gets the 401 even when `PORTKEY_API_KEY` is set.
 
 ## Transport boundaries
 
