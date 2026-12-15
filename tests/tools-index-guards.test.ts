@@ -939,6 +939,77 @@ describe("MT35 envelope inputs", () => {
 				),
 			);
 		});
+
+		// FZ13: an error envelope never carries an empty message.
+		it("uses the default message for an empty text block", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([{ type: "text", text: "" }], true)),
+				expected(FAILED, true),
+			);
+		});
+
+		it("keeps the raw text when the JSON message is empty", () => {
+			assert.deepEqual(
+				normalizeToolResult(
+					result([{ type: "text", text: '{"message":""}' }], true),
+				),
+				expected(
+					{
+						ok: false,
+						error: { message: '{"message":""}', details: { message: "" } },
+					},
+					true,
+				),
+			);
+		});
+
+		it("gives a passed-through error envelope with an empty message the default", () => {
+			const out = normalizeToolResult({
+				content: [],
+				structuredContent: {
+					ok: false,
+					error: { message: "", details: { code: "E1" } },
+				},
+			});
+			assert.deepEqual(
+				out,
+				expected({
+					ok: false,
+					error: { message: "Tool execution failed", details: { code: "E1" } },
+				}),
+			);
+		});
+
+		it("lets isError win over a structuredContent envelope that says ok", () => {
+			assert.deepEqual(
+				normalizeToolResult({
+					content: [{ type: "text", text: "tool failed" }],
+					isError: true,
+					structuredContent: { ok: true, data: 1 },
+				}),
+				expected({ ok: false, error: { message: "tool failed" } }, true),
+			);
+			assert.deepEqual(
+				normalizeToolResult({
+					content: [],
+					isError: true,
+					structuredContent: { ok: true, data: 1 },
+				}),
+				expected(FAILED, true),
+			);
+		});
+
+		it("keeps an error envelope from structuredContent when isError is set", () => {
+			const envelope = { ok: false, error: { message: "from envelope" } };
+			assert.deepEqual(
+				normalizeToolResult({
+					content: [{ type: "text", text: "ignored" }],
+					isError: true,
+					structuredContent: envelope,
+				}),
+				expected(envelope, true),
+			);
+		});
 	});
 
 	describe("measureToolResultBytes", () => {
