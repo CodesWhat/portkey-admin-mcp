@@ -1,13 +1,17 @@
 // Builds the .mcpb desktop extension (MCP Bundle) for Claude Desktop and other
 // MCPB hosts. Stages a clean directory with the built server, its production
 // dependencies and the manifest, validates it, then packs it with the official
-// CLI into dist-mcpb/portkey-admin-mcp-<version>.mcpb.
+// CLI into dist-mcpb/portkey-admin-mcp-<version>.mcpb. The bundle is
+// reproducible: staged files carry the commit time (or SOURCE_DATE_EPOCH), and
+// the packer runs with a pinned clock and sorted file order.
 import { execFileSync } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
+	lutimesSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -35,9 +39,49 @@ if (!existsSync(mcpbCli)) {
 	);
 }
 
-function run(command, args, cwd) {
-	execFileSync(command, args, { cwd, stdio: "inherit" });
+function run(command, args, cwd, env) {
+	execFileSync(command, args, {
+		cwd,
+		stdio: "inherit",
+		...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+	});
 }
+
+// SOURCE_DATE_EPOCH when set, otherwise the commit time. A zip entry can't
+// carry a date before 1980.
+function resolveSourceDateEpoch() {
+	const fromEnv = process.env.SOURCE_DATE_EPOCH;
+	const raw =
+		fromEnv !== undefined && fromEnv !== ""
+			? fromEnv
+			: execFileSync("git", ["log", "-1", "--format=%ct"], {
+					cwd: root,
+					encoding: "utf8",
+				}).trim();
+	const seconds = Number(raw);
+	if (!/^\d+$/.test(raw) || seconds < 315_532_800) {
+		throw new Error(
+			`Expected whole seconds since 1980-01-01 or later for the build time, got "${raw}"`,
+		);
+	}
+	return seconds;
+}
+
+// Stamp a directory and everything under it, directories and symlinks
+// included, without following symlinks out of the stage.
+function stampTree(dir, seconds) {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			stampTree(path, seconds);
+		} else {
+			lutimesSync(path, seconds, seconds);
+		}
+	}
+	lutimesSync(dir, seconds, seconds);
+}
+
+const sourceDateEpoch = resolveSourceDateEpoch();
 
 run(npm, ["run", "build"], root);
 
@@ -76,7 +120,23 @@ try {
 	const outDir = join(root, "dist-mcpb");
 	const output = join(outDir, `portkey-admin-mcp-${version}.mcpb`);
 	mkdirSync(outDir, { recursive: true });
-	run(process.execPath, [mcpbCli, "pack", stage, output], root);
+	stampTree(stage, sourceDateEpoch);
+	// The packer ignores file times and stamps entries with the clock, so the
+	// preload pins the clock and sorts its directory walk. TZ is fixed because
+	// the zip stores local wall-clock time.
+	run(
+		process.execPath,
+		[
+			"--import",
+			join(root, "scripts/mcpb-pack-preload.mjs"),
+			mcpbCli,
+			"pack",
+			stage,
+			output,
+		],
+		root,
+		{ SOURCE_DATE_EPOCH: String(sourceDateEpoch), TZ: "UTC" },
+	);
 
 	const bytes = statSync(output).size;
 	console.log(`\n${output}`);
