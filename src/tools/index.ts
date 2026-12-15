@@ -612,7 +612,8 @@ function formatToolEnvelope(envelope: StandardToolEnvelope): string {
 	return JSON.stringify(envelope);
 }
 
-function normalizeToolResult(result: CallToolResult): CallToolResult {
+/** @internal Exported for tests. */
+export function normalizeToolResult(result: CallToolResult): CallToolResult {
 	// When a tool callback used jsonResult() (src/tools/utils.ts) with a plain
 	// object payload, result.structuredContent already holds that original
 	// object. Use it directly instead of re-parsing content[0].text, which
@@ -648,8 +649,10 @@ function normalizeToolResult(result: CallToolResult): CallToolResult {
 /**
  * Bytes this result puts on the wire. The envelope travels twice: as the text
  * block, which JSON-RPC escapes as a string, and as structuredContent.
+ *
+ * @internal Exported for tests.
  */
-function measureToolResultBytes(result: CallToolResult): number {
+export function measureToolResultBytes(result: CallToolResult): number {
 	const text = getFirstTextContent(result) ?? "";
 	return Buffer.byteLength(JSON.stringify(text)) + Buffer.byteLength(text);
 }
