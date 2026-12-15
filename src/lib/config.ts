@@ -98,8 +98,8 @@ export function resolveCallerKeys(
 ): CallerKeysSetting {
 	const enabled = parseCallerKeysFlag();
 	if (enabled && transport !== "http") {
-		Logger.debug(
-			"PORTKEY_CALLER_KEYS is ignored with the stdio transport; PORTKEY_API_KEY is used",
+		Logger.warn(
+			"PORTKEY_CALLER_KEYS only applies to the HTTP server and is ignored with the stdio transport; PORTKEY_API_KEY is used",
 		);
 		return false;
 	}
@@ -117,19 +117,26 @@ function parseStrictInteger(value: string): number {
 
 /**
  * Get server configuration from environment variables with defaults
+ * @param transportOverride Entry points that are the HTTP server by
+ * construction (the HTTP app) pass `"http"`, so a missing MCP_TRANSPORT can't
+ * make them resolve settings such as PORTKEY_CALLER_KEYS as stdio. A set
+ * MCP_TRANSPORT is still validated.
  * @returns ServerConfig with values from env vars or defaults
  */
-export function getServerConfig(): ServerConfig {
-	const transport = (process.env.MCP_TRANSPORT?.trim() || "stdio") as
+export function getServerConfig(
+	transportOverride?: "stdio" | "http",
+): ServerConfig {
+	const configuredTransport = (process.env.MCP_TRANSPORT?.trim() || "stdio") as
 		| "stdio"
 		| "http";
 
 	// Validate transport value
-	if (transport !== "stdio" && transport !== "http") {
+	if (configuredTransport !== "stdio" && configuredTransport !== "http") {
 		throw new Error(
-			`Invalid MCP_TRANSPORT value: ${transport}. Must be 'stdio' or 'http'`,
+			`Invalid MCP_TRANSPORT value: ${configuredTransport}. Must be 'stdio' or 'http'`,
 		);
 	}
+	const transport = transportOverride ?? configuredTransport;
 	const retiredSettings = [
 		"MCP_SESSION_MODE",
 		"MCP_SESSION_TIMEOUT",

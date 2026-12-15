@@ -31,6 +31,7 @@ release until that reference and the release notes say so.
 ### Fixed
 
 - An empty or whitespace-only `PORTKEY_BASE_URL` now falls back to the default Portkey URL instead of failing at startup. MCPB hosts pass an empty string when the optional base URL field is left blank.
+- `PORTKEY_CALLER_KEYS` no longer goes quiet when the HTTP server starts without `MCP_TRANSPORT=http`. `npm run start:http`, the `portkey-admin-mcp-http` bin and the Vercel handler don't set it, so the flag was read as stdio and dropped, and with `PORTKEY_CALLER_KEYS=required` every request, even one with no header, ran on `PORTKEY_API_KEY`. The HTTP app now always resolves the flag as HTTP. Setting the flag under the stdio server now logs a warning (it used to be a debug line) saying it only applies to the HTTP server.
 
 ### Security
 

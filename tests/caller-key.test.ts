@@ -549,6 +549,63 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			});
 		}
 
+		describe("when MCP_TRANSPORT is not set", () => {
+			// start:http, the portkey-admin-mcp-http bin and the Vercel handler all
+			// build the HTTP app without MCP_TRANSPORT. The flag must still apply,
+			// or every request quietly runs on the operator key.
+			const required = {
+				MCP_TRANSPORT: undefined,
+				PORTKEY_CALLER_KEYS: "required",
+				PORTKEY_API_KEY: ENV_KEY,
+			} as const;
+
+			it("resolves the flag as HTTP in the server config", () => {
+				const restore = applyEnvironment(required);
+				try {
+					assert.equal(process.env.MCP_TRANSPORT, undefined);
+					assert.equal(getServerConfig().callerKeys, false);
+					const config = getServerConfig("http");
+					assert.equal(config.callerKeys, "required");
+					assert.equal(config.transport, "http");
+				} finally {
+					restore();
+				}
+			});
+
+			it("refuses a request with no header and never reaches upstream", async () => {
+				await withApp(required, async ({ upstream, callTool }) => {
+					const reply = await callTool();
+					assert.equal(reply.status, 401, reply.text);
+					assert.equal(reply.body.error?.code, -32001);
+					assert.ok(!reply.text.includes(ENV_KEY), "response echoed the key");
+					assert.equal(upstream.calls.length, 0);
+				});
+			});
+
+			it("refuses a short header with 400 and never reaches upstream", async () => {
+				await withApp(required, async ({ upstream, callTool }) => {
+					const reply = await callTool({ callerKey: "short" });
+					assert.equal(reply.status, 400, reply.text);
+					assert.equal(upstream.calls.length, 0);
+				});
+			});
+
+			it("sends a valid caller key upstream as that caller's key, not the operator's", async () => {
+				await withApp(required, async ({ upstream, callTool }) => {
+					const callerKey = "caller-only-key-0003";
+					const reply = await callTool({ callerKey });
+					assert.equal(reply.status, 200, reply.text);
+					assert.notEqual(reply.body.result?.isError, true, reply.text);
+					assert.deepEqual(
+						upstream.calls.map((call) => call.key),
+						[callerKey],
+					);
+					assert.match(resultText(reply), new RegExp(`ws-${label(callerKey)}`));
+					assert.ok(!reply.text.includes(label(ENV_KEY)));
+				});
+			});
+		});
+
 		it("serves a request that sends its own key when the flag is required", async () => {
 			await withApp(
 				{ PORTKEY_CALLER_KEYS: "required", PORTKEY_API_KEY: ENV_KEY },
@@ -1090,7 +1147,7 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 	});
 
 	describe("stdio", () => {
-		it("ignores the flag with a debug log and still requires PORTKEY_API_KEY", async () => {
+		it("ignores the flag with a warning and still requires PORTKEY_API_KEY", async () => {
 			const upstream = await startUpstream();
 			const restore = applyEnvironment({
 				MCP_TRANSPORT: "stdio",
@@ -1098,13 +1155,13 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 				PORTKEY_BASE_URL: upstream.baseUrl,
 			});
 			try {
-				const debug = mock.method(Logger, "debug", () => {});
+				const warn = mock.method(Logger, "warn", () => {});
 				assert.equal(resolveCallerKeys("stdio"), false);
 				assert.equal(getServerConfig().callerKeys, false);
 				assert.ok(
-					debug.mock.calls.some((call) =>
-						String(call.arguments[0]).includes(
-							"PORTKEY_CALLER_KEYS is ignored",
+					warn.mock.calls.some((call) =>
+						/PORTKEY_CALLER_KEYS only applies to the HTTP server/.test(
+							String(call.arguments[0]),
 						),
 					),
 				);
@@ -1174,6 +1231,41 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			} finally {
 				restore();
 				await upstream.close();
+			}
+		});
+
+		it("warns, not debug-logs, when the flag is on under stdio and stays quiet when it is off", () => {
+			for (const [flag, expected] of [
+				["true", 1],
+				["1", 1],
+				["required", 1],
+				["false", 0],
+				["0", 0],
+				[undefined, 0],
+			] as const) {
+				const restore = applyEnvironment({
+					MCP_TRANSPORT: "stdio",
+					PORTKEY_CALLER_KEYS: flag,
+				});
+				try {
+					const warn = mock.method(Logger, "warn", () => {});
+					const debug = mock.method(Logger, "debug", () => {});
+					assert.equal(resolveCallerKeys("stdio"), false, String(flag));
+					const warnings = warn.mock.calls.filter((call) =>
+						/only applies to the HTTP server/.test(String(call.arguments[0])),
+					);
+					assert.equal(warnings.length, expected, String(flag));
+					assert.equal(
+						debug.mock.calls.filter((call) =>
+							String(call.arguments[0]).includes("PORTKEY_CALLER_KEYS"),
+						).length,
+						0,
+						String(flag),
+					);
+				} finally {
+					mock.restoreAll();
+					restore();
+				}
 			}
 		});
 
