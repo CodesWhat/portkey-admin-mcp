@@ -8,8 +8,8 @@
  * MT35a (scoped Stryker run 49520241202 on dev/0.16 at e9cc730) left 31
  * survivors in src/tools/index.ts lines 260-670. 17 are killed in the
  * "MT35a envelope seams" block and the escapeRegExp case under "error
- * wrapping". Five of the other 14 cannot change observable behaviour, so they
- * have no test; the last nine are killed through the exported
+ * wrapping". Four of the other 14 cannot change observable behaviour, so they
+ * have no test; the last ten are killed through the exported
  * normalizeToolResult. Line numbers are those of that run.
  *
  * - 267 (block emptied) and 268 (`false` to `true`) in isToolAnnotationsLike:
@@ -25,7 +25,7 @@
  *   end of the function and returns undefined, the same value as the explicit
  *   `return undefined`.
  *
- * The other nine (576, 577 x2, 582 x2, 595 x2, 596 x2 and 653) were first
+ * The other ten (576, 577 x2, 582 x2, 595 x2, 596 x2 and 653) were first
  * recorded here as equivalent because every registered callback hands the
  * wrapper one text block. normalizeToolResult and measureToolResultBytes are
  * now exported for tests, and the "MT35 envelope inputs" block feeds them empty,
