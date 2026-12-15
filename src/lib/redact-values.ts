@@ -17,7 +17,8 @@ export const REDACTED_VALUE = "[REDACTED]";
 
 /**
  * Every spelling to remove, in the order they are removed: for each value, its
- * JSON-escaped spelling, its percent-encoded spelling, then the value itself.
+ * JSON-escaped spelling, its percent-encoded spelling (in uppercase and, when
+ * that differs, lowercase hex), then the value itself.
  * Built once per redaction call so a walk over a large result doesn't rebuild
  * them for every string and property name.
  */
@@ -37,6 +38,14 @@ function prepareNeedles(values: readonly string[]): Needles {
 		const encoded = encodeURIComponent(value);
 		if (encoded !== value) {
 			needles.push(encoded);
+			// Some upstreams and proxies echo the same escapes in lowercase hex
+			// (%2b for %2B), which an exact match on the uppercase form misses.
+			const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, (hex) =>
+				hex.toLowerCase(),
+			);
+			if (lowerHex !== encoded) {
+				needles.push(lowerHex);
+			}
 		}
 		needles.push(value);
 	}

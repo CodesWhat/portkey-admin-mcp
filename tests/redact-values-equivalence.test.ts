@@ -43,6 +43,21 @@ const NUM_RUNS = 1000;
 // Reference: the algorithm before the spellings were prepared once
 // ---------------------------------------------------------------------------
 
+/** The percent-encoded spelling with its hex digits in lowercase (%2b for %2B). */
+function refLowerHex(encoded: string): string {
+	let lowered = "";
+	for (let index = 0; index < encoded.length; index += 1) {
+		const char = encoded[index] as string;
+		if (char === "%") {
+			lowered += `%${encoded.slice(index + 1, index + 3).toLowerCase()}`;
+			index += 2;
+		} else {
+			lowered += char;
+		}
+	}
+	return lowered;
+}
+
 function refRedactString(text: string, values: readonly string[]): string {
 	let redacted = text;
 	for (const value of values) {
@@ -53,6 +68,10 @@ function refRedactString(text: string, values: readonly string[]): string {
 		const encoded = encodeURIComponent(value);
 		if (encoded !== value) {
 			redacted = redacted.split(encoded).join(REDACTED_VALUE);
+			const lowerHex = refLowerHex(encoded);
+			if (lowerHex !== encoded) {
+				redacted = redacted.split(lowerHex).join(REDACTED_VALUE);
+			}
 		}
 		redacted = redacted.split(value).join(REDACTED_VALUE);
 	}
@@ -312,11 +331,12 @@ const filler = fc.constantFrom(
  */
 function textAround(keys: readonly string[]): fc.Arbitrary<string> {
 	const spelling = fc
-		.tuple(fc.constantFrom(...keys), fc.constantFrom(0, 1, 2))
+		.tuple(fc.constantFrom(...keys), fc.constantFrom(0, 1, 2, 3))
 		.map(([key, form]) => {
 			if (form === 0) return key;
 			if (form === 1) return JSON.stringify(key).slice(1, -1);
-			return encodeURIComponent(key);
+			if (form === 2) return encodeURIComponent(key);
+			return refLowerHex(encodeURIComponent(key));
 		});
 	return fc
 		.array(fc.oneof({ weight: 2, arbitrary: filler }, spelling), {

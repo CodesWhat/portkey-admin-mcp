@@ -1095,6 +1095,57 @@ describe("BaseService API key redaction", () => {
 		});
 	});
 
+	it("redacts every spelling of a key with +, / and = from the error and the HTTP failure log", async () => {
+		const key = "caller+key/ABCD=EFGH~1234";
+		const encoded = encodeURIComponent(key);
+		const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, (hex) =>
+			hex.toLowerCase(),
+		);
+		const jsonEscaped = JSON.stringify(key).slice(1, -1);
+		// A key with a quote and a backslash, so its JSON-escaped spelling differs.
+		const quoted = 'caller"key\\ABCD-EFGH-1234';
+		for (const [apiKey, echoes] of [
+			[key, [key, encoded, lowerHex]],
+			[quoted, [quoted, JSON.stringify(quoted).slice(1, -1)]],
+		] as const) {
+			const service = new TestBaseService(apiKey, BASE_URL);
+			enqueue(
+				{
+					error: {
+						message: `bad key ${echoes.join(" | ")} ; x=${encodeURIComponent(apiKey)}`,
+					},
+				},
+				401,
+			);
+			const original = Logger.error;
+			const logged: Array<Record<string, unknown>> = [];
+			Logger.error = ((_message: string, extra?: Record<string, unknown>) => {
+				logged.push(extra ?? {});
+			}) as typeof Logger.error;
+			let thrown = "";
+			try {
+				await assert.rejects(service.read("/resources"), (error: unknown) => {
+					thrown = (error as Error).message;
+					return true;
+				});
+			} finally {
+				Logger.error = original;
+			}
+			assert.equal(logged.length, 1);
+			const line = String(logged[0]?.error);
+			assert.match(line, /\[REDACTED\]/);
+			for (const spelling of [
+				apiKey,
+				encodeURIComponent(apiKey),
+				...echoes,
+				...(apiKey === key ? [jsonEscaped, lowerHex] : []),
+			]) {
+				assert.ok(!line.includes(spelling), `log line kept ${spelling}`);
+				assert.ok(!thrown.includes(spelling), `error kept ${spelling}`);
+			}
+		}
+	});
+
 	it("leaves the missing-credential placeholder as it is in an unauthenticated error", async () => {
 		const service = new TestBaseService(MISSING_API_KEY_PLACEHOLDER, BASE_URL);
 		enqueue(

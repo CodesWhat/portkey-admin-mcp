@@ -1504,6 +1504,38 @@ describe("redaction of tool results", { concurrency: false }, () => {
 		assert.ok(!JSON.stringify(failed).includes(encoded));
 	});
 
+	it("scrubs the lowercase-hex percent-encoded key from text, names and error text", async () => {
+		const secret = "caller+key/ABCD=EFGH~1234";
+		const encoded = encodeURIComponent(secret);
+		const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, (hex) =>
+			hex.toLowerCase(),
+		);
+		assert.equal(lowerHex, "caller%2bkey%2fABCD%3dEFGH~1234");
+
+		const ok = await redactingTool([secret], {
+			echoed: `https://api.example.com/v1/x?api_key=${lowerHex}&page=1`,
+			upper: `?k=${encoded}`,
+			[lowerHex]: "named",
+		})({ id: "e" }, {});
+		const okText = JSON.stringify(ok);
+		assert.ok(!okText.includes(lowerHex), okText);
+		assert.ok(!okText.includes(encoded), okText);
+		assert.deepEqual((ok.structuredContent as { data: unknown }).data, {
+			echoed: "https://api.example.com/v1/x?api_key=[REDACTED]&page=1",
+			upper: "?k=[REDACTED]",
+			"[REDACTED]": "named",
+		});
+
+		const failed = await redactingTool(
+			[secret],
+			undefined,
+			new Error(`upstream rejected /v1/x?api_key=${lowerHex}`),
+		)({ id: "e" }, {});
+		assert.equal(failed.isError, true);
+		assert.ok(!JSON.stringify(failed).includes(lowerHex));
+		assert.match(JSON.stringify(failed), /api_key=\[REDACTED\]/);
+	});
+
 	it("leaves a key alone that has no percent-encoded spelling of its own", () => {
 		const plain = "plain-key-0123456789";
 		assert.equal(encodeURIComponent(plain), plain);

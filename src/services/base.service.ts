@@ -13,6 +13,7 @@ import {
 } from "../lib/fetch.js";
 import { Logger } from "../lib/logger.js";
 import { isInvalidPathSegment } from "../lib/path-segment.js";
+import { redactStringValues } from "../lib/redact-values.js";
 
 export const DEFAULT_BASE_URL = "https://api.portkey.ai/v1";
 const DEFAULT_PUBLIC_BASE_URL = "https://api.portkey.ai";
@@ -311,13 +312,15 @@ export class BaseService {
 	/**
 	 * Remove this service's API key from text headed for a log or an error.
 	 * An upstream 401 body can echo the key it rejected, and that text becomes
-	 * a FetchError message, a log line and a tool result.
+	 * a FetchError message, a log line and a tool result. It goes through the
+	 * same scrubber as tool results, so the JSON-escaped and percent-encoded
+	 * spellings of a key are removed here too.
 	 */
 	private redactApiKey(text: string): string {
 		if (this.apiKey === MISSING_API_KEY_PLACEHOLDER) {
 			return text;
 		}
-		return text.split(this.apiKey).join("[REDACTED]");
+		return redactStringValues(text, [this.apiKey]);
 	}
 
 	private redactApiError(apiError: PortkeyApiError): PortkeyApiError {
