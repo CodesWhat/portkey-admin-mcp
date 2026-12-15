@@ -42,6 +42,8 @@ release until that reference and the release notes say so.
 - Result scrubbing stops at 64 levels, like header masking. A `structuredContent` nested thousands deep used to overflow the stack and come back as an error result. It now scrubs, and anything below the cap comes back as `[REDACTED]`.
 - `npm audit` is back to 0 at every severity. The `@anthropic-ai/mcpb` packaging tool (a dev dependency, never shipped) pulled in `tmp` (arbitrary file write through a symlinked `dir`, and path traversal through the prefix or postfix) and a nested `zod` (memory exhaustion on oversized constrained collections). `overrides` now pin `tmp` to 0.2.7 and mcpb's `zod` to 4.6.7, the same version the server uses. The production tree was already clean.
 
+- The `CI` and `Coverage` workflows now key their concurrency group on the pull request number instead of the head branch name. `github.head_ref` has no fork owner in it, so a fork PR from a branch named like a maintainer's (`dev/0.16`, say) shared its group and cancelled the maintainer's run. The release workflow's `attest-release-assets` job, which signs the release attestations, now runs in the protected `release` environment like the other publishing jobs.
+
 ### Tests
 
 - CI builds the `.mcpb` a second time, from a fresh stage, and fails if its sha256 differs from the first build.

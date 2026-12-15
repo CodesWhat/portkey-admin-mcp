@@ -206,8 +206,16 @@ test("every publishing job uses the protected release environment", () => {
 	);
 	assert.equal(
 		workflowSource.match(/^\s{4}environment: release$/gm)?.length,
-		3,
-		"GitHub Release, npm publish, and MCP Registry publish must all use the release environment",
+		4,
+		"GitHub Release, npm publish, MCP Registry publish and the attestation signing job must all use the release environment",
+	);
+	const attestHeader = workflowSource.match(
+		/^ {2}attest-release-assets:\n[\s\S]*?(?=^ {2}permissions:|^ {4}permissions:)/m,
+	);
+	assert.match(
+		attestHeader?.[0] ?? "",
+		/^ {4}environment: release$/m,
+		"attest-release-assets holds id-token: write and must run in the release environment",
 	);
 	assert.match(
 		releaseGuide,
@@ -790,6 +798,41 @@ test("the Docker builder and CI install dependencies without lifecycle scripts",
 				`${name}.yml installs with lifecycle scripts: ${line.trim()}`,
 			);
 		}
+	}
+});
+
+test("no pull request workflow keys a concurrency group on the head branch name", () => {
+	// github.head_ref has no fork-owner prefix, so a fork PR from a branch named
+	// like a maintainer's would share its group and cancel its CI. The PR number
+	// can't be aliased.
+	const directory = `${root}.github/workflows`;
+	const workflows = readdirSync(directory).filter((name) =>
+		/\.ya?ml$/.test(name),
+	);
+	assert.ok(workflows.length > 0);
+	for (const name of workflows) {
+		const source = readFileSync(join(directory, name), "utf8");
+		for (const [, group] of source.matchAll(/^\s*group:\s*(.*)$/gm)) {
+			assert.doesNotMatch(
+				group ?? "",
+				/github\.head_ref/,
+				`${name} keys a concurrency group on github.head_ref`,
+			);
+		}
+	}
+	for (const [name, prefix] of [
+		["ci.yml", "ci"],
+		["coverage.yml", "coverage"],
+		["website.yml", "website"],
+	] as const) {
+		assert.match(
+			readFileSync(join(directory, name), "utf8"),
+			new RegExp(
+				`^\\s*group: ${prefix}-\\$\\{\\{ github\\.event_name \\}\\}-\\$\\{\\{ github\\.event\\.pull_request\\.number \\|\\| github\\.ref \\}\\}$`,
+				"m",
+			),
+			name,
+		);
 	}
 });
 
