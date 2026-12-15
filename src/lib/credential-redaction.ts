@@ -432,7 +432,7 @@ function isPortkeyConfigHeaderName(name: string): boolean {
 // A value that opens like a JSON object or array, after any leading whitespace
 // or zero-width characters (zero-width space, non-joiner, joiner, word joiner
 // and the BOM). Other prefixes, such as `x{`, don't make an inline config.
-const INLINE_CONFIG_START = /^[\s​-‍⁠﻿]*[{[]/;
+const INLINE_CONFIG_START = /^[\s\u200B-\u200D\u2060\uFEFF]*[{[]/;
 
 /**
  * Masks credentials inside an inline `x-portkey-config` value. A JSON object or
