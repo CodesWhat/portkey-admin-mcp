@@ -37,10 +37,11 @@ Release source archives are byte-for-byte identical to the npm tarball.
 ## Verify release assets
 
 Each GitHub Release carries the npm tarball
-(`portkey-admin-mcp-<version>.tgz`) and a CycloneDX SBOM of its production
-dependencies (`portkey-admin-mcp-<version>.cdx.json`). Both have GitHub
-artifact attestations. Download the assets, then verify them with the GitHub
-CLI:
+(`portkey-admin-mcp-<version>.tgz`), a CycloneDX SBOM of its production
+dependencies (`portkey-admin-mcp-<version>.cdx.json`) and the Claude Desktop
+extension (`portkey-admin-mcp-<version>.mcpb`). The tarball and the extension
+have GitHub artifact attestations, and the SBOM has one that names the tarball
+as its subject. Download the assets, then verify them with the GitHub CLI:
 
 ```bash
 gh release download v<version> --repo CodesWhat/portkey-admin-mcp --pattern 'portkey-admin-mcp-*'
@@ -51,8 +52,10 @@ jq -e --slurpfile sbom portkey-admin-mcp-<version>.cdx.json \
   verified-sbom-attestations.json
 ```
 
-The first verify checks the SLSA build provenance. The second checks the SBOM
-attestation, which names the tarball as its subject, so verify the `.tgz` and
+The first verify checks the SLSA build provenance, and the same command works
+on the `.mcpb` extension (`gh attestation verify
+portkey-admin-mcp-<version>.mcpb --repo CodesWhat/portkey-admin-mcp`). The
+second checks the SBOM attestation, which names the tarball as its subject, so verify the `.tgz` and
 not the `.cdx.json`. The signed SBOM is carried inside that attestation, so the
 `jq` step checks that the downloaded `.cdx.json` matches it; a swapped release
 asset fails there. Releases published before the attestations were added have
