@@ -179,7 +179,9 @@ never appear in `tools/list`, and calling one returns the usual unknown-tool err
 applies to stdio and HTTP alike and runs after domain filtering, so
 `PORTKEY_TOOL_DOMAINS` and `?tools=` intersect with it. That leaves 112 of the 226
 tools. `true`, `false`, `1` and `0` are accepted in any case; any other value, such as
-`yes`, stops startup with an error instead of leaving write tools exposed.
+`yes`, stops startup with an error instead of leaving write tools exposed. If
+`PORTKEY_TOOL_DOMAINS` and read-only mode together leave no tools (for example `tracing`
+with `PORTKEY_READ_ONLY=true`), startup logs one warning that the server exposes no tools.
 
 Read-only mode limits what this server registers. It doesn't change what the Portkey
 API key itself is allowed to do, so keep using a least-privileged key too.
