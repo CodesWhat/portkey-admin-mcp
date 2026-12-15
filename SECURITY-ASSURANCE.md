@@ -86,7 +86,10 @@ Registered tools use explicit schemas, descriptions, and annotations. Version
 across nested tool input before schema validation, alongside the HTTP body-size
 limit. Cross-field rules are normalized into the same error envelope. Path segments are
 encoded, query parameters are constructed from validated values, and service
-errors are converted without exposing configured credentials. The in-process
+errors are converted without exposing configured credentials. Echoed input is
+bounded: `search_tools` rejects a query over 500 characters, the discover-mode
+unknown-tool error scrubs the name and clips it to 100 characters, and the
+`[REDACTED]` marker error names at most 20 paths and counts the rest. The in-process
 service cache stores a SHA-256 key digest rather than a plaintext API key.
 
 Evidence: [`src/tools/`](src/tools), [`src/services/`](src/services),
@@ -149,6 +152,20 @@ The operator's own `PORTKEY_API_KEY` gets the same scrubbing whenever a request
 runs on it: stdio, HTTP without caller keys, and the `PORTKEY_CALLER_KEYS=true`
 fallback. An operator key shorter than 16 characters, or the missing-key
 placeholder, is skipped, because scrubbing a short value would mangle results.
+The operator key is trimmed once where it is read, and a blank value counts as
+unset, so the key that is sent and the key that is scrubbed are the same string.
+The percent-encoded spelling is matched whatever the case of its hex digits,
+including mixed case.
+
+The same masking reaches places outside a tool result. The `changes` diff in a
+`dry_run` of `update_config` or `update_guardrail` scrubs each value under its
+own key, so userinfo in a replaced URL is masked in `before` and `after` as well
+as in `current`. Log reads mask an inline `x-portkey-config` value that opens
+with `{` or `[` but isn't valid JSON as `[REDACTED]`, even with zero-width
+characters before the brace. Request logs and the oversize-response error scrub
+the key from the request path and cap it at 512 characters. A write payload
+nested deeper than 64 levels is refused before the `[REDACTED]` marker check
+rather than walked.
 
 The caller key is the caller's Portkey credential. It doesn't replace MCP
 authentication: bearer or Clerk auth still runs first and gates the endpoint.

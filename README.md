@@ -233,7 +233,7 @@ PORTKEY_TOOL_MODE=discover \
 npx -y portkey-admin-mcp
 ```
 
-- `search_tools` takes `query` (and an optional `limit`, 1 to 50, default 20). Every word
+- `search_tools` takes `query` (at most 500 characters) and an optional `limit`, 1 to 50, default 20. Every word
   has to match the tool's name, title, description or domain, and name matches rank
   first. It returns `name`, `title`, a one-sentence `summary`, `domain` and `readOnly`
   for each hit, plus the `total`.
@@ -447,7 +447,7 @@ curl https://mcp.example.com/mcp \
   `_meta` and in non-text content blocks such as embedded resource text, but not
   base64 `data` or `blob`), so the MCP envelope fields such as `content[].type`
   and `isError` are never rewritten. The percent-encoded form of the key is
-  masked as well as the raw one. If two
+  masked as well as the raw one, whatever the case of the hex digits. If two
   property names mask to the same text, the later ones get a `#2`, `#3`
   suffix so no value is lost.
 - The caller key is the caller's Portkey credential. It doesn't replace the
@@ -464,7 +464,7 @@ trust whoever runs the server.
 
 | Variable                                                                         | Default                                | Description                                                                                                                                                                                                                                                                                                                                                                                                         |
 | -------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORTKEY_API_KEY`                                                                | (required)                             | Your Portkey API key. Optional only in HTTP mode with `PORTKEY_CALLER_KEYS` on (stdio always needs it)                                                                                                                                                                                                                                                                                                              |
+| `PORTKEY_API_KEY`                                                                | (required)                             | Your Portkey API key. Optional only in HTTP mode with `PORTKEY_CALLER_KEYS` on (stdio always needs it). Leading and trailing whitespace is trimmed, and a blank value counts as unset                                                                                                                                                                                                                               |
 | `PORTKEY_BASE_URL`                                                               | `https://api.portkey.ai/v1`            | Portkey Admin API base URL. An empty or blank value falls back to the default. Prisma AIRS/SCM URLs are not compatible; credentialed requests never auto-follow redirects                                                                                                                                                                                                                                           |
 | `PORTKEY_ALLOW_PRIVATE_BASE_URL`                                                 | —                                      | Set to `true` to allow a literal loopback/private `PORTKEY_BASE_URL`                                                                                                                                                                                                                                                                                                                                                |
 | `PORTKEY_ALLOW_INSECURE_HTTP`                                                    | —                                      | Separately set to `true` only when a trusted self-hosted gateway cannot use HTTPS                                                                                                                                                                                                                                                                                                                                   |
