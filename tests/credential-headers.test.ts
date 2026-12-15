@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import fc from "fast-check";
 import {
 	assertNoRedactedMarkers,
+	diffRedacted,
 	findRedactedMarkers,
 	isCredentialHeaderName,
 	isRedactedKey,
@@ -2001,5 +2002,103 @@ describe("SR4 leftovers", () => {
 		}
 		assert.equal(findRedactedMarkers(shallow).length, 1);
 		assert.doesNotThrow(() => assertNoRedactedMarkers({ a: { b: [1, "x"] } }));
+	});
+});
+
+// MT41 (scoped local run on 0fb7ce9) over the lines SR4 changed in
+// src/lib/credential-redaction.ts left 13 survivors. 4 are killed in the
+// "MT41" blocks below. These 9 cannot change observable behaviour, so they
+// have no test. Line numbers are those of that run.
+//
+// - 31 `.filter(Boolean)` dropped from keyWords: the only empty words a split
+//   on `/[_\-.\s]+/` can yield sit at the very start or end of the key. A
+//   leading one is never read, and a trailing one makes `next` "" instead of
+//   undefined after a `token`, which `!TOKEN_NON_SECRET_NEXT.has(next)` treats
+//   the same.
+// - 34 `/[_\-.\s]+/` to `/[_\-.\s]/` (the same one MT37 recorded at 31): the
+//   empty words between adjacent separators are dropped by `.filter(Boolean)`.
+// - 55 `word.length > 5` to true and to `>= 5`: a word of 5 or fewer characters
+//   that ends in "token" is "token", which the first operand of the `||`
+//   already handles.
+// - 58 `next === undefined` to false: `TOKEN_NON_SECRET_NEXT.has(undefined)` is
+//   false, so `!has(next)` is true for a missing next word anyway.
+// - 163 `index < value.length` to `<=` in collectRedactedMarkers: element
+//   `length` is undefined, which is neither the marker nor an object, so the
+//   extra call returns at once and only builds a path string.
+// - 457 `typeof value !== "string"` to false in redactPortkeyConfigValue: the
+//   non-strings left after the object and array branches are JSON scalars, and
+//   JSON.parse of one parses back to a scalar, which the check below hands
+//   back as it is.
+// - 467 `!isPlainObject(parsed) && !Array.isArray(parsed)` to false: a parsed
+//   scalar goes through redactCredentials, which returns it as it is, and its
+//   serialisation equals itself, so `value` is returned.
+// - 471 `redacted === undefined` to false: the redacted copy is capped in
+//   depth and built from parsed JSON, so it always serialises and the check
+//   never fires.
+
+describe("MT41 diffRedacted redacts a root value as the root", () => {
+	it("keeps a value nested 64 deep whole when a root replace carries it", () => {
+		// Redacting it as `{ undefined: value }` would add a level and collapse it.
+		const [change] = diffRedacted(nest(64, "leaf"), "plain");
+
+		assert.equal(change?.op, "replace");
+		assert.equal(change?.path, "");
+		assert.deepEqual(descend(change?.before), { hops: 64, end: "leaf" });
+		assert.equal(change?.after, "plain");
+	});
+});
+
+describe("MT41 marker walk depth boundary", () => {
+	it("walks a marker under 64 nested objects and refuses 65", () => {
+		assert.deepEqual(findRedactedMarkers(nest(64, MASK)), [
+			Array.from({ length: 64 }, () => "n").join("."),
+		]);
+		assert.throws(
+			() => findRedactedMarkers(nest(65, MASK)),
+			/nested more than 64 levels/,
+		);
+		assert.throws(
+			() => assertNoRedactedMarkers(nest(65, MASK)),
+			/nested more than 64 levels/,
+		);
+	});
+
+	it("names a path of 200 characters whole and cuts one of 201", () => {
+		const whole = "k".repeat(200);
+		assert.throws(
+			() => assertNoRedactedMarkers({ [whole]: MASK }),
+			(error: Error) => {
+				assert.ok(
+					error.message.includes(`at ${whole}. ${MASK} is the mask`),
+					error.message,
+				);
+				return true;
+			},
+		);
+		assert.throws(
+			() => assertNoRedactedMarkers({ [`${whole}k`]: MASK }),
+			(error: Error) => {
+				assert.ok(
+					error.message.includes(`at ${whole}.... ${MASK} is the mask`),
+					error.message,
+				);
+				return true;
+			},
+		);
+	});
+});
+
+describe("MT41 x-portkey-config array at the depth cap", () => {
+	it("collapses a repeated config header at the cap and not before", () => {
+		const headers = { "x-portkey-config": ["pc-abc"] };
+		const at = redactLogHeaders(nest(62, { headers }));
+		const below = redactLogHeaders(nest(61, { headers }));
+
+		assert.deepEqual(descend(at).end, {
+			headers: { "x-portkey-config": MASK },
+		});
+		assert.deepEqual(descend(below).end, {
+			headers: { "x-portkey-config": ["pc-abc"] },
+		});
 	});
 });

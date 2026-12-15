@@ -1214,3 +1214,16 @@ describe("following the continuation hint from any starting point", () => {
 		assert.ok(covered.calls >= 1000, `calls: ${covered.calls}`);
 	});
 });
+
+// MT41 (scoped local run on 0fb7ce9) over the lines PF1 changed in
+// src/lib/list-truncation.ts left 2 survivors. Both are in prefixTextSizer and
+// neither can change observable behaviour, so they have no test. Line numbers
+// are those of that run.
+//
+// - 124 `.slice(2)` dropped from the marker: the marker is `__list_prefix_` plus
+//   the base-36 digits of a random number. Without the slice it carries the
+//   leading `0.` too, which is no more likely to appear in the text around the
+//   list, and it needs no escaping in JSON.
+// - 144 `index < items.length` to `<=` in the running-total loop: the extra pass
+//   writes `raw[items.length + 1]`, one past the end of a Float64Array of
+//   `items.length + 1` entries, and a typed array drops an out-of-range write.

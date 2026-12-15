@@ -957,3 +957,50 @@ describe("redact-values.ts SR4 collision numbering", () => {
 		assert.ok(elapsed < 2000, `took ${elapsed.toFixed(0)} ms`);
 	});
 });
+
+// MT41 (scoped local run on 0fb7ce9) over the lines SR4 and PF1 changed in
+// src/lib/redact-values.ts left 7 survivors. 1 is killed in the "MT41" block
+// below. These 6 cannot change observable behaviour, so they have no test.
+// Line numbers are those of that run.
+//
+// - 33 `const needles: Needle[] = []` to `["Stryker was here"]`: that string
+//   has no `pattern` and no `text`, so scrubText asks `includes(undefined)`,
+//   which looks for the word "undefined", and then `split(undefined)`, which
+//   doesn't split. The text comes back as it was.
+// - 46 `encoded !== value` to true: a spelling equal to the value gets a
+//   pattern needle ahead of its plain one. The pattern is the value with its
+//   regex characters escaped, so it removes the same text, and the plain
+//   needle then finds nothing left.
+// - 78 `lower === upper` to false in hexClass: a digit gets the class `[22]`
+//   instead of `2`, which matches the same single character.
+// - 91 `redacted.includes("%")` to true, and 91 its `"%"` to "": the check only
+//   saves a regex pass. A pattern that finds nothing leaves the text as it was.
+// - 94 `redacted.includes(needle.text)` to true: the check only saves an
+//   allocation. A needle the text lacks leaves it unchanged through
+//   split(needle).join(marker).
+
+describe("redact-values.ts MT41 regex characters", () => {
+	it("matches the regex characters of a percent-encoded value literally", () => {
+		// encodeURIComponent keeps . * ( ) and escapes +, so the encoded spelling
+		// mixes both kinds.
+		const value = "a.b+c(d)*e";
+		assert.equal(
+			redactStringValues("x a.b%2bc(d)*e y", [value]),
+			`x ${REDACTED_VALUE} y`,
+		);
+		assert.equal(
+			redactStringValues("x a.b%2Bc(d)*e y", [value]),
+			`x ${REDACTED_VALUE} y`,
+		);
+		// A `.` in the value is a dot, not any character.
+		assert.equal(
+			redactStringValues("x aXb%2bc(d)*e y", [value]),
+			"x aXb%2bc(d)*e y",
+		);
+		// `(d)` keeps its parentheses rather than being a group.
+		assert.equal(
+			redactStringValues("x a.b%2bcd*e y", [value]),
+			"x a.b%2bcd*e y",
+		);
+	});
+});

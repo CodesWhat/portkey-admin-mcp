@@ -616,6 +616,24 @@ describe("BaseService guard mutants", () => {
 		assert.equal(ordinary.calls.info[0]?.extra.path, "/prompts/pp-abc123");
 	});
 
+	it("MT41 logs a path of 512 characters whole and cuts one of 513", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		const whole = `/prompts/${"a".repeat(512 - "/prompts/".length)}`;
+		const longer = `${whole}a`;
+		const { calls, restore } = captureLogs();
+		try {
+			enqueue({ ok: true });
+			await svc.read(whole);
+			enqueue({ ok: true });
+			await svc.read(longer);
+		} finally {
+			restore();
+		}
+		const infos = calls.info.map(({ extra }) => String(extra.path));
+		assert.equal(whole.length, 512);
+		assert.deepEqual(infos, [whole, `${whole}...`]);
+	});
+
 	it("accepts a hash fragment in the built path without refusing the request", async () => {
 		const svc = new TestBaseService("test-key", BASE_URL);
 		await svc.read("/things#frag");
