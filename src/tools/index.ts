@@ -1,6 +1,7 @@
 import type {
 	CallToolResult,
 	McpServer,
+	RegisteredTool,
 	ToolCallback,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -8,6 +9,11 @@ import {
 	getMaxToolResultBytes,
 	MAX_TOOL_RESULT_BYTES_ENV,
 } from "../lib/fetch.js";
+import {
+	findListPayload,
+	nextPageFor,
+	takeListItems,
+} from "../lib/list-truncation.js";
 import { Logger } from "../lib/logger.js";
 import { isRecord } from "../lib/type-guards.js";
 import {
@@ -96,6 +102,32 @@ export type ToolDomain = (typeof TOOL_DOMAIN_REGISTRARS)[number][0];
 
 export interface RegisterAllToolsOptions {
 	domains?: readonly ToolDomain[];
+	/**
+	 * Register only tools whose resolved annotations have `readOnlyHint === true`.
+	 * A tool with a missing, non-boolean or false hint is left out.
+	 */
+	readOnly?: boolean;
+	/**
+	 * Register only tools with these exact names. Unset registers every tool the
+	 * other filters allow. It can only narrow: a name outside the selected
+	 * domains, or a write tool while `readOnly` is on, still isn't registered.
+	 */
+	allowTools?: readonly string[];
+	/** Never register tools with these exact names. Wins over `allowTools`. */
+	excludeTools?: readonly string[];
+	/**
+	 * Called once for every tool that passes the filters, with the tool the
+	 * target server returned from `registerTool`. Discover mode uses it to build
+	 * its internal registry from the same wrapped handlers full mode registers.
+	 */
+	onToolRegistered?: (registration: ToolRegistration) => void;
+}
+
+/** A tool that passed the registration filters. */
+export interface ToolRegistration {
+	name: string;
+	domain: ToolDomain;
+	tool: RegisteredTool;
 }
 
 export const TOOL_DOMAIN_NAMES = TOOL_DOMAIN_REGISTRARS.map(
@@ -616,23 +648,246 @@ function measureToolResultBytes(result: CallToolResult): number {
 	return Buffer.byteLength(JSON.stringify(text)) + Buffer.byteLength(text);
 }
 
+/** Read tools that accept include_bodies, so their cap error can point at it. */
+const BODY_OMITTING_TOOLS: ReadonlySet<string> = new Set(["get_log"]);
+
+function hasBodiesOmitted(input: unknown): boolean {
+	return (
+		typeof input === "object" &&
+		input !== null &&
+		(input as { include_bodies?: unknown }).include_bodies === false
+	);
+}
+
+/** Key under `_meta` that carries the same notice as the second text block. */
+const TRUNCATION_META_KEY = "portkey/truncated";
+
 /**
- * Replace an oversized result with a small explicit error. A truncated JSON
- * payload would look valid and mislead the caller, so nothing is cut.
+ * Tools whose upstream ignores current_page and page_size, so a paging hint
+ * would only replay the same items.
+ */
+const PAGING_IGNORED_TOOLS: ReadonlySet<string> = new Set(["list_configs"]);
+
+/**
+ * Largest page_size a continuation hint will name. The divisor search walks
+ * down from the page size limit, so an effectively unbounded limit (a bare
+ * `z.number().int()` publishes the safe-integer range) must not set the loop
+ * length. Lower is always valid, since the hint stays within what the tool allows.
+ */
+const HINT_PAGE_SIZE_CEILING = 1000;
+
+/** A hinted page_size under this, and under half of what came back, gets a note. */
+const SMALL_PAGE_FLOOR = 5;
+
+/** Limit assumed when the schema declares none and the call gave no page_size. */
+const FALLBACK_PAGE_SIZE_LIMIT = 100;
+
+/** What a paging tool's schema says about its page_size, when it accepts paging. */
+interface PagingInfo {
+	/** The schema's `maximum` for page_size; undefined when it declares none. */
+	maxPageSize: number | undefined;
+}
+
+/**
+ * The `maximum` a tool's page_size schema declares, read from the same JSON
+ * Schema tools/list publishes. Undefined when the field has no maximum, is not
+ * a Zod type, or cannot be converted. A maximum past the ceiling counts as none.
+ */
+function declaredPageSizeMaximum(pageSizeField: unknown): number | undefined {
+	if (!(pageSizeField instanceof z.ZodType)) return undefined;
+	try {
+		const converted = z.toJSONSchema(pageSizeField, {
+			io: "input",
+			unrepresentable: "any",
+		});
+		const maximum = converted.maximum;
+		return typeof maximum === "number" &&
+			Number.isSafeInteger(maximum) &&
+			maximum >= 1 &&
+			maximum <= HINT_PAGE_SIZE_CEILING
+			? maximum
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Paging details when the tool accepts both page_size and current_page. */
+function pagingFor(
+	toolName: string,
+	inputSchema: unknown,
+): PagingInfo | undefined {
+	if (PAGING_IGNORED_TOOLS.has(toolName) || !isRecord(inputSchema)) {
+		return undefined;
+	}
+	// A Zod object exposes its fields on .shape; a raw shape is the fields.
+	const shape = isRecord(inputSchema.shape) ? inputSchema.shape : inputSchema;
+	if (!("page_size" in shape && "current_page" in shape)) return undefined;
+	return { maxPageSize: declaredPageSizeMaximum(shape.page_size) };
+}
+
+function integerAtLeast(value: unknown, min: number): number | undefined {
+	return typeof value === "number" &&
+		Number.isSafeInteger(value) &&
+		value >= min
+		? value
+		: undefined;
+}
+
+const NARROW_HINT = `Narrow the request with filters or a shorter time range, or raise ${MAX_TOOL_RESULT_BYTES_ENV}.`;
+
+/** Used when the offset can't be worked out because the page size is unknown. */
+const UNKNOWN_PAGE_SIZE_HINT = `The page size in effect isn't known (the call gave current_page without page_size, and the upstream default isn't documented per tool), so no paging call is offered. ${NARROW_HINT}`;
+
+/**
+ * What to do to see the items after the first `returned`. With paging params
+ * it is the page_size and current_page that start at the next unseen item
+ * (current_page is zero-based). The original call returned offsets
+ * current_page * page_size and up, so that page size has to be the one the
+ * upstream used. On the first page the base offset is 0 whatever the page size.
+ * Past it, a call without page_size used an upstream default that varies by
+ * endpoint and that the schemas don't carry, so the offset isn't known and the
+ * hint says to narrow the request. The count of items that came back is not a
+ * stand-in: a short last page returns fewer than a full one.
+ *
+ * The hinted page_size is the largest divisor of the next offset that the tool
+ * allows, not one bounded by how many items came back. It can be bigger than
+ * `returned`: if that page is too big too, it is cut again with a fresh hint.
+ * The limit is the page_size `maximum` the tool's schema declares. A schema
+ * with none falls back to the larger of the call's own page_size and 100.
+ */
+function buildContinuation(
+	paging: PagingInfo | undefined,
+	input: unknown,
+	returned: number,
+): unknown {
+	if (!paging) return NARROW_HINT;
+	const args = isRecord(input) ? input : {};
+	const currentPage = integerAtLeast(args.current_page, 0) ?? 0;
+	const requestedPageSize = integerAtLeast(args.page_size, 1);
+	let baseOffset = 0;
+	if (currentPage > 0) {
+		if (requestedPageSize === undefined) return UNKNOWN_PAGE_SIZE_HINT;
+		baseOffset = currentPage * requestedPageSize;
+	}
+	const nextOffset = baseOffset + returned;
+	const limit =
+		paging.maxPageSize ??
+		Math.min(
+			Math.max(requestedPageSize ?? 0, FALLBACK_PAGE_SIZE_LIMIT),
+			HINT_PAGE_SIZE_CEILING,
+		);
+	const next = nextPageFor(nextOffset, limit);
+	if (!next) return NARROW_HINT;
+	// A big prime-ish offset above the limit only divides into tiny pages, which
+	// is a slow way to walk the rest. Say so, and point at the cheaper route.
+	if (next.page_size < SMALL_PAGE_FLOOR && next.page_size * 2 < returned) {
+		return {
+			...next,
+			note: `Offset ${nextOffset} only divides into pages of ${next.page_size}. ${NARROW_HINT}`,
+		};
+	}
+	return next;
+}
+
+/**
+ * Cut an oversized list result to the largest prefix of items that still fits,
+ * and add a second text block (and `_meta`) saying so. Every field of the
+ * payload stays, so the result still matches the tool's output schema. Returns
+ * undefined when the result is not list-shaped or not even one item fits.
+ */
+function truncateListResult(
+	toolName: string,
+	result: CallToolResult,
+	limit: number,
+	input: unknown,
+	paging: PagingInfo | undefined,
+): CallToolResult | undefined {
+	if (result.isError) return undefined;
+	const envelope = result.structuredContent;
+	if (!isStandardToolEnvelope(envelope) || !envelope.ok) return undefined;
+	const list = findListPayload(toolName, envelope.data);
+	if (!list) return undefined;
+	const available = list.items.length;
+
+	const build = (count: number): CallToolResult => {
+		const kept: StandardToolSuccessEnvelope = {
+			...envelope,
+			data: takeListItems(envelope.data, list, count),
+		};
+		const notice = {
+			truncated: true,
+			returned: count,
+			available,
+			...(list.total === undefined ? {} : { total: list.total }),
+			reason: `result exceeded the ${limit}-byte limit`,
+			continuation: buildContinuation(paging, input, count),
+		};
+		return {
+			...result,
+			content: [
+				{ type: "text", text: formatToolEnvelope(kept) },
+				{ type: "text", text: JSON.stringify(notice) },
+			],
+			structuredContent: kept,
+			_meta: { ...result._meta, [TRUNCATION_META_KEY]: notice },
+		};
+	};
+	// Measured as the cap measures any result, plus the notice block and _meta.
+	const sizeOf = (candidate: CallToolResult): number =>
+		measureToolResultBytes(candidate) +
+		Buffer.byteLength(JSON.stringify(candidate.content[1])) +
+		Buffer.byteLength(JSON.stringify(candidate._meta));
+	const fits = (count: number): boolean => sizeOf(build(count)) <= limit;
+
+	// Size grows with the item count, but the notice's own digits don't, so
+	// binary search finds the neighbourhood and a short walk settles the edge.
+	let count = 0;
+	let high = available - 1;
+	while (count < high) {
+		const mid = Math.ceil((count + high) / 2);
+		if (fits(mid)) count = mid;
+		else high = mid - 1;
+	}
+	while (count + 1 < available && fits(count + 1)) count += 1;
+	while (count > 0 && !fits(count)) count -= 1;
+	if (count === 0) return undefined;
+
+	Logger.warn("Tool result truncated to fit the size limit", {
+		metadata: { toolName, returned: count, available, limit },
+	});
+	return build(count);
+}
+
+/**
+ * Keep an oversized result under the cap. A list result is cut to the largest
+ * prefix of items that fits, with a notice and a continuation hint. Anything
+ * else is replaced with a small explicit error, because a cut JSON payload
+ * would look valid and mislead the caller.
  */
 function enforceToolResultLimit(
 	toolName: string,
 	result: CallToolResult,
+	input?: unknown,
+	paging?: PagingInfo,
 ): CallToolResult {
 	const limit = getMaxToolResultBytes();
 	const bytes = measureToolResultBytes(result);
 	if (bytes <= limit) return result;
 
+	const truncated = truncateListResult(toolName, result, limit, input, paging);
+	if (truncated) return truncated;
+
+	const bodyHint =
+		BODY_OMITTING_TOOLS.has(toolName) && !hasBodiesOmitted(input)
+			? " Retry with include_bodies: false to replace the request and response bodies with { omitted: true, bytes } markers."
+			: "";
+
 	return normalizeToolResult({
 		content: [
 			{
 				type: "text",
-				text: `Tool "${toolName}" produced a ${bytes}-byte result, over the ${limit}-byte limit (${MAX_TOOL_RESULT_BYTES_ENV}). Nothing was truncated. Narrow the request with filters, a smaller page_size or a shorter time range, or raise the limit.`,
+				text: `Tool "${toolName}" produced a ${bytes}-byte result, over the ${limit}-byte limit (${MAX_TOOL_RESULT_BYTES_ENV}). Nothing was truncated. Narrow the request with filters, a smaller page_size or a shorter time range, or raise the limit.${bodyHint}`,
 			},
 		],
 		isError: true,
@@ -642,12 +897,15 @@ function enforceToolResultLimit(
 function wrapToolCallback(
 	toolName: string,
 	callback: ToolCallback,
+	paging?: PagingInfo,
 ): ToolCallback {
 	return async (...args) => {
 		try {
 			return enforceToolResultLimit(
 				toolName,
 				normalizeToolResult((await callback(...args)) as CallToolResult),
+				args[0],
+				paging,
 			);
 		} catch (error) {
 			const message = getToolErrorMessage(error);
@@ -669,6 +927,7 @@ function wrapToolCallback(
 					content: [{ type: "text", text }],
 					isError: true,
 				} satisfies CallToolResult),
+				args[0],
 			);
 		}
 	};
@@ -826,7 +1085,24 @@ function getRegistrationOutputSchema(toolName: string): unknown {
 	return schema;
 }
 
-function createSafeToolServer(server: McpServer): McpServer {
+interface ToolRegistrationFilter {
+	readOnly: boolean;
+	allow?: ReadonlySet<string>;
+	exclude?: ReadonlySet<string>;
+}
+
+interface ToolRegistrationState {
+	count: number;
+	/** Domain whose registrar is running, so a registration can name it. */
+	domain?: ToolDomain;
+	onRegistered?: (registration: ToolRegistration) => void;
+}
+
+function createSafeToolServer(
+	server: McpServer,
+	filter: ToolRegistrationFilter,
+	registered: ToolRegistrationState,
+): McpServer {
 	const originalRegisterTool = server.registerTool.bind(server);
 	const safeServer = Object.create(server) as McpServer;
 	safeServer.registerTool = ((
@@ -834,11 +1110,31 @@ function createSafeToolServer(server: McpServer): McpServer {
 		config: Record<string, unknown>,
 		callback: ToolCallback,
 	) => {
+		// The name lists are checked first because they need no annotation
+		// resolution. Exclude wins over allow, and neither can re-add a tool the
+		// read-only check below drops.
+		if (filter.exclude?.has(name)) {
+			return undefined;
+		}
+		if (filter.allow && !filter.allow.has(name)) {
+			return undefined;
+		}
+		const annotations: Partial<ToolAnnotations> = {
+			...inferToolAnnotations(name),
+			...(isToolAnnotationsLike(config.annotations) ? config.annotations : {}),
+		};
+		// Read-only mode filters on the same resolved annotations tools/list
+		// advertises. Anything that isn't exactly `true` is excluded, so a tool
+		// with a missing or malformed hint fails closed instead of open.
+		if (filter.readOnly && annotations.readOnlyHint !== true) {
+			return undefined;
+		}
 		const description = augmentToolDescription(
 			name,
 			typeof config.description === "string" ? config.description : undefined,
 		);
-		return Reflect.apply(originalRegisterTool, server, [
+		registered.count += 1;
+		const registeredTool = Reflect.apply(originalRegisterTool, server, [
 			name,
 			{
 				...config,
@@ -847,15 +1143,18 @@ function createSafeToolServer(server: McpServer): McpServer {
 				outputSchema: normalizeRegistrationSchema(
 					config.outputSchema ?? getRegistrationOutputSchema(name),
 				),
-				annotations: {
-					...inferToolAnnotations(name),
-					...(isToolAnnotationsLike(config.annotations)
-						? config.annotations
-						: {}),
-				},
+				annotations,
 			},
-			wrapToolCallback(name, callback),
+			wrapToolCallback(name, callback, pagingFor(name, config.inputSchema)),
 		]);
+		if (registered.onRegistered && registered.domain) {
+			registered.onRegistered({
+				name,
+				domain: registered.domain,
+				tool: registeredTool,
+			});
+		}
+		return registeredTool;
 	}) as McpServer["registerTool"];
 	return safeServer;
 }
@@ -864,22 +1163,63 @@ function createSafeToolServer(server: McpServer): McpServer {
  * Register all Admin API tools on the MCP server
  * @param server - The MCP server instance
  * @param service - The PortkeyService facade
+ * @returns The number of tools registered after domain, name-list and
+ * read-only filtering
  */
 export function registerAllTools(
 	server: McpServer,
 	service: PortkeyService,
 	options: RegisterAllToolsOptions = {},
-): void {
-	const safeServer = createSafeToolServer(server);
+): number {
+	const registered: ToolRegistrationState = {
+		count: 0,
+		onRegistered: options.onToolRegistered,
+	};
+	const safeServer = createSafeToolServer(
+		server,
+		{
+			readOnly: options.readOnly === true,
+			allow: options.allowTools ? new Set(options.allowTools) : undefined,
+			exclude: options.excludeTools ? new Set(options.excludeTools) : undefined,
+		},
+		registered,
+	);
 	const selectedDomains = options.domains
 		? new Set(normalizeToolDomains(options.domains))
 		: undefined;
 
 	for (const [domain, registerTools] of TOOL_DOMAIN_REGISTRARS) {
 		if (!selectedDomains || selectedDomains.has(domain)) {
+			registered.domain = domain;
 			registerTools(safeServer, service);
 		}
 	}
+
+	return registered.count;
+}
+
+let toolCatalog: ReadonlyMap<string, boolean> | undefined;
+
+/**
+ * Every tool in the full catalog (all domains, no filters) mapped to whether
+ * it's a read tool. PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE are validated
+ * against this, so a write tool named while read-only is on isn't an unknown
+ * name. Built once against a stub server, so it needs no Portkey credentials.
+ */
+export function getToolCatalog(): ReadonlyMap<string, boolean> {
+	if (!toolCatalog) {
+		const catalog = new Map<string, boolean>();
+		const stubServer = {
+			registerTool: (name: string, config: Record<string, unknown>) => {
+				const annotations = config.annotations as ToolAnnotations | undefined;
+				catalog.set(name, annotations?.readOnlyHint === true);
+				return undefined;
+			},
+		} as unknown as McpServer;
+		registerAllTools(stubServer, {} as PortkeyService);
+		toolCatalog = catalog;
+	}
+	return toolCatalog;
 }
 
 // Re-export individual registration functions for selective use

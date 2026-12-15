@@ -12,6 +12,14 @@ coverage/
 reports/
 .stryker-tmp/
 
+# Jazzer.js fuzzing: transpiled build, working corpus, and crash artifacts
+.fuzz-build/
+.fuzz-corpus/
+.fuzz-artifacts/
+crash-*
+timeout-*
+oom-*
+
 # Environment variables
 .env
 .env.local

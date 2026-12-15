@@ -156,6 +156,103 @@ returns every tool in a single response with no `nextCursor`, and the complete
 226-tool catalog is roughly 500 KB of JSON. Narrowing to the domains a client
 actually needs cuts that roughly proportionally.
 
+### Read-only mode
+
+Set `PORTKEY_READ_ONLY=true` to register only the read tools, so an agent can inspect
+an organisation but can't change it:
+
+```bash
+PORTKEY_API_KEY=your_key \
+PORTKEY_READ_ONLY=true \
+npx -y portkey-admin-mcp
+```
+
+The filter runs at registration on each tool's resolved `readOnlyHint` annotation, the
+same one `tools/list` shows. Every tool starts from defaults inferred from its name: the
+prefixes `get_`, `list_`, `validate_`, `render_` and `download_` infer
+`readOnlyHint: true`, and every other name infers `false`. A tool's own annotations, when
+valid, override those defaults key by key, so `ping_deployment` registers on its explicit
+`readOnlyHint: true`, and a tool whose annotations omit `readOnlyHint` keeps the inferred
+one. Annotations that fail validation are dropped and the name defaults stand. Only
+tools whose resolved hint is `true` register. Excluded tools
+never appear in `tools/list`, and calling one returns the usual unknown-tool error. It
+applies to stdio and HTTP alike and runs after domain filtering, so
+`PORTKEY_TOOL_DOMAINS` and `?tools=` intersect with it. That leaves 112 of the 226
+tools. `true`, `false`, `1` and `0` are accepted in any case; any other value, such as
+`yes`, stops startup with an error instead of leaving write tools exposed.
+
+Read-only mode limits what this server registers. It doesn't change what the Portkey
+API key itself is allowed to do, so keep using a least-privileged key too.
+
+### Choosing tools
+
+To pick individual tools rather than whole domains, use two comma-separated lists of
+exact tool names:
+
+```bash
+PORTKEY_API_KEY=your_key \
+PORTKEY_TOOLS=list_prompts,get_prompt,render_prompt \
+npx -y portkey-admin-mcp
+```
+
+`PORTKEY_TOOLS` is an allowlist: only those tools register. `PORTKEY_TOOLS_EXCLUDE` is a
+denylist: everything registers except those tools. Spaces around names and empty entries
+are ignored, and unset or empty means the list is off.
+
+All the filters combine as an intersection, in this order:
+
+```
+registered = (tools in the enabled domains)
+           ∩ (PORTKEY_TOOLS, or every tool if unset)
+           − PORTKEY_TOOLS_EXCLUDE
+           ∩ (read tools only, if PORTKEY_READ_ONLY is on)
+```
+
+Exclude always wins over the allowlist, and read-only always wins over both, so the
+allowlist can't bring back a write tool. A name in `PORTKEY_TOOLS` that sits outside the
+enabled domains, or is a write tool under read-only mode, just isn't registered, and
+startup logs the write tools it dropped. HTTP `?tools=` still selects domains per
+request, and the lists apply on top of it.
+
+Names are checked against the full catalog at startup. An unknown name, such as a typo,
+stops startup with an error that lists it, so the server never runs with a different set
+than you asked for. Startup also fails when the filters leave no tools. When either list
+is set, the server instructions say only a subset of tools is enabled.
+
+### Low-context mode
+
+The full catalog is about 500 KB of `tools/list`, which is too much for a client with a
+small context window. Set `PORTKEY_TOOL_MODE=discover` and the server lists three tools
+instead, about 2 KB:
+
+```bash
+PORTKEY_API_KEY=your_key \
+PORTKEY_TOOL_MODE=discover \
+npx -y portkey-admin-mcp
+```
+
+- `search_tools` takes `query` (and an optional `limit`, 1 to 50, default 20). Every word
+  has to match the tool's name, title, description or domain, and name matches rank
+  first. It returns `name`, `title`, a one-sentence `summary`, `domain` and `readOnly`
+  for each hit, plus the `total`.
+- `describe_tool` takes a tool `name` and returns its description, annotations and the
+  same JSON input schema `tools/list` shows in full mode.
+- `call_tool` takes a tool `name` and its `arguments` and runs it. The result is the
+  tool's own result, unchanged.
+
+The tools behind `call_tool` are the ones full mode would have registered, after
+`PORTKEY_TOOL_DOMAINS`, `?tools=`, `PORTKEY_TOOLS`, `PORTKEY_TOOLS_EXCLUDE` and
+`PORTKEY_READ_ONLY`. A tool those filters leave out can't be found, described or called;
+asking for one returns the same `Tool <name> not found` error full mode gives. `call_tool`
+runs each tool's real handler, so argument validation, secret redaction, the result size
+cap and error text match a direct call. It's annotated `readOnlyHint: false` and
+`destructiveHint: true` because it can reach write tools, and `readOnlyHint: true` only
+when read-only mode is on.
+
+`full` is the default and leaves the tool list as it was. The value is case-insensitive;
+anything other than `full` or `discover` stops startup with an error. It applies to stdio
+and HTTP alike.
+
 <details>
 <summary><strong>Build from source</strong></summary>
 
@@ -220,6 +317,17 @@ Portkey's newer product language increasingly presents provider credentials as
 Providers, while the current Admin API still exposes both `/virtual-keys` and
 `/providers`. This server keeps both domains: Virtual Keys manage provider access
 credentials, and Providers manage workspace provider configurations.
+
+### Prompts
+
+The server also publishes MCP prompts that clients can offer as slash commands or templates. Each runbook renders a step-by-step plan that uses only tools from this server, and tells the agent to stay within the tool domains the server is configured with. A runbook is listed when every tool it requires is registered, so `PORTKEY_READ_ONLY=true` hides `rotate_api_key_runbook` (it requires `rotate_api_key`), and a `PORTKEY_TOOL_DOMAINS` subset hides each runbook whose required tools fall outside it. Optional tools only serve one step each: when one isn't registered, the prompt leaves that step out, renumbers the rest, and never names the missing tool. For example, `PORTKEY_TOOL_DOMAINS=analytics` still lists `investigate_errors_runbook`, without the `get_log` step and the workspace slug lookup. `time_range` takes one line of plain text up to 80 characters, with no control, line-separator or invisible format characters.
+
+| Prompt                        | Arguments                                                  | What it does                                                                                                                  |
+| ----------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `plan_portkey_admin_workflow` | `task`, optional `area`                                    | Plans a safe Portkey admin task and attaches the workflow guide.                                                              |
+| `rotate_api_key_runbook`      | `api_key_id`, optional `workspace_id`                      | Confirms the key, checks recent usage, rotates it, verifies it, and lists the consumers to update before the old key expires. |
+| `audit_workspace_runbook`     | `workspace_id`                                             | Read-only audit of members, keys, limits, configs, guardrails, and audit logs, ending in a findings report.                   |
+| `investigate_errors_runbook`  | optional `time_range`, `workspace_id`, `provider`, `model` | Reads error rate, status codes, and stacks, localises by provider and model, then summarises causes and next actions.         |
 
 <hr>
 
@@ -300,9 +408,13 @@ For local-only HTTP use, leave `MCP_HOST` at its default `127.0.0.1`. Set `MCP_H
 | `PORTKEY_ALLOW_PRIVATE_BASE_URL`                                                 | —                                      | Set to `true` to allow a literal loopback/private `PORTKEY_BASE_URL`                                                                                                                                                                                                                                                                                                                                |
 | `PORTKEY_ALLOW_INSECURE_HTTP`                                                    | —                                      | Separately set to `true` only when a trusted self-hosted gateway cannot use HTTPS                                                                                                                                                                                                                                                                                                                   |
 | `PORTKEY_MAX_UPSTREAM_BODY_BYTES`                                                | `8388608` (8 MiB)                      | Largest Portkey API response body the server will read. A larger response fails the call with an explicit error instead of being truncated. Positive integer, up to 1073741824                                                                                                                                                                                                                      |
-| `PORTKEY_MAX_TOOL_RESULT_BYTES`                                                  | `4194304` (4 MiB)                      | Largest serialized tool result the server will return, counting the text block (JSON-escaped) and `structuredContent`. A larger result is replaced by an explicit error that says how to narrow the request. Positive integer, up to 1073741824                                                                                                                                                     |
+| `PORTKEY_MAX_TOOL_RESULT_BYTES`                                                  | `4194304` (4 MiB)                      | Largest serialized tool result the server will return, counting the text block (JSON-escaped) and `structuredContent`. A larger list result is cut to the items that fit, plus a second text block (also `_meta["portkey/truncated"]`) with `returned`, `available` and a `continuation` hint; any other larger result becomes an explicit error. Positive integer, up to 1073741824                |
 | `PORTKEY_TOOL_DOMAINS`                                                           | —                                      | Server-side allowlist of the 22 domains: `users`, `workspaces`, `configs`, `deployments`, `keys`, `collections`, `prompts`, `analytics`, `guardrails`, `limits`, `audit`, `labels`, `partials`, `tracing`, `logging`, `providers`, `secret-references`, `integrations`, `mcp-integrations`, `mcp-servers`, `access-policies`, `egress-allowlist`. HTTP `?tools=` may narrow it but cannot expand it |
 | `MCP_TOOL_DOMAINS`                                                               | —                                      | Fallback for `PORTKEY_TOOL_DOMAINS`, used only when that is unset                                                                                                                                                                                                                                                                                                                                   |
+| `PORTKEY_READ_ONLY`                                                              | —                                      | Set to `true` (or `1`) to register only tools annotated `readOnlyHint: true`, in stdio and HTTP. `false`/`0`, unset or empty leave every tool on; any other value stops startup with an error. Combines with `PORTKEY_TOOL_DOMAINS` as an intersection. See [Read-only mode](#read-only-mode)                                                                                                       |
+| `PORTKEY_TOOLS`                                                                  | —                                      | Comma-separated allowlist of exact tool names. Only those tools register. Unset or empty leaves every tool on. An unknown name stops startup. Combines with `PORTKEY_TOOL_DOMAINS`, `PORTKEY_TOOLS_EXCLUDE` and `PORTKEY_READ_ONLY` as an intersection; it can't re-add a write tool under read-only mode. See [Choosing tools](#choosing-tools)                                                    |
+| `PORTKEY_TOOLS_EXCLUDE`                                                          | —                                      | Comma-separated denylist of exact tool names. Those tools never register, and it wins over `PORTKEY_TOOLS`. Same parsing and unknown-name check. Startup also fails if the lists leave no tools. See [Choosing tools](#choosing-tools)                                                                                                                                                              |
+| `PORTKEY_TOOL_MODE`                                                              | `full`                                 | `full` lists every registered tool. `discover` lists only `search_tools`, `describe_tool` and `call_tool`, a few KB instead of about 500 KB, and runs the filtered set through `call_tool`. Case-insensitive; unset or empty means `full`, and any other value stops startup with an error. Applies to stdio and HTTP. See [Low-context mode](#low-context-mode)                                    |
 | `MCP_TRANSPORT`                                                                  | `stdio`                                | `stdio` or `http`; the Docker image picks its entrypoint from this (set `http` for the HTTP server)                                                                                                                                                                                                                                                                                                 |
 | `MCP_HOST`                                                                       | `127.0.0.1`                            | Bind address                                                                                                                                                                                                                                                                                                                                                                                        |
 | `MCP_PORT`                                                                       | `3000`                                 | Port                                                                                                                                                                                                                                                                                                                                                                                                |

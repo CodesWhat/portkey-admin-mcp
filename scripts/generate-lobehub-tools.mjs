@@ -17,12 +17,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = resolve(ROOT, "lhm.plugin.json");
 const PACKAGE_JSON = resolve(ROOT, "package.json");
 
-// Strip the domain-filter knobs: a stray PORTKEY_TOOL_DOMAINS/MCP_TOOL_DOMAINS
-// exported in the caller's shell would make the server register a subset and
-// this script silently write a truncated manifest.
+// Strip the tool-filter knobs: a stray PORTKEY_TOOL_DOMAINS/MCP_TOOL_DOMAINS or
+// PORTKEY_READ_ONLY, PORTKEY_TOOLS, PORTKEY_TOOLS_EXCLUDE or PORTKEY_TOOL_MODE
+// exported in the caller's shell would make the server register a subset (or
+// just the three discover tools) and this script silently write a truncated
+// manifest.
 const {
 	PORTKEY_TOOL_DOMAINS: _ptd,
 	MCP_TOOL_DOMAINS: _mtd,
+	PORTKEY_READ_ONLY: _pro,
+	PORTKEY_TOOLS: _pt,
+	PORTKEY_TOOLS_EXCLUDE: _pte,
+	PORTKEY_TOOL_MODE: _ptm,
 	...cleanEnv
 } = process.env;
 

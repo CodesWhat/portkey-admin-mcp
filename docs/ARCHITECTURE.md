@@ -15,6 +15,7 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 | ------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Entrypoints        | `src/index.ts`, `src/server.ts`               | Start the stdio or HTTP transport and own process shutdown.                                                                     |
 | MCP server         | `src/lib/mcp-server.ts`                       | Create an MCP server, register its workflow resource and prompt, select tool domains, and connect tools to one service facade.  |
+| Runbook prompts    | `src/lib/runbook-prompts.ts`                  | Register the key-rotation, workspace-audit, and error-investigation runbook prompts when their required tools exist.            |
 | Tool adapters      | `src/tools/*.tools.ts`                        | Define MCP schemas and annotations, validate tool input, call a domain service, and curate the MCP result.                      |
 | Service clients    | `src/services/*.service.ts`                   | Map typed domain operations to Portkey Admin API paths and response contracts.                                                  |
 | HTTP client base   | `src/services/base.service.ts`                | Validate the upstream URL, attach the Portkey API key, apply timeouts, encode requests, and normalize upstream errors.          |
@@ -26,7 +27,17 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 
 1. An MCP client connects through dual-era `serveStdio` or `createMcpHandler` via the Node HTTP adapter.
 2. `createMcpServer()` registers all 22 tool domains, or the subset allowed by
-   `PORTKEY_TOOL_DOMAINS`.
+   `PORTKEY_TOOL_DOMAINS`. `PORTKEY_TOOLS` (allowlist) and `PORTKEY_TOOLS_EXCLUDE`
+   (denylist, wins) then filter by exact tool name, and with `PORTKEY_READ_ONLY=true`
+   only the tools whose resolved `readOnlyHint` annotation is `true` remain. Names are
+   validated against the full catalog at startup, so an unknown name stops the server.
+   With `PORTKEY_TOOL_MODE=discover`, the filtered set isn't registered on the MCP
+   server. `src/tools/discover.ts` registers it on an internal `McpServer` that
+   never connects to a transport, through the same `registerAllTools` path and so the
+   same wrapped handlers, then registers only `search_tools`, `describe_tool` and
+   `call_tool` on the public server. `call_tool` runs the registry's own input
+   validation, handler and output validation, so a dispatched call behaves like a
+   direct one. Full mode never builds a registry.
 3. The MCP SDK enforces a 10,000-element budget across nested array elements and
    object members before validating a tool call against its Zod input schema.
    The shared tool wrapper adds the standard success/error envelope and annotations.
@@ -39,8 +50,10 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 6. The tool adapter returns a compact MCP result instead of forwarding the raw
    Admin API response. The shared tool wrapper measures the serialized result
    (text block after JSON escaping, plus `structuredContent`) and replaces one
-   over 4 MiB (`PORTKEY_MAX_TOOL_RESULT_BYTES`) with an explicit error. Neither
-   limit truncates anything. A malformed value for either stops startup.
+   over 4 MiB (`PORTKEY_MAX_TOOL_RESULT_BYTES`). A list result is cut to the
+   largest prefix of items that fits, with a notice and a continuation hint;
+   anything else becomes an explicit error. The upstream body limit never
+   truncates. A malformed value for either stops startup.
 
 The Portkey API key is used only by the service layer. Tool results, logs, MCP
 request metadata, and service-cache identifiers do not expose the raw key.
