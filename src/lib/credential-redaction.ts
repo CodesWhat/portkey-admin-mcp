@@ -362,10 +362,9 @@ function redactHeaderValue(name: string, value: unknown): unknown {
 	if (isPortkeyConfigHeaderName(name)) return redactPortkeyConfigValue(value);
 	if (typeof value === "string") return maskUrlUserinfo(value);
 	if (Array.isArray(value)) {
-		// A repeated header arrives as an array of values.
-		const masked = value.map((item) =>
-			typeof item === "string" ? maskUrlUserinfo(item) : item,
-		);
+		// A repeated header arrives as an array of values. An item that isn't a
+		// string goes through the same depth-capped walk as an object value.
+		const masked = value.map((item) => maskHeaderObject(item, 1));
 		return masked.every((item, index) => item === value[index])
 			? value
 			: masked;

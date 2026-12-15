@@ -1119,4 +1119,20 @@ describe("object values under a non-credential header", () => {
 			{ "x-custom": { u: `see https://${MASK}@h/x` } },
 		);
 	});
+
+	it("masks userinfo in objects and nested arrays inside a repeated header", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({
+				"x-multi": [{ u: "https://a:b@h" }, ["https://c:d@h/x"], 3, null],
+			}),
+			{
+				"x-multi": [
+					{ u: `https://${MASK}@h` },
+					[`https://${MASK}@h/x`],
+					3,
+					null,
+				],
+			},
+		);
+	});
 });
