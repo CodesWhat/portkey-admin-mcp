@@ -13,6 +13,28 @@ import {
 // that can't match. These properties hold it to the output of the algorithm it
 // replaced: the plain per-string version below, copied as it was. Anything the
 // two disagree on is a behavior change, not an optimization.
+//
+// MT33 (scoped Stryker run 49496468963 on dev/0.16 at 001a9a3) left 19
+// survivors in src/lib/redact-values.ts. 14 are killed in the "redact-values.ts
+// MT33 mutation survivors" block. These 5 cannot change observable behaviour,
+// so they have no test. Line numbers are those of that run.
+//
+// - 55 `redacted.includes(needle)` to true: the check only saves an
+//   allocation. When the needle is absent, split(needle).join(marker) hands
+//   back the same text, and an empty needle is always found.
+// - 78 `name === "__proto__"` to true: defineProperty with a plain data
+//   descriptor leaves the same own property that assignment does for every
+//   other name, because Object.prototype has no setter or read-only property
+//   under any other name, and the target is a fresh object.
+// - 108 `scrubbed !== name` to true: scrubbedNames is then always built, which
+//   only sends a record with nothing to scrub down the collision path. There
+//   every name is reserved as it is and nothing gets a suffix, so the keys,
+//   their order and the values are the same.
+// - 121 `index < names.length` to `<=`: the extra pass reads undefined on both
+//   sides and adds undefined to `taken`, which a string name never matches.
+// - 279 `result.structuredContent === undefined` to false: scrubEnvelope on
+//   undefined falls through to scrubNode, which returns a non-container as it
+//   is, so `structured` is undefined either way.
 
 const SEED = 0x7ed4c7;
 const NUM_RUNS = 1000;
@@ -454,6 +476,146 @@ describe("redaction matches the unprepared algorithm", () => {
 			),
 			params,
 		);
+	});
+});
+
+describe("redact-values.ts MT33 mutation survivors", () => {
+	const KEY = "abcdefghijklmnop";
+	const asObject = (inner: unknown) => ({ n: inner });
+	const asArray = (inner: unknown) => [inner];
+
+	function chain(
+		levels: number,
+		leaf: unknown,
+		wrap: (inner: unknown) => unknown,
+	): unknown {
+		let node = leaf;
+		for (let level = 0; level < levels; level += 1) {
+			node = wrap(node);
+		}
+		return node;
+	}
+
+	/** Property or index hops from the root down to the first string. */
+	function hopsToString(root: unknown): number {
+		let hops = 0;
+		let node = root;
+		while (typeof node !== "string") {
+			assert.ok(
+				typeof node === "object" && node !== null,
+				`hit a non-container after ${hops} hops`,
+			);
+			node = Array.isArray(node) ? node[0] : Object.values(node)[0];
+			hops += 1;
+		}
+		return hops;
+	}
+
+	function resultWithMeta(meta: Record<string, unknown>): CallToolResult {
+		return { content: [{ type: "text", text: "plain" }], _meta: meta };
+	}
+
+	it("does not start with a needle of its own", () => {
+		const text = "Stryker was here";
+		assert.equal(redactStringValues(text, [KEY]), text);
+		assert.deepStrictEqual(scrubPayload({ [text]: [text] }, [KEY]), {
+			[text]: [text],
+		});
+	});
+
+	it("keeps an own __proto__ key an ordinary writable, enumerable and configurable property", () => {
+		const payload = JSON.parse('{"__proto__": {"note": "text"}}');
+		const scrubbed = scrubPayload(payload, [KEY]) as object;
+		assert.deepStrictEqual(
+			Object.getOwnPropertyDescriptor(scrubbed, "__proto__"),
+			{
+				value: { note: "text" },
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			},
+		);
+	});
+
+	it("reserves a name only when scrubbing left it alone, not the original of a name it changed", () => {
+		// "RED" is part of the marker, so a scrubbed name can read exactly like
+		// another property's original name. That original is gone from the
+		// output, so the scrubbed name keeps its plain spelling.
+		const payload = { "x[REDACTED]x": 1, xREDx: 2 };
+		const scrubbed = scrubPayload(payload, ["RED"]);
+		assert.deepStrictEqual(scrubbed, {
+			"x[[REDACTED]ACTED]x": 1,
+			"x[REDACTED]x": 2,
+		});
+		assert.deepStrictEqual(Object.keys(scrubbed as object), [
+			"x[[REDACTED]ACTED]x",
+			"x[REDACTED]x",
+		]);
+		assert.deepStrictEqual(scrubbed, refScrubPayload(payload, ["RED"]));
+	});
+
+	it("cuts scrubPayload at depth 64 below a record whose names were scrubbed too", () => {
+		const nested = chain(100, KEY, asObject);
+		assert.equal(hopsToString(scrubPayload({ n: nested }, [KEY])), 64);
+		const renamed = scrubPayload({ [`${KEY}x`]: nested }, [KEY]);
+		assert.deepStrictEqual(Object.keys(renamed as object), ["[REDACTED]x"]);
+		assert.equal(hopsToString(renamed), 64);
+	});
+
+	it("cuts _meta at depth 64 through objects and through arrays", () => {
+		for (const [label, wrap] of [
+			["objects", asObject],
+			["arrays", asArray],
+		] as const) {
+			const result = redactResultValues(
+				resultWithMeta({ n: chain(99, KEY, wrap) }),
+				[KEY],
+			);
+			assert.equal(hopsToString(result._meta), 64, label);
+		}
+	});
+
+	it("scrubs a non-string data or blob field in a content block instead of passing it through", () => {
+		const block = {
+			type: "resource_link",
+			name: "link",
+			uri: "file:///x",
+			blob: { inner: KEY },
+			data: [KEY, { deeper: KEY }],
+		} as unknown as CallToolResult["content"][number];
+		const result = redactResultValues(
+			{ content: [block, { type: "text", text: "plain" }] },
+			[KEY],
+		);
+		assert.deepStrictEqual(result.content[0], {
+			type: "resource_link",
+			name: "link",
+			uri: "file:///x",
+			blob: { inner: REDACTED_VALUE },
+			data: [REDACTED_VALUE, { deeper: REDACTED_VALUE }],
+		});
+	});
+
+	it("scrubs a data string inside a content block's own _meta while the block's data stays", () => {
+		const result = redactResultValues(
+			{
+				content: [
+					{
+						type: "image",
+						data: `xx${KEY}xx`,
+						mimeType: "image/png",
+						_meta: { data: KEY, nested: { data: KEY } },
+					},
+				],
+			},
+			[KEY],
+		);
+		assert.deepStrictEqual(result.content[0], {
+			type: "image",
+			data: `xx${KEY}xx`,
+			mimeType: "image/png",
+			_meta: { data: REDACTED_VALUE, nested: { data: REDACTED_VALUE } },
+		});
 	});
 });
 

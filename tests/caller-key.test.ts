@@ -684,6 +684,20 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			}
 		});
 
+		it("rejects a repeated header array even when its length and joined text would pass as a key", () => {
+			// Without the typeof check an array of 16 or more short strings clears
+			// the length bounds, and its comma-joined text clears the character
+			// pattern, so it would come back as a valid key that is not a string.
+			for (const count of [16, 20, 512]) {
+				const value = Array.from({ length: count }, () => "k");
+				assert.deepEqual(
+					parseCallerKeyHeader(value),
+					{ status: "invalid" },
+					`${count} elements`,
+				);
+			}
+		});
+
 		for (const flag of [undefined, "false", "0"]) {
 			it(`ignores the header while PORTKEY_CALLER_KEYS is ${flag ?? "unset"}`, async () => {
 				await withApp(
