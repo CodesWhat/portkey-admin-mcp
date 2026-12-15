@@ -1127,6 +1127,19 @@ describe("userinfo in embedded URLs and URL fields", () => {
 		assert.deepEqual(redactCredentials(input), input);
 	});
 
+	it("masks a second URL that starts inside the first one's authority run", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({
+				"x-n": "http://a:b@c,http://d:e@f",
+				"x-m": "x://u@h;x://v@h",
+			}),
+			{
+				"x-n": `http://${MASK}@c,http://${MASK}@f`,
+				"x-m": `x://${MASK}@h;x://${MASK}@h`,
+			},
+		);
+	});
+
 	it("masks userinfo in a scheme glued to a digit", () => {
 		assert.deepEqual(redactCredentialHeaders({ "x-n": "2https://u:p@h/x" }), {
 			"x-n": `2https://${MASK}@h/x`,

@@ -234,7 +234,11 @@ function maskUrlUserinfo(value: string): string {
 		if (at === -1) continue;
 		out += `${value.slice(copied, from)}${REDACTED}@`;
 		copied = from + at + 1;
-		from = end;
+		// Resume right after the masked `@`, not at `end`: a `,` or `;` doesn't end
+		// the authority, so a second URL can start inside this run
+		// (`http://a:b@c,http://d:e@f`). The run holds no `/`, so the next `://` is
+		// at or past its end and no character is scanned twice.
+		from = copied;
 	}
 	return copied === 0 ? value : out + value.slice(copied);
 }
