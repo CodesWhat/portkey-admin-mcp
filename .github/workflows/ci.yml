@@ -193,6 +193,30 @@ jobs:
       - name: Validate MCPB manifest
         run: npm run validate:mcpb
 
+      - name: Production dependency audit
+        # Backs the time-boxed ignores in .qlty/configs/osv-scanner.toml: those
+        # cover dev-only packages, so a finding in the production tree must
+        # fail here instead of hiding behind them.
+        # npm audit also exits non-zero when the registry's audit endpoint is
+        # down, so it gets three tries; a real finding fails all three.
+        run: |
+          for attempt in 1 2 3; do
+            if npm audit --omit=dev; then
+              exit 0
+            fi
+            echo "::warning::npm audit attempt ${attempt} failed"
+            sleep 10
+          done
+          exit 1
+
+      - name: Build MCPB bundle
+        run: npm run build:mcpb
+
+      - name: Smoke-test unpacked MCPB bundle
+        # Unpacks the bundle, starts it the way an MCPB host would, lists tools
+        # and checks no dev or test files shipped. No secrets, no network calls.
+        run: npm run smoke:mcpb -- "dist-mcpb/portkey-admin-mcp-$(node -p "require('./package.json').version").mcpb"
+
       - name: Optional smoke test (requires secret)
         env:
           PORTKEY_API_KEY: ${{ secrets.PORTKEY_API_KEY_STAGING }}

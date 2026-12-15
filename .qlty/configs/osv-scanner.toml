@@ -6,6 +6,10 @@
 # ships in the npm package or the .mcpb bundle, and the production dependency
 # tree audits clean (npm audit --omit=dev). Expiry forces a recheck; drop each
 # entry once @anthropic-ai/mcpb ships a release that clears it.
+#
+# The "Production dependency audit" step in .github/workflows/ci.yml runs
+# npm audit --omit=dev --audit-level=low and fails on any finding, so a
+# production-tree regression can't hide behind these dev-only ignores.
 
 # tmp <= 0.2.5: symlink and path-traversal issues in temp dir/file creation.
 [[IgnoredVulns]]

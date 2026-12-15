@@ -98,7 +98,10 @@ Everything after the merge is automatic:
     It then builds the MCPB desktop extension (`scripts/build-mcpb.mjs`, which
     stages the build plus `npm ci --omit=dev --ignore-scripts` output, then
     runs `mcpb validate` and `mcpb pack`) and uploads
-    `portkey-admin-mcp-<version>.mcpb` as its own 14-day artifact.
+    `portkey-admin-mcp-<version>.mcpb` as its own 14-day artifact. CI already
+    smoke-tests the unpacked bundle (`npm run smoke:mcpb`, which starts it,
+    lists tools and checks no dev or test files ship) and fails on any
+    production `npm audit` finding.
   - **`attest-release-assets`** runs beside `publish-npm`, after `package-npm`
     and `github-release`, and is skipped when the version is already on npm.
     It creates GitHub artifact attestations for the tarball and the MCPB bundle

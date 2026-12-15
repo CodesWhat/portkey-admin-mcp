@@ -379,6 +379,17 @@ test("the CI checks job validates the MCPB manifest", () => {
 	assert.equal(scripts["build:mcpb"], "node scripts/build-mcpb.mjs");
 });
 
+test("the CI checks job smoke-tests the MCPB bundle and audits production dependencies", () => {
+	const ciSource = readFileSync(`${root}.github/workflows/ci.yml`, "utf8");
+	const packageJson = readJson("package.json");
+	const scripts = packageJson.scripts as Record<string, string>;
+
+	assert.match(ciSource, /run: npm run build:mcpb/);
+	assert.match(ciSource, /run: npm run smoke:mcpb -- /);
+	assert.match(ciSource, /if npm audit --omit=dev; then/);
+	assert.equal(scripts["smoke:mcpb"], "node scripts/smoke-mcpb.mjs");
+});
+
 test("the npm artifact includes every local document linked from README", () => {
 	const packageJson = readJson("package.json");
 	const files = packageJson.files as string[];
