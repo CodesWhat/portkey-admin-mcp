@@ -108,13 +108,18 @@ function maskAllLeaves(value: unknown, depth = 0): unknown {
  * The diff runs on the unredacted values, so a change to a credential is still
  * reported, but any change at or under a credential-named key (or
  * `custom_headers`) carries the redaction marker instead of its values, and
- * every other before/after value goes through `redactCredentials`.
+ * every other before/after value goes through `redactCredentials` under the
+ * key it sits at, so a changed `url` or `custom_host` string loses its
+ * `user:pass@` the same way it does in the object the diff was built from.
  */
 export function diffRedacted(before: unknown, after: unknown): JsonChange[] {
 	return diffJson(before, after, {
 		isSensitiveKey: isRedactedKey,
 		mask: () => REDACTED,
-		redact: redactCredentials,
+		redact: (value, key) =>
+			key === undefined
+				? redactCredentials(value)
+				: (redactCredentials({ [key]: value }) as Record<string, unknown>)[key],
 	});
 }
 
@@ -374,12 +379,17 @@ function isPortkeyConfigHeaderName(name: string): boolean {
 	return normalizeKey(name) === "xportkeyconfig";
 }
 
+// A value that opens like a JSON object or array, after any leading whitespace.
+const INLINE_CONFIG_START = /^\s*[{[]/;
+
 /**
  * Masks credentials inside an inline `x-portkey-config` value. A JSON object or
  * array (as a string or already parsed) goes through `redactCredentials`. An
  * array of values, which is how a repeated header arrives, is masked element by
- * element. A config id, a string that isn't a JSON object or array, and an
- * inline config that holds nothing to mask come back exactly as they were.
+ * element. A string that opens with `{` or `[` but isn't valid JSON, such as a
+ * truncated inline config, is masked whole as `[REDACTED]`. A config id, any
+ * other string, and an inline config that holds nothing to mask come back
+ * exactly as they were.
  */
 function redactPortkeyConfigValue(value: unknown): unknown {
 	if (isPlainObject(value)) return redactCredentials(value);
@@ -394,7 +404,10 @@ function redactPortkeyConfigValue(value: unknown): unknown {
 	try {
 		parsed = JSON.parse(value);
 	} catch {
-		return value;
+		// A config id or slug stays readable. Text that opens like an inline
+		// config but doesn't parse (a truncated value, say) can't be searched for
+		// `api_key` values, so it is masked whole.
+		return INLINE_CONFIG_START.test(value) ? REDACTED : value;
 	}
 	if (!isPlainObject(parsed) && !Array.isArray(parsed)) return value;
 	// The redacted copy is capped in depth, so it always serialises. The original

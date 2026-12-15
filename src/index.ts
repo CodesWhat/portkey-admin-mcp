@@ -7,13 +7,14 @@ import { resolveCallerKeys } from "./lib/config.js";
 import { assertByteLimitsConfigured } from "./lib/fetch.js";
 import { Logger } from "./lib/logger.js";
 import { createMcpServer, logToolFilter } from "./lib/mcp-server.js";
+import { readOperatorApiKey } from "./services/base.service.js";
 
 function main() {
 	try {
 		assertByteLimitsConfigured();
 		// Validates PORTKEY_CALLER_KEYS and logs that stdio ignores it.
 		resolveCallerKeys("stdio");
-		if (!process.env.PORTKEY_API_KEY) {
+		if (!readOperatorApiKey()) {
 			// The catalog (initialize/tools/list) still works without credentials,
 			// but every tool call will fail until this is set. Logger writes to
 			// stderr only, so this cannot corrupt the stdout MCP protocol stream.

@@ -4,7 +4,10 @@
 import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { MISSING_API_KEY_PLACEHOLDER } from "../services/base.service.js";
+import {
+	MISSING_API_KEY_PLACEHOLDER,
+	readOperatorApiKey,
+} from "../services/base.service.js";
 import { getSharedPortkeyService, PortkeyService } from "../services/index.js";
 import {
 	createToolRegistry,
@@ -501,7 +504,7 @@ function resolveRedactValues(portkeyApiKey: string | undefined): string[] {
 	if (portkeyApiKey !== undefined) {
 		return [portkeyApiKey];
 	}
-	const key = process.env.PORTKEY_API_KEY;
+	const key = readOperatorApiKey();
 	if (
 		key === undefined ||
 		key.length < MIN_CALLER_KEY_LENGTH ||

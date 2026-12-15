@@ -506,6 +506,47 @@ describe("update_guardrail dry_run", () => {
 		]);
 	});
 
+	it("masks userinfo in a replaced webhook URL on both sides of changes, as current does", async () => {
+		getResponse = {
+			...CURRENT_GUARDRAIL,
+			checks: [
+				{
+					id: "default.webhook",
+					parameters: {
+						webhookURL: "https://old-user:old-pass@hook.example/old",
+					},
+				},
+			],
+		};
+		const result = parseToolResult(
+			await updateGuardrail()({
+				guardrail_id: "my-guard",
+				checks: [
+					{
+						id: "default.webhook",
+						parameters: {
+							webhookURL: "https://new-user:new-pass@hook.example/new",
+						},
+					},
+				],
+				dry_run: true,
+			}),
+		);
+
+		const serialized = JSON.stringify(result);
+		for (const secret of ["old-user", "old-pass", "new-user", "new-pass"]) {
+			assert.equal(serialized.includes(secret), false, `leaked ${secret}`);
+		}
+		assert.deepEqual(result.changes, [
+			{
+				path: "checks[0].parameters.webhookURL",
+				op: "replace",
+				before: "https://[REDACTED]@hook.example/old",
+				after: "https://[REDACTED]@hook.example/new",
+			},
+		]);
+	});
+
 	it("still PUTs only the provided fields when dry_run is false or absent", async () => {
 		for (const extra of [{ dry_run: false }, {}]) {
 			calls = [];

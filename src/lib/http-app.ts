@@ -15,6 +15,7 @@ import {
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { readOperatorApiKey } from "../services/base.service.js";
 import {
 	getSharedPortkeyService,
 	type HealthService,
@@ -529,10 +530,7 @@ function createMcpRequestHandler(
 			}
 			if (callerKey.status === "valid") {
 				portkeyApiKey = callerKey.key;
-			} else if (
-				config.callerKeys === "required" ||
-				!process.env.PORTKEY_API_KEY
-			) {
+			} else if (config.callerKeys === "required" || !readOperatorApiKey()) {
 				respondJsonRpcClientError(
 					res,
 					401,
@@ -634,13 +632,13 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 		);
 	}
 
-	if (config.callerKeys === true && process.env.PORTKEY_API_KEY) {
+	if (config.callerKeys === true && readOperatorApiKey()) {
 		Logger.warn(
 			`PORTKEY_CALLER_KEYS=true with PORTKEY_API_KEY set: a request without the ${CALLER_KEY_HEADER} header runs on the operator key. Set PORTKEY_CALLER_KEYS=required to refuse those requests.`,
 		);
 	}
 
-	const healthService = process.env.PORTKEY_API_KEY
+	const healthService = readOperatorApiKey()
 		? getSharedPortkeyService().health
 		: null;
 	const publicBaseUrl = buildConfiguredPublicBaseUrl(config);
