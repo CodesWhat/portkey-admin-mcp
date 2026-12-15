@@ -89,9 +89,10 @@ Stryker mutates the security-critical core (`src/lib/auth.ts`, `security.ts`,
 `http-app.ts`, `credential-redaction.ts`, `limits.ts`, `request-path.ts`,
 `path-segment.ts` and `src/services/base.service.ts`) and reports which mutants
 the tests miss. The `Mutation` workflow runs it weekly and on manual dispatch,
-not on pull requests, and publishes the score in the job summary and a
-`mutation-report` artifact. The run fails when the score drops below 85%
-(the first full run on 2026-12-14 scored 88.82%).
+not on pull requests. It runs one job per shard (`core`, `server` and `tools`,
+defined in `stryker.config.mjs`) and publishes each score in its job summary and
+a `mutation-report-<shard>` artifact. A shard fails when its score drops below
+85% (the first full run on 2026-12-14 scored 88.82%).
 
 To run it locally, mutate one small file at a time and keep the concurrency low:
 
@@ -127,7 +128,7 @@ just some targets by name (the file names in `fuzz/`; empty means all):
 gh workflow run fuzz.yml -f targets=caller-key,time-range -f minutes=45
 ```
 
-The `Mutation` workflow takes a `mutate` input the same way, a comma-separated list of `src/` paths (empty runs the configured list):
+The `Mutation` workflow takes a `mutate` input the same way, a comma-separated list of `src/` paths (empty runs every shard; a list runs as one shard named `custom`):
 
 ```sh
 gh workflow run mutation.yml -f mutate=src/lib/redact-values.ts,src/lib/caller-key.ts

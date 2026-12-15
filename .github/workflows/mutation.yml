@@ -1,14 +1,23 @@
 name: Mutation
 
-# Weekly Stryker run over the security-critical core modules (roadmap ST2; the
+# Weekly Stryker run over the security-critical modules (roadmap ST2; the file
 # list lives in stryker.config.mjs). Deliberately not on pull_request: a full run
-# takes a long time and the CodesWhat repos share one Actions runner pool. The
-# run fails when the score drops below the break threshold in stryker.config.mjs
-# (85%; the first full run scored 88.82%, before the caller-key, redaction,
-# base-URL and discover files joined the list, so the full run's timeout is 150
-# minutes). Read the score from the job summary or the artifact. The `mutate`
-# dispatch input narrows a run to some src files (empty runs the configured
-# list), so a new file can be scored without the full run.
+# takes a long time and the CodesWhat repos share one Actions runner pool.
+#
+# The run is sharded. stryker.config.mjs exports mutationShards, a map of shard
+# name to files (core, server, tools), and a plan job turns it into a matrix.
+# One job per shard keeps each under its own 150 minute timeout, since all the
+# files in one job would take about 220 minutes. max-parallel is 2 so the run
+# never holds more than two runners of the shared pool.
+#
+# The break threshold in stryker.config.mjs (85%) applies to each shard on its
+# own, not to a combined score. The first full run scored 88.82% over the core
+# files. Read each score from its job summary or its mutation-report-<shard>
+# artifact.
+#
+# The `mutate` dispatch input narrows a run to some src files. It is checked in
+# the plan job and runs as one shard named custom. Empty runs every shard, and
+# the weekly schedule always does.
 
 on:
   schedule:
@@ -16,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       mutate:
-        description: Comma-separated src paths to mutate; empty runs the configured list
+        description: Comma-separated src paths to mutate; empty runs every shard
         required: false
         default: ""
         type: string
@@ -28,11 +37,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  mutation:
+  plan:
+    name: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,18 +55,24 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: npm
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Mutation tests
+      - name: Build the shard matrix
+        id: plan
         env:
           MUTATE: ${{ inputs.mutate }}
         run: |
           set -euo pipefail
           if [ -z "${MUTATE//[[:space:]]/}" ]; then
-            npm run test:mutation
+            matrix="$(node --input-type=module -e "
+              const { mutationShards } = await import('./stryker.config.mjs');
+              const shards = Object.entries(mutationShards).map(([name, files]) => ({
+                name,
+                files: files.join(','),
+              }));
+              console.log(JSON.stringify(shards));
+            ")"
+            echo "shards=$matrix" >> "$GITHUB_OUTPUT"
+            echo "Shards: $matrix"
             exit 0
           fi
           # Same style as the fuzz targets input: check every entry before use.
@@ -80,8 +98,44 @@ jobs:
             exit 2
           fi
           list="$(IFS=','; echo "${paths[*]}")"
+          matrix="$(jq -nc --arg files "$list" '[{name: "custom", files: $files}]')"
+          echo "shards=$matrix" >> "$GITHUB_OUTPUT"
           echo "Mutating: $list"
-          npm run test:mutation -- --mutate "$list"
+
+  mutation:
+    name: mutation (${{ matrix.shard.name }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Mutation tests
+        env:
+          FILES: ${{ matrix.shard.files }}
+        run: |
+          set -euo pipefail
+          echo "Mutating: $FILES"
+          npm run test:mutation -- --mutate "$FILES"
 
       - name: Mutation score summary
         if: always()
@@ -99,7 +153,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutation-report
+          name: mutation-report-${{ matrix.shard.name }}
           path: reports/mutation/
           retention-days: 30
           if-no-files-found: warn

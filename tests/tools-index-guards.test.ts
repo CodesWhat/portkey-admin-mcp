@@ -8,8 +8,9 @@
  * MT35a (scoped Stryker run 49520241202 on dev/0.16 at e9cc730) left 31
  * survivors in src/tools/index.ts lines 260-670. 17 are killed in the
  * "MT35a envelope seams" block and the escapeRegExp case under "error
- * wrapping". These 14 cannot change observable behaviour, so they have no
- * test. Line numbers are those of that run.
+ * wrapping". Four of the other 14 cannot change observable behaviour, so they
+ * have no test; the last ten are killed through the exported
+ * normalizeToolResult. Line numbers are those of that run.
  *
  * - 267 (block emptied) and 268 (`false` to `true`) in isToolAnnotationsLike:
  *   the guard only fires for an empty annotations object or one with an
@@ -23,19 +24,12 @@
  * - 570 (catch block emptied) in tryParseJson: an empty catch falls off the
  *   end of the function and returns undefined, the same value as the explicit
  *   `return undefined`.
- * - 576 (`content?.[0]` to `content[0]`), 577 (two mutants: the `type ===
- *   "text"` check to true, and `first?.type` to `first.type`), 582 (condition
- *   to false, and its block emptied), 595 (condition to false, and its block
- *   emptied), 596 (the object and the message string emptied): all
- *   need a result whose content is missing or empty, or whose first block is
- *   not text. Every callback returns jsonResult(), which always builds one text
- *   block, and the wrapper's own error results are literal text blocks that
- *   redactResultValues keeps as text. So content, content[0] and its text are
- *   always present when these run, and for a text block the type check is
- *   always true.
- * - 653 (`?? ""` to a string) in measureToolResultBytes: the same invariant.
- *   The size cap only measures a result normalizeToolResult just built, which
- *   always starts with a text block, so the fallback is never evaluated.
+ *
+ * The other ten (576, 577 x2, 582 x2, 595 x2, 596 x2 and 653) were first
+ * recorded here as equivalent because every registered callback hands the
+ * wrapper one text block. normalizeToolResult and measureToolResultBytes are
+ * now exported for tests, and the "MT35 envelope inputs" block feeds them empty,
+ * missing, non-text and non-JSON content directly, so those mutants are killed.
  */
 import assert from "node:assert/strict";
 import {
@@ -52,7 +46,9 @@ import { Logger } from "../src/lib/logger.js";
 import type { PortkeyService } from "../src/services/index.js";
 import {
 	isToolDomain,
+	measureToolResultBytes,
 	normalizeToolDomains,
+	normalizeToolResult,
 	registerAllTools,
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
@@ -643,6 +639,162 @@ describe("MT35a envelope seams", () => {
 				include_bodies: false,
 			});
 			assert.ok(!text.includes("include_bodies"));
+		});
+	});
+});
+
+describe("MT35 envelope inputs", () => {
+	const IMAGE = {
+		type: "image",
+		data: "AAAA",
+		mimeType: "image/png",
+		// Not part of an image block. A mutant that reads text without checking
+		// the type picks this up.
+		text: "from-image",
+	};
+
+	function result(content: unknown, isError?: boolean): CallToolResult {
+		return (
+			isError === undefined ? { content } : { content, isError }
+		) as CallToolResult;
+	}
+
+	function expected(envelope: object, isError?: boolean): CallToolResult {
+		const base = {
+			content: [{ type: "text", text: JSON.stringify(envelope) }],
+			structuredContent: envelope,
+		};
+		return (
+			isError === undefined ? base : { ...base, isError }
+		) as CallToolResult;
+	}
+
+	describe("success results", () => {
+		it("gives null data for empty content", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([])),
+				expected({ ok: true, data: null }),
+			);
+		});
+
+		it("gives null data when content is missing", () => {
+			assert.deepEqual(
+				normalizeToolResult({} as CallToolResult),
+				expected({ ok: true, data: null }),
+			);
+		});
+
+		it("gives null data when the first block is not text", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([IMAGE])),
+				expected({ ok: true, data: null }),
+			);
+		});
+
+		it("wraps non-JSON text as a message", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([{ type: "text", text: "plain words" }])),
+				expected({ ok: true, data: { message: "plain words" } }),
+			);
+		});
+
+		it("parses JSON text into data", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([{ type: "text", text: '{"a":1}' }])),
+				expected({ ok: true, data: { a: 1 } }),
+			);
+		});
+
+		it("keeps a JSON null as null data", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([{ type: "text", text: "null" }])),
+				expected({ ok: true, data: null }),
+			);
+		});
+	});
+
+	describe("error results", () => {
+		const FAILED = { ok: false, error: { message: "Tool execution failed" } };
+
+		it("uses the default message for empty content", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([], true)),
+				expected(FAILED, true),
+			);
+		});
+
+		it("uses the default message when content is missing", () => {
+			assert.deepEqual(
+				normalizeToolResult({ isError: true } as CallToolResult),
+				expected(FAILED, true),
+			);
+		});
+
+		it("uses the default message when the first block is not text", () => {
+			assert.deepEqual(
+				normalizeToolResult(result([IMAGE], true)),
+				expected(FAILED, true),
+			);
+		});
+
+		it("uses non-JSON text as the message with no details", () => {
+			const out = normalizeToolResult(
+				result([{ type: "text", text: "boom happened" }], true),
+			);
+			assert.deepEqual(
+				out,
+				expected({ ok: false, error: { message: "boom happened" } }, true),
+			);
+			assert.ok(
+				!("details" in (out.structuredContent as { error: object }).error),
+			);
+		});
+
+		it("lifts a JSON message and keeps the parsed body as details", () => {
+			const body = { message: "bad input", code: 7 };
+			assert.deepEqual(
+				normalizeToolResult(
+					result([{ type: "text", text: JSON.stringify(body) }], true),
+				),
+				expected(
+					{ ok: false, error: { message: "bad input", details: body } },
+					true,
+				),
+			);
+		});
+
+		it("keeps the raw text as the message for JSON without a string message", () => {
+			assert.deepEqual(
+				normalizeToolResult(
+					result([{ type: "text", text: '{"message":5}' }], true),
+				),
+				expected(
+					{
+						ok: false,
+						error: { message: '{"message":5}', details: { message: 5 } },
+					},
+					true,
+				),
+			);
+		});
+	});
+
+	describe("measureToolResultBytes", () => {
+		it("counts only the empty-string fallback when there is no text", () => {
+			assert.equal(measureToolResultBytes(result([])), 2);
+			assert.equal(measureToolResultBytes({} as CallToolResult), 2);
+			assert.equal(measureToolResultBytes(result([IMAGE])), 2);
+		});
+
+		it("counts the escaped and the raw text", () => {
+			assert.equal(
+				measureToolResultBytes(result([{ type: "text", text: 'a"b' }])),
+				9,
+			);
+			assert.equal(
+				measureToolResultBytes(result([{ type: "text", text: "é" }])),
+				6,
+			);
 		});
 	});
 });
