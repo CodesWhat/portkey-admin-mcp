@@ -1,7 +1,7 @@
 {
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
-	"version": "0.16.17",
+	"version": "0.16.18",
 	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
@@ -3115,7 +3115,8 @@
 									"description": "Virtual key slug to use for this routing target",
 									"type": "string"
 								}
-							}
+							},
+							"additionalProperties": {}
 						}
 					}
 				},
@@ -3131,7 +3132,7 @@
 		},
 		{
 			"name": "update_config",
-			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Returns the update acknowledgement and new version_id.",
+			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, the mask list_config_versions shows in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3194,8 +3195,13 @@
 									"description": "Virtual key slug to use for this routing target",
 									"type": "string"
 								}
-							}
+							},
+							"additionalProperties": {}
 						}
+					},
+					"dry_run": {
+						"description": "When true, return the request body and a diff against the current config without updating",
+						"type": "boolean"
 					}
 				},
 				"required": ["slug"],
@@ -3231,7 +3237,7 @@
 		},
 		{
 			"name": "list_config_versions",
-			"description": "List every version of a config with version_id, structured config payload, updater, and timestamp. Use this to audit history or compare revisions before update_config or delete_config.",
+			"description": "List every version of a config with version_id, structured config payload, updater, and timestamp. Credential-like values in the payload, such as a target's api_key or custom_headers, are masked as [REDACTED]. Use this to audit history or compare revisions before update_config or delete_config.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3838,7 +3844,7 @@
 		},
 		{
 			"name": "get_virtual_key",
-			"description": "Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Use this before updating or to inspect the current configuration.",
+			"description": "Fetch one virtual key by slug, including metadata, a masked secret, limits, status, and model config. Credential-like model config values are masked as [REDACTED]. Use this before updating or to inspect the current configuration.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10713,7 +10719,7 @@
 		},
 		{
 			"name": "get_guardrail",
-			"description": "Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership.",
+			"description": "Fetch one guardrail by id or slug with its full checks and actions; use list_guardrails to discover ids first. Use before update_guardrail or delete_guardrail when you need the exact enforcement policy, and returns the full check and action configuration alongside status and ownership. Credential-like values, including every value under a webhook check's headers, are masked as [REDACTED]; update_guardrail rejects a payload that still contains that marker, so re-supply real values.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10993,7 +10999,7 @@
 		},
 		{
 			"name": "update_guardrail",
-			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first; returns the updated id, slug, and version_id.",
+			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, as get_guardrail shows in place of stored credentials, is rejected before any request, dry runs included. Returns the updated id, slug, and version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11102,6 +11108,10 @@
 								"type": "string"
 							}
 						}
+					},
+					"dry_run": {
+						"description": "When true, return the request body and a diff against the current guardrail without updating",
+						"type": "boolean"
 					}
 				},
 				"required": ["guardrail_id"],
@@ -11866,7 +11876,7 @@
 		},
 		{
 			"name": "list_audit_logs",
-			"description": "List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings. Use it for compliance or incident review of individual events; use analytics instead for aggregates. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED]. Use it for compliance or incident review of individual events; use analytics instead for aggregates. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -12373,7 +12383,7 @@
 		},
 		{
 			"name": "get_log",
-			"description": "Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp.",
+			"description": "Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED]; other headers and the bodies are unchanged.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -12396,6 +12406,11 @@
 						"description": "Set to hooks when retrieving a hook execution log",
 						"type": "string",
 						"enum": ["hooks"]
+					},
+					"include_bodies": {
+						"default": true,
+						"description": "Include the request and response bodies (default true). Set false to replace each body with { omitted: true, bytes } so a large log fits the tool result limit; headers, metrics and every other field stay intact.",
+						"type": "boolean"
 					}
 				},
 				"required": ["log_id"],
@@ -13659,7 +13674,7 @@
 		},
 		{
 			"name": "update_secret_reference",
-			"description": "Update at least one selected field on a Secret Reference. auth_config is merged into the existing manager-specific configuration. allowed_workspaces replaces all workspace mappings and sets allow_all_workspaces=false; allow_all_workspaces=true removes workspace-specific mappings. Credential values are sent to Portkey and exposed to the MCP transcript.",
+			"description": "Update at least one selected field on a Secret Reference. auth_config is merged into the existing manager-specific configuration. allowed_workspaces replaces all workspace mappings and sets allow_all_workspaces=false; allow_all_workspaces=true removes workspace-specific mappings. Credential values are sent to Portkey and exposed to the MCP transcript. get_secret_reference masks credentials as [REDACTED], so a payload containing that marker is rejected; send real values or omit the field.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -14422,7 +14437,7 @@
 		},
 		{
 			"name": "update_integration",
-			"description": "Update an integration's name, description, API key, provider config, Secret Reference mappings, pricing adjustments, or tags by slug. Only provided fields change; tags replaces the whole map and null clears it; key, secret mapping, and config changes take effect immediately and can disrupt dependent providers or live requests, while pricing multipliers change cost analytics and budget accounting. Review get_integration first. Model availability and workspace access remain separate in update_integration_models and update_integration_workspaces.",
+			"description": "Update an integration's name, description, API key, provider config, Secret Reference mappings, pricing adjustments, or tags by slug. Only provided fields change; tags replaces the whole map and null clears it; key, secret mapping, and config changes take effect immediately and can disrupt dependent providers or live requests, while pricing multipliers change cost analytics and budget accounting. Review get_integration first, but note that it masks credentials as [REDACTED] and this tool rejects a payload containing that marker, so send real values or omit the field. Model availability and workspace access remain separate in update_integration_models and update_integration_workspaces.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {

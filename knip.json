@@ -1,11 +1,17 @@
 {
 	"$schema": "https://unpkg.com/knip@6/schema.json",
-	"entry": ["api/index.ts", "tests/**/*.ts", "scripts/**/*.{ts,mjs}"],
+	"entry": [
+		"api/index.ts",
+		"tests/**/*.ts",
+		"scripts/**/*.{ts,mjs}",
+		"fuzz/*.ts"
+	],
 	"project": [
 		"src/**/*.ts",
 		"api/**/*.ts",
 		"tests/**/*.ts",
-		"scripts/**/*.{ts,mjs}"
+		"scripts/**/*.{ts,mjs}",
+		"fuzz/**/*.ts"
 	],
 	"ignore": ["src/services/prompts.typecheck.ts"],
 	"ignoreBinaries": ["openssl", "qlty"],

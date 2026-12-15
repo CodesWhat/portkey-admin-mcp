@@ -289,6 +289,83 @@ describe("runbook prompts", () => {
 		assert.deepEqual(await listed({ toolDomains: ["prompts"] }), []);
 	});
 
+	it("judges runbooks by the registry's tools in discover mode, not by the three discovery tools", async () => {
+		const listed = async (
+			options: CreateMcpServerOptions,
+			excludeTools?: string,
+		) => {
+			delete process.env.PORTKEY_TOOLS;
+			if (excludeTools === undefined) {
+				delete process.env.PORTKEY_TOOLS_EXCLUDE;
+			} else {
+				process.env.PORTKEY_TOOLS_EXCLUDE = excludeTools;
+			}
+			let tools: string[] = [];
+			let runbooks: string[] = [];
+			await withConnectedServer(async (client) => {
+				tools = (await listAllTools(client)).map((tool) => tool.name);
+				runbooks = (await client.listPrompts()).prompts
+					.map((prompt) => prompt.name)
+					.filter((name) => name.endsWith("_runbook"));
+			}, options);
+			return { tools: tools.sort(), runbooks: runbooks.sort() };
+		};
+
+		// tools/list shows only the discovery tools, yet every runbook is offered
+		// because call_tool can reach each tool it names.
+		const all = await listed({ toolMode: "discover" });
+		assert.deepEqual(all.tools, ["call_tool", "describe_tool", "search_tools"]);
+		assert.deepEqual(all.runbooks, [...RUNBOOKS].sort());
+
+		// The same filters as full mode apply to the registry's tools.
+		assert.deepEqual(
+			(await listed({ toolMode: "discover", readOnly: true })).runbooks,
+			["audit_workspace_runbook", "investigate_errors_runbook"],
+		);
+		assert.deepEqual(
+			(await listed({ toolMode: "discover", toolDomains: ["keys"] })).runbooks,
+			["rotate_api_key_runbook"],
+		);
+		assert.deepEqual(
+			(await listed({ toolMode: "discover", toolDomains: ["prompts"] }))
+				.runbooks,
+			[],
+		);
+		const excluded = await listed({ toolMode: "discover" }, "rotate_api_key");
+		assert.deepEqual(excluded.runbooks, [
+			"audit_workspace_runbook",
+			"investigate_errors_runbook",
+		]);
+		assert.deepEqual(excluded.tools, [
+			"call_tool",
+			"describe_tool",
+			"search_tools",
+		]);
+	});
+
+	it("names no tool outside the registry's tools when a runbook renders in discover mode", async () => {
+		let allTools: ToolInfo[] = [];
+		await withConnectedServer(async (client) => {
+			allTools = await listAllTools(client);
+		});
+		delete process.env.PORTKEY_TOOLS;
+		delete process.env.PORTKEY_TOOLS_EXCLUDE;
+		await withConnectedServer(
+			async (client) => {
+				const text = await renderText(
+					client,
+					"investigate_errors_runbook",
+					VALID_ARGS.investigate_errors_runbook,
+				);
+				const mentioned = mentionedToolNames(text, allTools);
+				assert.ok(mentioned.includes("get_error_rate_analytics"));
+				assert.doesNotMatch(text, /get_log\b/);
+				assert.doesNotMatch(text, /get_workspace\b/);
+			},
+			{ toolMode: "discover", toolDomains: ["analytics"] },
+		);
+	});
+
 	it("lists the investigate runbook under analytics only, naming no tool outside that domain", async () => {
 		let allTools: ToolInfo[] = [];
 		await withConnectedServer(async (client) => {

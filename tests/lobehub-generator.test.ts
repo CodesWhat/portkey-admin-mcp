@@ -193,6 +193,8 @@ async function runGenerator(fixtureRoot: string): Promise<CommandResult> {
 				MCP_TOOL_DOMAINS: "users",
 				PORTKEY_READ_ONLY: "true",
 				PORTKEY_TOOL_DOMAINS: "users",
+				PORTKEY_TOOLS: "list_users",
+				PORTKEY_TOOLS_EXCLUDE: "list_users",
 			},
 		},
 	);
@@ -203,6 +205,8 @@ async function readActualCapabilities(): Promise<Capabilities> {
 		MCP_TOOL_DOMAINS: _mcpDomains,
 		PORTKEY_READ_ONLY: _readOnly,
 		PORTKEY_TOOL_DOMAINS: _portkeyDomains,
+		PORTKEY_TOOLS: _tools,
+		PORTKEY_TOOLS_EXCLUDE: _toolsExclude,
 		...cleanEnv
 	} = process.env;
 	const transport = new StdioClientTransport({

@@ -15,6 +15,7 @@ import {
 	readBoundedText,
 	resolveByteLimit,
 } from "../src/lib/fetch.js";
+import { omitLogBodies } from "../src/lib/log-bodies.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
 import { BaseService } from "../src/services/base.service.js";
 import type { LogDetail } from "../src/services/logging.service.js";
@@ -620,5 +621,386 @@ describe("get_log field passthrough", () => {
 		assert.equal(block?.type, "text");
 		const parsed = JSON.parse(block?.text ?? "{}") as unknown;
 		assert.deepEqual((parsed as { data?: unknown }).data ?? parsed, fixture);
+	});
+});
+
+describe("get_log include_bodies", () => {
+	const FIVE_MIB = 5 * 1024 * 1024;
+	// 5 MiB of response body is under the 8 MiB upstream limit and over the
+	// 4 MiB default tool result limit.
+	const hugeBody = { content: "x".repeat(FIVE_MIB) };
+	const hugeBodyBytes = Buffer.byteLength(JSON.stringify(hugeBody));
+	const hugeLog = {
+		_id: "log-1",
+		organisation_id: "org-1",
+		created_at: "2026-01-01T00:00:00.000Z",
+		request: {
+			url: "https://api.openai.com/v1/chat/completions",
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: { model: "gpt-4o", messages: [{ role: "user", content: "hi" }] },
+			portkeyHeaders: { "x-portkey-trace-id": "trace-1" },
+		},
+		response: {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+			body: hugeBody,
+			responseTime: 42,
+		},
+		metrics: { ai_model: "gpt-4o", cost: 0.002 },
+		originalResponse: { url: "https://api.openai.com", body: { orig: true } },
+	};
+
+	it("fails with the cap error when bodies are included, and names include_bodies", async () => {
+		respondWith(hugeLog);
+		const result = await callTool("get_log", { log_id: "log-1" }, ["logging"]);
+
+		assert.equal(result.isError, true);
+		const text = JSON.stringify(result.content);
+		assert.match(
+			text,
+			new RegExp(`over the ${DEFAULT_MAX_TOOL_RESULT_BYTES}-byte limit`),
+		);
+		assert.match(text, /include_bodies: false/);
+		assert.ok(text.length < 1000);
+	});
+
+	it("fits the cap with include_bodies false and keeps every non-body field", async () => {
+		respondWith(hugeLog);
+		const result = await callTool(
+			"get_log",
+			{ log_id: "log-1", include_bodies: false },
+			["logging"],
+		);
+
+		assert.notEqual(result.isError, true);
+		const text = (result.content as Array<{ text: string }>)[0]?.text ?? "";
+		assert.ok(
+			Buffer.byteLength(text) * 2 < DEFAULT_MAX_TOOL_RESULT_BYTES,
+			"result must be far under the cap",
+		);
+		const data = (result.structuredContent as { data: typeof hugeLog }).data;
+		assert.deepEqual(data.response.body, {
+			omitted: true,
+			bytes: hugeBodyBytes,
+		});
+		assert.deepEqual(data.request.body, {
+			omitted: true,
+			bytes: Buffer.byteLength(JSON.stringify(hugeLog.request.body)),
+		});
+		assert.deepEqual(data.originalResponse.body, {
+			omitted: true,
+			bytes: Buffer.byteLength(JSON.stringify({ orig: true })),
+		});
+		assert.deepEqual(data, {
+			...hugeLog,
+			request: { ...hugeLog.request, body: data.request.body },
+			response: { ...hugeLog.response, body: data.response.body },
+			originalResponse: {
+				...hugeLog.originalResponse,
+				body: data.originalResponse.body,
+			},
+		});
+	});
+
+	it("does not suggest include_bodies when it is already false", async () => {
+		process.env.PORTKEY_MAX_TOOL_RESULT_BYTES = "100";
+		respondWith({ _id: "log-1", request: { body: { a: 1 } } });
+		const result = await callTool(
+			"get_log",
+			{ log_id: "log-1", include_bodies: false },
+			["logging"],
+		);
+
+		assert.equal(result.isError, true);
+		const text = JSON.stringify(result.content);
+		assert.match(text, /over the 100-byte limit/);
+		assert.ok(!text.includes("include_bodies"));
+	});
+
+	it("does not suggest include_bodies on an oversized error when it is already false", async () => {
+		process.env.PORTKEY_MAX_TOOL_RESULT_BYTES = "100";
+		globalThis.fetch = (async () =>
+			new Response(JSON.stringify({ message: "e".repeat(500) }), {
+				status: 500,
+				headers: { "content-type": "application/json" },
+			})) as typeof globalThis.fetch;
+		const result = await callTool(
+			"get_log",
+			{ log_id: "log-1", include_bodies: false },
+			["logging"],
+		);
+
+		assert.equal(result.isError, true);
+		const text = JSON.stringify(result.content);
+		assert.match(text, /over the 100-byte limit/);
+		assert.ok(!text.includes("include_bodies"));
+	});
+
+	it("returns small bodies unchanged when include_bodies is true", async () => {
+		const small = {
+			_id: "log-2",
+			request: { url: "u", body: { model: "gpt-4o" } },
+			response: { status: 200, body: { id: "chatcmpl-1" } },
+		};
+		respondWith(small);
+		const result = await callTool(
+			"get_log",
+			{ log_id: "log-2", include_bodies: true },
+			["logging"],
+		);
+
+		assert.notEqual(result.isError, true);
+		assert.deepEqual(
+			(result.structuredContent as { data: unknown }).data,
+			small,
+		);
+	});
+
+	it("advertises include_bodies as an optional boolean on a read-only tool", async () => {
+		const { server } = createMcpServer({ toolDomains: ["logging"] });
+		const client = new Client({
+			name: "response-limits-test",
+			version: "1.0.0",
+		});
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		try {
+			await server.connect(serverTransport);
+			await client.connect(clientTransport);
+			const { tools } = await client.listTools();
+			const tool = tools.find((candidate) => candidate.name === "get_log");
+			const properties = (tool?.inputSchema.properties ?? {}) as Record<
+				string,
+				{ type?: string; description?: string }
+			>;
+			const property = properties.include_bodies;
+			assert.equal(property?.type, "boolean");
+			assert.match(property?.description ?? "", /omitted: true, bytes/);
+			assert.ok(!tool?.inputSchema.required?.includes("include_bodies"));
+			assert.equal(tool?.annotations?.readOnlyHint, true);
+			assert.equal(tool?.annotations?.destructiveHint, false);
+		} finally {
+			await Promise.allSettled([client.close(), server.close()]);
+		}
+	});
+});
+
+describe("get_log masks credential headers", () => {
+	const MASK = "[REDACTED]";
+	const SECRETS = [
+		"SECRET-AUTH",
+		"SECRET-PK-KEY",
+		"SECRET-VK",
+		"SECRET-PROXY",
+		"SECRET-COOKIE",
+		"SECRET-XAPI",
+		"SECRET-SETCOOKIE",
+		"SECRET-APIKEY",
+		"SECRET-UPPER",
+		"SECRET-ORIG-RESP",
+		"SECRET-PORTKEY-HDR",
+		"SECRET-EXTRA",
+	];
+	const requestBody = {
+		model: "gpt-4o",
+		headers: { Authorization: "BODY-VALUE-KEPT" },
+	};
+	const responseBody = { id: "chatcmpl-1", api_key: "BODY-KEY-KEPT" };
+
+	function leakyLog() {
+		return {
+			_id: "log-1",
+			request: {
+				url: "https://api.openai.com/v1/chat/completions",
+				method: "POST",
+				headers: {
+					Authorization: "Bearer SECRET-AUTH",
+					"Content-Type": "application/json",
+					"X-Portkey-Api-Key": "SECRET-PK-KEY",
+					"x-portkey-virtual-key": "SECRET-VK",
+					"Proxy-Authorization": "Basic SECRET-PROXY",
+					Cookie: "sid=SECRET-COOKIE",
+					"x-api-key": "SECRET-XAPI",
+					"x-portkey-trace-id": "trace-1",
+				},
+				body: requestBody,
+				portkeyHeaders: {
+					"x-portkey-api-key": "SECRET-PORTKEY-HDR",
+					"x-portkey-trace-id": "trace-1",
+				},
+			},
+			response: {
+				status: 200,
+				headers: {
+					"Set-Cookie": "sid=SECRET-SETCOOKIE",
+					"Content-Type": "application/json",
+					"x-request-id": "req-1",
+				},
+				body: responseBody,
+			},
+			finalUntransformedRequest: {
+				headers: { AUTHORIZATION: "SECRET-UPPER", "X-Orig": "1" },
+				body: { raw: true },
+			},
+			originalResponse: {
+				headers: { "set-cookie": "SECRET-ORIG-RESP", "X-Resp": "1" },
+				body: { orig: true },
+			},
+			transformedRequest: {
+				headers: { "API-KEY": "SECRET-APIKEY", "X-Tx": "1" },
+				body: { transformed: true },
+			},
+			metrics: { ai_model: "gpt-4o", trace_id: "trace-1" },
+			extra_field: {
+				headers: { authorization: "SECRET-EXTRA", "x-keep": "1" },
+				note: "kept",
+			},
+		};
+	}
+
+	function maskedLog(includeBodies: boolean) {
+		const body = (value: unknown) =>
+			includeBodies
+				? value
+				: { omitted: true, bytes: Buffer.byteLength(JSON.stringify(value)) };
+		return {
+			_id: "log-1",
+			request: {
+				url: "https://api.openai.com/v1/chat/completions",
+				method: "POST",
+				headers: {
+					Authorization: MASK,
+					"Content-Type": "application/json",
+					"X-Portkey-Api-Key": MASK,
+					"x-portkey-virtual-key": MASK,
+					"Proxy-Authorization": MASK,
+					Cookie: MASK,
+					"x-api-key": MASK,
+					"x-portkey-trace-id": "trace-1",
+				},
+				body: body(requestBody),
+				portkeyHeaders: {
+					"x-portkey-api-key": MASK,
+					"x-portkey-trace-id": "trace-1",
+				},
+			},
+			response: {
+				status: 200,
+				headers: {
+					"Set-Cookie": MASK,
+					"Content-Type": "application/json",
+					"x-request-id": "req-1",
+				},
+				body: body(responseBody),
+			},
+			finalUntransformedRequest: {
+				headers: { AUTHORIZATION: MASK, "X-Orig": "1" },
+				body: body({ raw: true }),
+			},
+			originalResponse: {
+				headers: { "set-cookie": MASK, "X-Resp": "1" },
+				body: body({ orig: true }),
+			},
+			transformedRequest: {
+				headers: { "API-KEY": MASK, "X-Tx": "1" },
+				body: body({ transformed: true }),
+			},
+			metrics: { ai_model: "gpt-4o", trace_id: "trace-1" },
+			extra_field: {
+				headers: { authorization: MASK, "x-keep": "1" },
+				note: "kept",
+			},
+		};
+	}
+
+	for (const includeBodies of [true, false]) {
+		it(`masks credential-named header values with include_bodies ${includeBodies}`, async () => {
+			respondWith(leakyLog());
+			const result = await callTool(
+				"get_log",
+				{ log_id: "log-1", include_bodies: includeBodies },
+				["logging"],
+			);
+
+			assert.notEqual(result.isError, true);
+			const text = (result.content as Array<{ text: string }>)[0]?.text ?? "";
+			const structured = JSON.stringify(result.structuredContent);
+			for (const secret of SECRETS) {
+				assert.ok(!text.includes(secret), `${secret} leaked into text`);
+				assert.ok(
+					!structured.includes(secret),
+					`${secret} leaked into structuredContent`,
+				);
+			}
+			const data = (result.structuredContent as { data: unknown }).data;
+			assert.deepEqual(data, maskedLog(includeBodies));
+			assert.deepEqual(JSON.parse(text), result.structuredContent);
+		});
+	}
+
+	it("keeps bodies untouched, even ones that look like credentials", async () => {
+		respondWith(leakyLog());
+		const result = await callTool("get_log", { log_id: "log-1" }, ["logging"]);
+
+		const text = (result.content as Array<{ text: string }>)[0]?.text ?? "";
+		assert.ok(text.includes("BODY-VALUE-KEPT"));
+		assert.ok(text.includes("BODY-KEY-KEPT"));
+	});
+});
+
+describe("omitLogBodies", () => {
+	it("trims every item of an array and leaves the input untouched", () => {
+		const logs = [
+			{ _id: "a", request: { body: { q: "one" } }, response: { body: "ok" } },
+			{ _id: "b", request: { body: { q: "two" } }, response: { status: 500 } },
+		];
+		const snapshot = structuredClone(logs);
+		assert.deepEqual(omitLogBodies(logs), [
+			{
+				_id: "a",
+				request: { body: { omitted: true, bytes: 11 } },
+				response: { body: { omitted: true, bytes: 4 } },
+			},
+			{
+				_id: "b",
+				request: { body: { omitted: true, bytes: 11 } },
+				response: { status: 500 },
+			},
+		]);
+		assert.deepEqual(logs, snapshot);
+	});
+
+	it("counts UTF-8 bytes of the serialised body, not characters", () => {
+		assert.deepEqual(
+			omitLogBodies({ response: { body: { text: "héllo ✓" } } }),
+			{
+				response: {
+					body: {
+						omitted: true,
+						bytes: Buffer.byteLength(JSON.stringify({ text: "héllo ✓" })),
+					},
+				},
+			},
+		);
+	});
+
+	it("passes through values that are not logs and bodies that are absent", () => {
+		assert.equal(omitLogBodies(null), null);
+		assert.equal(omitLogBodies("text"), "text");
+		assert.deepEqual(
+			omitLogBodies({ request: null, response: { status: 1 } }),
+			{
+				request: null,
+				response: { status: 1 },
+			},
+		);
+	});
+
+	it("counts a body JSON can't serialise as the 4-byte null", () => {
+		assert.deepEqual(
+			omitLogBodies({ request: { body: () => "not json", url: "/x" } }),
+			{ request: { body: { omitted: true, bytes: 4 }, url: "/x" } },
+		);
 	});
 });
