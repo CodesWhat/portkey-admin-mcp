@@ -120,7 +120,12 @@ guard. Each target
 throws when an invariant breaks and judges the code against the oracles the
 seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
 replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a
-week and on manual dispatch, not on pull requests.
+week and on manual dispatch, not on pull requests. A dispatched run can fuzz
+just some targets by name (the file names in `fuzz/`; empty means all):
+
+```sh
+gh workflow run fuzz.yml -f targets=caller-key,time-range -f minutes=45
+```
 
 Run one target locally for 30 seconds:
 
