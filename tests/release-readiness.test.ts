@@ -386,6 +386,10 @@ test("the CI checks job smoke-tests the MCPB bundle and audits production depend
 
 	assert.match(ciSource, /run: npm run build:mcpb/);
 	assert.match(ciSource, /run: npm run smoke:mcpb -- /);
+	assert.match(
+		ciSource,
+		/Check MCPB bundle builds reproducibly[\s\S]*?TZ=America\/Los_Angeles npm run build:mcpb[\s\S]*?sha256sum[\s\S]*?not reproducible[\s\S]*?Smoke-test unpacked MCPB bundle/,
+	);
 	assert.match(ciSource, /if npm audit --omit=dev; then/);
 	assert.equal(scripts["smoke:mcpb"], "node scripts/smoke-mcpb.mjs");
 });

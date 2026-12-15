@@ -1419,7 +1419,7 @@ describe("redaction of tool results", { concurrency: false }, () => {
 	it("drops a block or _meta subtree nested past the depth cap instead of leaking it", () => {
 		const secret = "deep-key-0123456789";
 		let deep: unknown = { leaf: secret };
-		for (let level = 0; level < 40; level += 1) {
+		for (let level = 0; level < 100; level += 1) {
 			deep = { next: deep };
 		}
 		const result = redactResultValues(

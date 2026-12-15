@@ -212,6 +212,24 @@ jobs:
       - name: Build MCPB bundle
         run: npm run build:mcpb
 
+      - name: Check MCPB bundle builds reproducibly
+        # build-mcpb.mjs always writes to dist-mcpb, so the first bundle is
+        # copied aside before a second build under a different TZ. Same commit,
+        # same bytes, whatever the timezone.
+        run: |
+          bundle="dist-mcpb/portkey-admin-mcp-$(node -p "require('./package.json').version").mcpb"
+          first="${RUNNER_TEMP}/mcpb-first.mcpb"
+          cp "$bundle" "$first"
+          TZ=America/Los_Angeles npm run build:mcpb
+          first_sha="$(sha256sum "$first" | cut -d' ' -f1)"
+          second_sha="$(sha256sum "$bundle" | cut -d' ' -f1)"
+          echo "first build:  ${first_sha}"
+          echo "second build: ${second_sha}"
+          if [ "$first_sha" != "$second_sha" ]; then
+            echo "::error::MCPB bundle is not reproducible: two builds of one commit (TZ=UTC and TZ=America/Los_Angeles) produced different sha256 values"
+            exit 1
+          fi
+
       - name: Smoke-test unpacked MCPB bundle
         # Unpacks the bundle, starts it the way an MCPB host would, lists tools
         # and checks no dev or test files shipped. No secrets, no network calls.

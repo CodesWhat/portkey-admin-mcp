@@ -47,8 +47,12 @@ function run(command, args, cwd, env) {
 	});
 }
 
-// SOURCE_DATE_EPOCH when set, otherwise the commit time. A zip entry can't
-// carry a date before 1980.
+// A zip entry's DOS date runs from 1980-01-01 to 2107-12-31, which also keeps
+// the value far under year 9999 and Number.MAX_SAFE_INTEGER / 1000.
+const MIN_EPOCH = 315_532_800;
+const MAX_EPOCH = 4_354_819_199;
+
+// SOURCE_DATE_EPOCH when set, otherwise the commit time.
 function resolveSourceDateEpoch() {
 	const fromEnv = process.env.SOURCE_DATE_EPOCH;
 	const raw =
@@ -59,9 +63,9 @@ function resolveSourceDateEpoch() {
 					encoding: "utf8",
 				}).trim();
 	const seconds = Number(raw);
-	if (!/^\d+$/.test(raw) || seconds < 315_532_800) {
+	if (!/^\d+$/.test(raw) || seconds < MIN_EPOCH || seconds > MAX_EPOCH) {
 		throw new Error(
-			`Expected whole seconds since 1980-01-01 or later for the build time, got "${raw}"`,
+			`Expected whole seconds between 1980-01-01 and 2107-12-31 (the range a zip entry can store) for the build time, got "${raw}"`,
 		);
 	}
 	return seconds;
