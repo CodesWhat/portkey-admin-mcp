@@ -15,7 +15,11 @@ import {
 	Client,
 	InMemoryTransport,
 } from "@modelcontextprotocol/client";
-import { McpServer } from "@modelcontextprotocol/server";
+import {
+	McpServer,
+	ProtocolError,
+	ProtocolErrorCode,
+} from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Logger } from "../src/lib/logger.js";
 import {
@@ -1558,6 +1562,184 @@ describe("call_tool finishes a call the way the SDK's tools/call does", () => {
 			name: "no_such_tool",
 		});
 		assert.equal(textOf(missing), "Tool no_such_tool not found");
+	});
+});
+
+describe("discover edge paths on a stubbed registry", () => {
+	function stubTool(
+		key: string,
+		overrides: Partial<DiscoverableTool> = {},
+	): [string, DiscoverableTool] {
+		return [
+			key,
+			{
+				name: key,
+				domain: "configs",
+				title: key,
+				description: "A stub tool.",
+				annotations: { readOnlyHint: true },
+				readOnly: true,
+				tool: { enabled: true } as DiscoverableTool["tool"],
+				...overrides,
+			},
+		];
+	}
+
+	async function connectStub(registry: ToolRegistry) {
+		const server = new McpServer(
+			{ name: "probe", version: "1" },
+			{ capabilities: { tools: { listChanged: false } } },
+		);
+		registerDiscoverTools(server, registry, { readOnly: false });
+		const client = new Client({
+			name: "tool-discover-mode-test",
+			version: "1",
+		});
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		openConnections.push({
+			client,
+			close: async () => {
+				await Promise.allSettled([client.close(), server.close()]);
+			},
+		});
+		return client;
+	}
+
+	it("keeps registration order for two entries that share a name and a score", () => {
+		const registry: ToolRegistry = {
+			tools: new Map([
+				stubTool("first_slot", { name: "twin_widget", title: "First" }),
+				stubTool("second_slot", { name: "twin_widget", title: "Second" }),
+			]),
+			inputSchemaJson: () => undefined,
+			call: async () => {
+				throw new Error("not used");
+			},
+		};
+
+		const { tools, total } = searchTools(registry, "widget", 20);
+		assert.equal(total, 2);
+		assert.deepEqual(
+			tools.map((hit) => hit.title),
+			["First", "Second"],
+		);
+	});
+
+	it("hands an input-required result from the registry back to the client unprojected, so the client's retry reaches the tool again", async () => {
+		const pending = {
+			resultType: "input_required",
+			requestState: "state-1",
+		};
+		const seen: unknown[] = [];
+		const registry: ToolRegistry = {
+			tools: new Map([stubTool("needs_input")]),
+			inputSchemaJson: () => undefined,
+			call: async (_tool, args) => {
+				seen.push(args);
+				// The client's driver retries an input_required answer on its own,
+				// so the second round gets a finished result.
+				return seen.length === 1
+					? (pending as never)
+					: { content: [{ type: "text", text: "done" }] };
+			},
+		};
+		const client = await connectStub(registry);
+
+		const result = await callThrough(client, "needs_input", { a: 1 });
+
+		assert.deepEqual(seen, [{ a: 1 }, { a: 1 }]);
+		assert.notEqual(result.isError, true, JSON.stringify(result));
+		assert.equal(textOf(result), "done");
+	});
+
+	describe("registry.call error handling", () => {
+		function registryWithThrowingTool(thrown: unknown) {
+			const registry = createToolRegistry(getSharedPortkeyService(), {
+				domains: ["configs"],
+			});
+			const entry = registry.tools.get("get_config");
+			assert.ok(entry, "get_config is not in the registry");
+			entry.tool.update({
+				paramsSchema: z.object({}),
+				callback: async () => {
+					throw thrown;
+				},
+			});
+			return { registry, entry };
+		}
+
+		const ctx = {} as Parameters<ToolRegistry["call"]>[2];
+
+		it("rethrows a URL-elicitation-required protocol error instead of turning it into a result", async () => {
+			const error = new ProtocolError(
+				ProtocolErrorCode.UrlElicitationRequired,
+				"Open the URL first",
+			);
+			const { registry, entry } = registryWithThrowingTool(error);
+			await assert.rejects(registry.call(entry, {}, ctx), (caught) => {
+				assert.equal(caught, error);
+				return true;
+			});
+		});
+
+		it("turns any other protocol error into an error result with its message", async () => {
+			const { registry, entry } = registryWithThrowingTool(
+				new ProtocolError(ProtocolErrorCode.InvalidParams, "Bad params"),
+			);
+			const result = (await registry.call(entry, {}, ctx)) as CallToolResult;
+			assert.equal(result.isError, true);
+			assert.equal(textOf(result), "Bad params");
+		});
+
+		it("stringifies a thrown value that isn't an Error", async () => {
+			const { registry, entry } = registryWithThrowingTool("plain failure");
+			const result = (await registry.call(entry, {}, ctx)) as CallToolResult;
+			assert.equal(result.isError, true);
+			assert.equal(textOf(result), "plain failure");
+		});
+	});
+
+	it("falls back to the tool name, an empty description and empty annotations when the SDK tool has none", async () => {
+		const original = McpServer.prototype.registerTool;
+		const stripped = mock.method(
+			McpServer.prototype,
+			"registerTool",
+			function (
+				this: McpServer,
+				name: string,
+				config: Record<string, unknown>,
+				callback: unknown,
+			) {
+				const { title, description, annotations, ...rest } = config;
+				void title;
+				void description;
+				void annotations;
+				return (original as (...a: unknown[]) => unknown).call(
+					this,
+					name,
+					rest,
+					callback,
+				);
+			},
+		);
+		let registry: ToolRegistry;
+		try {
+			registry = createToolRegistry(getSharedPortkeyService(), {
+				domains: ["configs"],
+			});
+		} finally {
+			stripped.mock.restore();
+		}
+
+		const entry = registry.tools.get("get_config");
+		assert.ok(entry, "get_config is not in the registry");
+		assert.equal(entry.title, "get_config");
+		assert.equal(entry.description, "");
+		assert.deepEqual(entry.annotations, {});
+		assert.equal(entry.readOnly, false);
 	});
 });
 
