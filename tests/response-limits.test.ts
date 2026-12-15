@@ -786,6 +786,169 @@ describe("get_log include_bodies", () => {
 	});
 });
 
+describe("get_log masks credential headers", () => {
+	const MASK = "[REDACTED]";
+	const SECRETS = [
+		"SECRET-AUTH",
+		"SECRET-PK-KEY",
+		"SECRET-VK",
+		"SECRET-PROXY",
+		"SECRET-COOKIE",
+		"SECRET-XAPI",
+		"SECRET-SETCOOKIE",
+		"SECRET-APIKEY",
+		"SECRET-UPPER",
+		"SECRET-ORIG-RESP",
+		"SECRET-PORTKEY-HDR",
+		"SECRET-EXTRA",
+	];
+	const requestBody = {
+		model: "gpt-4o",
+		headers: { Authorization: "BODY-VALUE-KEPT" },
+	};
+	const responseBody = { id: "chatcmpl-1", api_key: "BODY-KEY-KEPT" };
+
+	function leakyLog() {
+		return {
+			_id: "log-1",
+			request: {
+				url: "https://api.openai.com/v1/chat/completions",
+				method: "POST",
+				headers: {
+					Authorization: "Bearer SECRET-AUTH",
+					"Content-Type": "application/json",
+					"X-Portkey-Api-Key": "SECRET-PK-KEY",
+					"x-portkey-virtual-key": "SECRET-VK",
+					"Proxy-Authorization": "Basic SECRET-PROXY",
+					Cookie: "sid=SECRET-COOKIE",
+					"x-api-key": "SECRET-XAPI",
+					"x-portkey-trace-id": "trace-1",
+				},
+				body: requestBody,
+				portkeyHeaders: {
+					"x-portkey-api-key": "SECRET-PORTKEY-HDR",
+					"x-portkey-trace-id": "trace-1",
+				},
+			},
+			response: {
+				status: 200,
+				headers: {
+					"Set-Cookie": "sid=SECRET-SETCOOKIE",
+					"Content-Type": "application/json",
+					"x-request-id": "req-1",
+				},
+				body: responseBody,
+			},
+			finalUntransformedRequest: {
+				headers: { AUTHORIZATION: "SECRET-UPPER", "X-Orig": "1" },
+				body: { raw: true },
+			},
+			originalResponse: {
+				headers: { "set-cookie": "SECRET-ORIG-RESP", "X-Resp": "1" },
+				body: { orig: true },
+			},
+			transformedRequest: {
+				headers: { "API-KEY": "SECRET-APIKEY", "X-Tx": "1" },
+				body: { transformed: true },
+			},
+			metrics: { ai_model: "gpt-4o", trace_id: "trace-1" },
+			extra_field: {
+				headers: { authorization: "SECRET-EXTRA", "x-keep": "1" },
+				note: "kept",
+			},
+		};
+	}
+
+	function maskedLog(includeBodies: boolean) {
+		const body = (value: unknown) =>
+			includeBodies
+				? value
+				: { omitted: true, bytes: Buffer.byteLength(JSON.stringify(value)) };
+		return {
+			_id: "log-1",
+			request: {
+				url: "https://api.openai.com/v1/chat/completions",
+				method: "POST",
+				headers: {
+					Authorization: MASK,
+					"Content-Type": "application/json",
+					"X-Portkey-Api-Key": MASK,
+					"x-portkey-virtual-key": MASK,
+					"Proxy-Authorization": MASK,
+					Cookie: MASK,
+					"x-api-key": MASK,
+					"x-portkey-trace-id": "trace-1",
+				},
+				body: body(requestBody),
+				portkeyHeaders: {
+					"x-portkey-api-key": MASK,
+					"x-portkey-trace-id": "trace-1",
+				},
+			},
+			response: {
+				status: 200,
+				headers: {
+					"Set-Cookie": MASK,
+					"Content-Type": "application/json",
+					"x-request-id": "req-1",
+				},
+				body: body(responseBody),
+			},
+			finalUntransformedRequest: {
+				headers: { AUTHORIZATION: MASK, "X-Orig": "1" },
+				body: body({ raw: true }),
+			},
+			originalResponse: {
+				headers: { "set-cookie": MASK, "X-Resp": "1" },
+				body: body({ orig: true }),
+			},
+			transformedRequest: {
+				headers: { "API-KEY": MASK, "X-Tx": "1" },
+				body: body({ transformed: true }),
+			},
+			metrics: { ai_model: "gpt-4o", trace_id: "trace-1" },
+			extra_field: {
+				headers: { authorization: MASK, "x-keep": "1" },
+				note: "kept",
+			},
+		};
+	}
+
+	for (const includeBodies of [true, false]) {
+		it(`masks credential-named header values with include_bodies ${includeBodies}`, async () => {
+			respondWith(leakyLog());
+			const result = await callTool(
+				"get_log",
+				{ log_id: "log-1", include_bodies: includeBodies },
+				["logging"],
+			);
+
+			assert.notEqual(result.isError, true);
+			const text = (result.content as Array<{ text: string }>)[0]?.text ?? "";
+			const structured = JSON.stringify(result.structuredContent);
+			for (const secret of SECRETS) {
+				assert.ok(!text.includes(secret), `${secret} leaked into text`);
+				assert.ok(
+					!structured.includes(secret),
+					`${secret} leaked into structuredContent`,
+				);
+			}
+			const data = (result.structuredContent as { data: unknown }).data;
+			assert.deepEqual(data, maskedLog(includeBodies));
+			assert.deepEqual(JSON.parse(text), result.structuredContent);
+		});
+	}
+
+	it("keeps bodies untouched, even ones that look like credentials", async () => {
+		respondWith(leakyLog());
+		const result = await callTool("get_log", { log_id: "log-1" }, ["logging"]);
+
+		const text = (result.content as Array<{ text: string }>)[0]?.text ?? "";
+		assert.ok(text.includes("BODY-VALUE-KEPT"));
+		assert.ok(text.includes("BODY-KEY-KEPT"));
+	});
+});
+
 describe("omitLogBodies", () => {
 	it("trims every item of an array and leaves the input untouched", () => {
 		const logs = [

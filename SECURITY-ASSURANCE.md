@@ -31,7 +31,8 @@ The server acts with the scopes of the configured Portkey API key. It cannot
 reduce permissions that Portkey itself grants to that key. A client allowed to
 invoke administrative write tools can change the corresponding Portkey tenant.
 Operators must use least-privilege keys, restrict exposed tools with
-`PORTKEY_TOOL_DOMAINS` or `PORTKEY_READ_ONLY`, and protect the MCP transport.
+`PORTKEY_TOOL_DOMAINS`, `PORTKEY_READ_ONLY`, `PORTKEY_TOOLS` or
+`PORTKEY_TOOLS_EXCLUDE`, and protect the MCP transport.
 
 ## Threat model and trust boundaries
 
@@ -108,7 +109,21 @@ workflow re-runs CI for the tag, builds a tarball without publication authority,
 and passes that exact artifact to an OIDC-enabled npm publish job with provenance.
 The MCP Registry publish also uses GitHub OIDC.
 
+The request parsers and the redaction code also get coverage-guided fuzzing
+with Jazzer.js. Targets in `fuzz/` cover the request-path classifiers, the Host
+and Origin allow-list, the private-host guard, `redactCredentials` and
+`diffRedacted`, `buildQueryString` and `diffJson`. Each throws when an
+invariant breaks: an accepted path carries no dot segment, no host or origin
+the WHATWG URL parser rejects is accepted, the private-host guard agrees with a
+`net.BlockList` of the documented ranges, no planted secret survives
+redaction, and a diff replays to its target. The weekly `Fuzz` workflow runs
+each target for 10 minutes, keeps the corpus in the Actions cache and uploads
+any crash input. Fuzzing finds bugs but doesn't prove their absence, so it
+sits next to the seeded differential and property tests and the mutation run.
+
 Evidence: [`.github/workflows/ci.yml`](.github/workflows/ci.yml),
+[`.github/workflows/fuzz.yml`](.github/workflows/fuzz.yml),
+[`fuzz/`](fuzz/), [`scripts/fuzz.mjs`](scripts/fuzz.mjs),
 [`.github/workflows/release.yml`](.github/workflows/release.yml),
 [`docs/RELEASE.md`](docs/RELEASE.md), and the public
 [release history](https://github.com/CodesWhat/portkey-admin-mcp/releases).

@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactLogHeaders } from "../lib/credential-redaction.js";
 import { omitLogBodies } from "../lib/log-bodies.js";
 import type { PortkeyService } from "../services/index.js";
 import type { LogExportField } from "../services/logging.service.js";
@@ -310,7 +311,7 @@ export function registerLoggingTools(
 		"get_log",
 		{
 			description:
-				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers.",
+				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED]; other headers and the bodies are unchanged.",
 			inputSchema: getLogShape,
 			annotations: {
 				title: "Get Gateway Log",
@@ -327,7 +328,11 @@ export function registerLoggingTools(
 				created_at: params.created_at,
 				type: params.type,
 			});
-			return jsonResult(params.include_bodies ? result : omitLogBodies(result));
+			return jsonResult(
+				redactLogHeaders(
+					params.include_bodies ? result : omitLogBodies(result),
+				),
+			);
 		},
 	);
 

@@ -2311,7 +2311,15 @@ describe("list_audit_logs curated response shape", () => {
 		assert.equal(payload.object, undefined, "raw 'object' should not appear");
 		assert.equal(payload.records, undefined, "raw 'records' should not appear");
 		assert.equal(payload.data, undefined);
-		assert.deepEqual(payload.audit_logs, AUDIT_FIXTURE.records);
+		// The second fixture record carries an x-portkey-api-key header, which
+		// the tool masks even though Portkey already shortened it.
+		assert.deepEqual(payload.audit_logs, [
+			AUDIT_FIXTURE.records[0],
+			{
+				...AUDIT_FIXTURE.records[1],
+				request_headers: '{"x-portkey-api-key":"[REDACTED]"}',
+			},
+		]);
 	});
 
 	it("returns an empty list when the response omits records", async () => {
@@ -2335,5 +2343,103 @@ describe("list_audit_logs curated response shape", () => {
 
 		assert.equal(payload.total, 0);
 		assert.deepEqual(payload.audit_logs, []);
+	});
+});
+
+describe("list_audit_logs masks credential headers", () => {
+	type AuditResult = {
+		content: Array<{ text: string }>;
+		structuredContent?: { audit_logs?: Array<Record<string, unknown>> };
+	};
+
+	async function listWith(
+		records: Array<Record<string, unknown>>,
+	): Promise<AuditResult> {
+		const callbacks = registerToolCallbacks((server) => {
+			registerAuditTools(
+				server as never,
+				{
+					audit: {
+						listAuditLogs: async () => ({ total: records.length, records }),
+					},
+				} as never,
+			);
+		});
+		const callback = callbacks.get("list_audit_logs");
+		assert.ok(callback);
+		return (await callback({})) as AuditResult;
+	}
+
+	it("masks credential-named values in the request_headers string", async () => {
+		const result = await listWith([
+			{
+				request_id: "req-1",
+				request_body: '{"api_key":"BODY-KEPT"}',
+				request_headers: JSON.stringify({
+					Authorization: "Bearer SECRET-AUTH",
+					"Content-Type": "application/json",
+					"X-Portkey-Api-Key": "SECRET-PK-KEY",
+					"x-portkey-virtual-key": "SECRET-VK",
+					Cookie: "sid=SECRET-COOKIE",
+					"x-portkey-trace-id": "trace-1",
+				}),
+			},
+		]);
+
+		const structured = JSON.stringify(result.structuredContent);
+		for (const secret of [
+			"SECRET-AUTH",
+			"SECRET-PK-KEY",
+			"SECRET-VK",
+			"SECRET-COOKIE",
+		]) {
+			assert.ok(!result.content[0]?.text.includes(secret), `${secret} in text`);
+			assert.ok(!structured.includes(secret), `${secret} in structuredContent`);
+		}
+		const record = result.structuredContent?.audit_logs?.[0];
+		assert.equal(
+			record?.request_headers,
+			JSON.stringify({
+				Authorization: "[REDACTED]",
+				"Content-Type": "application/json",
+				"X-Portkey-Api-Key": "[REDACTED]",
+				"x-portkey-virtual-key": "[REDACTED]",
+				Cookie: "[REDACTED]",
+				"x-portkey-trace-id": "trace-1",
+			}),
+		);
+		assert.equal(record?.request_body, '{"api_key":"BODY-KEPT"}');
+		assert.deepEqual(
+			JSON.parse(result.content[0]?.text ?? "{}"),
+			JSON.parse(JSON.stringify(result.structuredContent)),
+		);
+	});
+
+	it("leaves a request_headers string with no credential headers byte-identical", async () => {
+		const original =
+			'{ "Content-Type" : "application/json",\n "x-request-id":"r1" }';
+		const result = await listWith([{ request_headers: original }]);
+
+		assert.equal(
+			result.structuredContent?.audit_logs?.[0]?.request_headers,
+			original,
+		);
+	});
+
+	it("masks an unparseable request_headers string whole and leaves valid JSON alone", async () => {
+		const result = await listWith([
+			{ request_headers: "Authorization: SECRET-RAW {not json" },
+			{ request_headers: '["a","b"]' },
+			{ request_headers: "null" },
+			{ request_headers: "" },
+			{ request_id: "no-headers" },
+		]);
+
+		const logs = result.structuredContent?.audit_logs ?? [];
+		assert.equal(logs[0]?.request_headers, "[REDACTED]");
+		assert.equal(logs[1]?.request_headers, '["a","b"]');
+		assert.equal(logs[2]?.request_headers, "null");
+		assert.equal(logs[3]?.request_headers, "");
+		assert.equal(logs[4]?.request_headers, undefined);
 	});
 });

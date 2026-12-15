@@ -1,5 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import {
+	assertNoRedactedMarkers,
+	diffRedacted,
+	redactCredentials,
+} from "../lib/credential-redaction.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { ConfigDetails } from "../services/configs.service.js";
 import type { PortkeyService } from "../services/index.js";
@@ -16,6 +21,9 @@ const configTargetSchema = z
 			.optional()
 			.describe("Virtual key slug to use for this routing target"),
 	})
+	// Keep unknown keys so assertNoRedactedMarkers sees a "[REDACTED]" under
+	// any of them; buildConfigPayload sends only provider and virtual_key.
+	.passthrough()
 	.refine((target) => target.provider || target.virtual_key, {
 		message: "Each target must have at least provider or virtual_key",
 	});
@@ -117,6 +125,12 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.array(configTargetSchema)
 			.optional()
 			.describe("Array of target providers"),
+		dry_run: z
+			.boolean()
+			.optional()
+			.describe(
+				"When true, return the request body and a diff against the current config without updating",
+			),
 	},
 	deleteConfig: {
 		slug: z.string().describe("Configuration slug to delete"),
@@ -173,7 +187,10 @@ function buildConfigPayload(params: ConfigPayloadParams) {
 			params.strategy_mode !== undefined
 				? { mode: params.strategy_mode }
 				: undefined,
-		targets: params.targets,
+		targets: params.targets?.map(({ provider, virtual_key }) => ({
+			...(provider !== undefined ? { provider } : {}),
+			...(virtual_key !== undefined ? { virtual_key } : {}),
+		})),
 	};
 }
 
@@ -213,6 +230,23 @@ function hasConfigSettings(
 		config.strategy !== undefined ||
 		config.targets !== undefined
 	);
+}
+
+// The one place update_config's PUT body is built, so a dry run and the real
+// call can't drift. Only defined fields are included. The current config is
+// read only when a setting changes, and the caller supplies it.
+function buildUpdateConfigBody(
+	params: ConfigPayloadParams & { name?: string; status?: string },
+	currentConfig: ConfigDetails | undefined,
+): Record<string, unknown> {
+	const config = buildConfigPayload(params);
+	const body: Record<string, unknown> = {};
+	if (params.name !== undefined) body.name = params.name;
+	if (params.status !== undefined) body.status = params.status;
+	if (hasConfigSettings(config)) {
+		body.config = mergeConfigDetails(currentConfig ?? {}, config);
+	}
+	return body;
 }
 
 const createConfigSchema = z
@@ -311,6 +345,7 @@ export function registerConfigsTools(
 		},
 		async (params) => {
 			const validated = createConfigSchema.parse(params);
+			assertNoRedactedMarkers(validated);
 			const config = buildConfigPayload(validated);
 
 			const result = await service.configs.createConfig({
@@ -333,7 +368,7 @@ export function registerConfigsTools(
 		"update_config",
 		{
 			description:
-				"Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Returns the update acknowledgement and new version_id.",
+				"Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, the mask list_config_versions shows in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			inputSchema: CONFIGS_TOOL_SCHEMAS.updateConfig,
 			annotations: {
 				readOnlyHint: false,
@@ -342,17 +377,35 @@ export function registerConfigsTools(
 			},
 		},
 		async (params) => {
-			const config = buildConfigPayload(params);
+			const { dry_run, ...fields } = params;
+			// list_config_versions masks credentials, so a payload that still
+			// carries the marker would overwrite the stored value. Dry runs reject
+			// it too.
+			assertNoRedactedMarkers(fields);
 
-			// Only include defined fields to avoid sending undefined to API
-			const updateData: Record<string, unknown> = {};
-			if (params.name !== undefined) updateData.name = params.name;
-			if (params.status !== undefined) updateData.status = params.status;
-			if (hasConfigSettings(config)) {
-				// A failed read throws here, before anything is written.
+			if (dry_run) {
 				const current = await service.configs.getConfig(params.slug);
-				updateData.config = mergeConfigDetails(current.config ?? {}, config);
+				const body = buildUpdateConfigBody(fields, current.config);
+				const before = {
+					name: current.name,
+					status: current.status,
+					config: current.config ?? {},
+				};
+				return jsonResult({
+					dry_run: true,
+					slug: params.slug,
+					message: `Would update configuration "${params.slug}"`,
+					would_send: redactCredentials(body),
+					current: redactCredentials(before),
+					changes: diffRedacted(before, { ...before, ...body }),
+				});
 			}
+
+			// A failed read throws here, before anything is written.
+			const current = hasConfigSettings(buildConfigPayload(fields))
+				? await service.configs.getConfig(params.slug)
+				: undefined;
+			const updateData = buildUpdateConfigBody(fields, current?.config);
 
 			const result = await service.configs.updateConfig(
 				params.slug,
@@ -390,7 +443,7 @@ export function registerConfigsTools(
 		"list_config_versions",
 		{
 			description:
-				"List every version of a config with version_id, structured config payload, updater, and timestamp. Use this to audit history or compare revisions before update_config or delete_config.",
+				"List every version of a config with version_id, structured config payload, updater, and timestamp. Credential-like values in the payload, such as a target's api_key or custom_headers, are masked as [REDACTED]. Use this to audit history or compare revisions before update_config or delete_config.",
 			inputSchema: CONFIGS_TOOL_SCHEMAS.listConfigVersions,
 		},
 		async (params) => {
@@ -399,7 +452,7 @@ export function registerConfigsTools(
 				total: result.total,
 				versions: (result.data ?? []).map((version) => ({
 					version_id: version.version_id,
-					config: version.config,
+					config: redactCredentials(version.config),
 					created_at: version.created_at,
 					updated_by: version.updated_by,
 				})),
