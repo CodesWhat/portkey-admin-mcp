@@ -31,6 +31,9 @@ release until that reference and the release notes say so.
 ### Fixed
 
 - An empty or whitespace-only `PORTKEY_BASE_URL` now falls back to the default Portkey URL instead of failing at startup. MCPB hosts pass an empty string when the optional base URL field is left blank.
+- `PORTKEY_CALLER_KEYS` no longer goes quiet when the HTTP server starts without `MCP_TRANSPORT=http`. `npm run start:http`, the `portkey-admin-mcp-http` bin and the Vercel handler don't set it, so the flag was read as stdio and dropped, and with `PORTKEY_CALLER_KEYS=required` every request, even one with no header, ran on `PORTKEY_API_KEY`. The HTTP app now always resolves the flag as HTTP. Setting the flag under the stdio server now logs a warning (it used to be a debug line) saying it only applies to the HTTP server.
+- Result scrubbing now masks property names next to `ok` and `data` too. A tool that passes an upstream body through as is, with `ok` and `data` at the top, used to keep every other top-level property name as it came, so a key echoed as a name leaked. Only `ok`, `data` and `error` (and `message` and `details` inside `error`) keep their names now. Other names are masked the same way names are anywhere else in a result, and two names that mask to the same text still stay apart.
+- The key is now masked in more spellings. The "HTTP request failed" log line and the upstream error text used to remove only the raw key, so a 401 body that echoed a key containing characters like `+`, `/` or `=` in percent-encoded form (`%2B`) put it in the log. They now go through the same masking as tool results, which also covers the JSON-escaped form. Tool results and errors also mask the percent-encoded form with lowercase hex (`%2b`), which some proxies produce.
 
 ### Security
 
@@ -38,6 +41,8 @@ release until that reference and the release notes say so.
 - Tool results now scrub the key the request actually runs on, not only a caller's. In stdio, in HTTP without caller keys, and in `PORTKEY_CALLER_KEYS=true` mode when a request sends no header, the operator's `PORTKEY_API_KEY` is masked in result payloads the same way a caller key is. The 16-character minimum still applies to the operator key, so a short test key is left alone.
 - Result scrubbing stops at 64 levels, like header masking. A `structuredContent` nested thousands deep used to overflow the stack and come back as an error result. It now scrubs, and anything below the cap comes back as `[REDACTED]`.
 - `npm audit` is back to 0 at every severity. The `@anthropic-ai/mcpb` packaging tool (a dev dependency, never shipped) pulled in `tmp` (arbitrary file write through a symlinked `dir`, and path traversal through the prefix or postfix) and a nested `zod` (memory exhaustion on oversized constrained collections). `overrides` now pin `tmp` to 0.2.7 and mcpb's `zod` to 4.6.7, the same version the server uses. The production tree was already clean.
+
+- The `CI` and `Coverage` workflows now key their concurrency group on the pull request number instead of the head branch name. `github.head_ref` has no fork owner in it, so a fork PR from a branch named like a maintainer's (`dev/0.16`, say) shared its group and cancelled the maintainer's run. The release workflow's `attest-release-assets` job, which signs the release attestations, now runs in the protected `release` environment like the other publishing jobs.
 
 ### Tests
 

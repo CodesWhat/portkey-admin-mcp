@@ -409,7 +409,8 @@ For local-only HTTP use, leave `MCP_HOST` at its default `127.0.0.1`. Set `MCP_H
 Set `PORTKEY_CALLER_KEYS=true` and each caller can send their own Portkey API
 key, so Portkey's own RBAC and audit trail apply per person instead of
 everyone sharing one `PORTKEY_API_KEY`. It's off by default and HTTP only;
-stdio ignores it.
+the stdio server ignores it and logs a warning. The HTTP server applies it
+whether or not `MCP_TRANSPORT` is set.
 
 ```bash
 curl https://mcp.example.com/mcp \

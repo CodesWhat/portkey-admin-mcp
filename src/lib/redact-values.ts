@@ -17,7 +17,8 @@ export const REDACTED_VALUE = "[REDACTED]";
 
 /**
  * Every spelling to remove, in the order they are removed: for each value, its
- * JSON-escaped spelling, its percent-encoded spelling, then the value itself.
+ * JSON-escaped spelling, its percent-encoded spelling (in uppercase and, when
+ * that differs, lowercase hex), then the value itself.
  * Built once per redaction call so a walk over a large result doesn't rebuild
  * them for every string and property name.
  */
@@ -37,6 +38,14 @@ function prepareNeedles(values: readonly string[]): Needles {
 		const encoded = encodeURIComponent(value);
 		if (encoded !== value) {
 			needles.push(encoded);
+			// Some upstreams and proxies echo the same escapes in lowercase hex
+			// (%2b for %2B), which an exact match on the uppercase form misses.
+			const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, (hex) =>
+				hex.toLowerCase(),
+			);
+			if (lowerHex !== encoded) {
+				needles.push(lowerHex);
+			}
 		}
 		needles.push(value);
 	}
@@ -97,14 +106,20 @@ function scrubRecord(
 	record: Record<string, unknown>,
 	needles: Needles,
 	depth: number,
+	keepNames?: ReadonlySet<string>,
+	scrubChild?: (name: string, value: unknown) => unknown,
 ): Record<string, unknown> {
+	const scrubValue = (name: string): unknown =>
+		scrubChild
+			? scrubChild(name, record[name])
+			: scrubNode(record[name], needles, depth + 1);
 	const names = Object.keys(record);
 	// Only built once a name actually changes; most records have nothing to
 	// scrub in their names.
 	let scrubbedNames: string[] | undefined;
 	for (let index = 0; index < names.length; index += 1) {
 		const name = names[index] as string;
-		const scrubbed = scrubText(name, needles);
+		const scrubbed = keepNames?.has(name) ? name : scrubText(name, needles);
 		if (scrubbed !== name) {
 			scrubbedNames ??= names.slice();
 			scrubbedNames[index] = scrubbed;
@@ -113,7 +128,7 @@ function scrubRecord(
 	const result: Record<string, unknown> = {};
 	if (scrubbedNames === undefined) {
 		for (const name of names) {
-			setOwn(result, name, scrubNode(record[name], needles, depth + 1));
+			setOwn(result, name, scrubValue(name));
 		}
 		return result;
 	}
@@ -133,7 +148,7 @@ function scrubRecord(
 			}
 			taken.add(scrubbed);
 		}
-		setOwn(result, scrubbed, scrubNode(record[name], needles, depth + 1));
+		setOwn(result, scrubbed, scrubValue(name));
 	}
 	return result;
 }
@@ -175,26 +190,24 @@ export function scrubPayload(
 	return scrubNode(node, prepareNeedles(values), depth);
 }
 
+/** The standard envelope's own field names, and those of its `error`. */
+const ENVELOPE_NAMES: ReadonlySet<string> = new Set(["ok", "data", "error"]);
+const ERROR_FIELD_NAMES: ReadonlySet<string> = new Set(["message", "details"]);
+
 /**
  * Scrub the standard envelope's contents and leave its own field names alone:
- * `ok`, `data` and `error` stay where they are, as do the fields of `error`.
+ * `ok`, `data` and `error` stay where they are, as do `message` and `details`
+ * in `error`. Any other name is an upstream's, so it is scrubbed like a name
+ * anywhere else in the payload. The envelope's values are walked from depth 0.
  */
 function scrubEnvelope(envelope: unknown, needles: Needles): unknown {
 	if (!isRecord(envelope) || Array.isArray(envelope)) {
 		return scrubNode(envelope, needles, 0);
 	}
-	return Object.fromEntries(
-		Object.entries(envelope).map(([key, inner]) => [
-			key,
-			key === "error" && isRecord(inner) && !Array.isArray(inner)
-				? Object.fromEntries(
-						Object.entries(inner).map(([field, detail]) => [
-							field,
-							scrubNode(detail, needles, 0),
-						]),
-					)
-				: scrubNode(inner, needles, 0),
-		]),
+	return scrubRecord(envelope, needles, -1, ENVELOPE_NAMES, (name, value) =>
+		name === "error" && isRecord(value) && !Array.isArray(value)
+			? scrubRecord(value, needles, -1, ERROR_FIELD_NAMES)
+			: scrubNode(value, needles, 0),
 	);
 }
 

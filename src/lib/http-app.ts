@@ -601,7 +601,10 @@ function createMcpRequestHandler(
 }
 
 export function createHttpAppRuntime(): HttpAppRuntime {
-	const config = getServerConfig();
+	// This app is the HTTP server whatever MCP_TRANSPORT says: start:http, the
+	// portkey-admin-mcp-http bin and the Vercel handler never set it, and a
+	// stdio default would silently turn PORTKEY_CALLER_KEYS off.
+	const config = getServerConfig("http");
 	const authConfig = getHttpAuthConfig();
 	assertSafeHttpAuthConfig(authConfig);
 	warnIfDeprecatedAuthMode(authConfig);

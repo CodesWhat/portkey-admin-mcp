@@ -565,6 +565,7 @@ jobs:
     if: ${{ !cancelled() && needs.release-ref.result == 'success' && needs.github-release.result == 'success' && needs.package-npm.result == 'success' && needs.package-npm.outputs.already_published != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: release
     permissions:
       contents: write # gh release upload
       id-token: write # Sigstore signing identity for the attestations

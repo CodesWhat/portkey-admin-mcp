@@ -43,6 +43,21 @@ const NUM_RUNS = 1000;
 // Reference: the algorithm before the spellings were prepared once
 // ---------------------------------------------------------------------------
 
+/** The percent-encoded spelling with its hex digits in lowercase (%2b for %2B). */
+function refLowerHex(encoded: string): string {
+	let lowered = "";
+	for (let index = 0; index < encoded.length; index += 1) {
+		const char = encoded[index] as string;
+		if (char === "%") {
+			lowered += `%${encoded.slice(index + 1, index + 3).toLowerCase()}`;
+			index += 2;
+		} else {
+			lowered += char;
+		}
+	}
+	return lowered;
+}
+
 function refRedactString(text: string, values: readonly string[]): string {
 	let redacted = text;
 	for (const value of values) {
@@ -53,6 +68,10 @@ function refRedactString(text: string, values: readonly string[]): string {
 		const encoded = encodeURIComponent(value);
 		if (encoded !== value) {
 			redacted = redacted.split(encoded).join(REDACTED_VALUE);
+			const lowerHex = refLowerHex(encoded);
+			if (lowerHex !== encoded) {
+				redacted = redacted.split(lowerHex).join(REDACTED_VALUE);
+			}
 		}
 		redacted = redacted.split(value).join(REDACTED_VALUE);
 	}
@@ -69,9 +88,13 @@ function refScrubRecord(
 	record: Record<string, unknown>,
 	values: readonly string[],
 	depth: number,
+	keepNames: ReadonlySet<string> = new Set(),
+	scrubChild?: (name: string, value: unknown) => unknown,
 ): Record<string, unknown> {
 	const entries = Object.entries(record);
-	const scrubbedNames = entries.map(([name]) => refRedactString(name, values));
+	const scrubbedNames = entries.map(([name]) =>
+		keepNames.has(name) ? name : refRedactString(name, values),
+	);
 	const taken = new Set<string>();
 	entries.forEach(([name], index) => {
 		if (scrubbedNames[index] === name) {
@@ -88,7 +111,12 @@ function refScrubRecord(
 				}
 				taken.add(scrubbed);
 			}
-			return [scrubbed, refScrubPayload(inner, values, depth + 1)];
+			return [
+				scrubbed,
+				scrubChild
+					? scrubChild(name, inner)
+					: refScrubPayload(inner, values, depth + 1),
+			];
 		}),
 	);
 }
@@ -117,18 +145,18 @@ function refScrubEnvelope(envelope: unknown, values: readonly string[]) {
 	if (!isRecordLike(envelope) || Array.isArray(envelope)) {
 		return refScrubPayload(envelope, values);
 	}
-	return Object.fromEntries(
-		Object.entries(envelope).map(([key, inner]) => [
-			key,
-			key === "error" && isRecordLike(inner) && !Array.isArray(inner)
-				? Object.fromEntries(
-						Object.entries(inner).map(([field, detail]) => [
-							field,
-							refScrubPayload(detail, values),
-						]),
-					)
+	// Only ok, data and error (and message and details inside error) keep their
+	// names. Every other name is scrubbed like a name anywhere else, with the
+	// same collision handling. The values start at depth 0.
+	return refScrubRecord(
+		envelope,
+		values,
+		-1,
+		new Set(["ok", "data", "error"]),
+		(name, inner) =>
+			name === "error" && isRecordLike(inner) && !Array.isArray(inner)
+				? refScrubRecord(inner, values, -1, new Set(["message", "details"]))
 				: refScrubPayload(inner, values),
-		]),
 	);
 }
 
@@ -303,11 +331,12 @@ const filler = fc.constantFrom(
  */
 function textAround(keys: readonly string[]): fc.Arbitrary<string> {
 	const spelling = fc
-		.tuple(fc.constantFrom(...keys), fc.constantFrom(0, 1, 2))
+		.tuple(fc.constantFrom(...keys), fc.constantFrom(0, 1, 2, 3))
 		.map(([key, form]) => {
 			if (form === 0) return key;
 			if (form === 1) return JSON.stringify(key).slice(1, -1);
-			return encodeURIComponent(key);
+			if (form === 2) return encodeURIComponent(key);
+			return refLowerHex(encodeURIComponent(key));
 		});
 	return fc
 		.array(fc.oneof({ weight: 2, arbitrary: filler }, spelling), {
@@ -439,6 +468,48 @@ describe("redaction matches the unprepared algorithm", () => {
 			fc.property(
 				keyValues.chain((keys) => fc.tuple(fc.constant(keys), resultFor(keys))),
 				([keys, result]) => {
+					assert.deepStrictEqual(
+						redactResultValues(result, keys),
+						refRedactResult(result, keys),
+					);
+				},
+			),
+			params,
+		);
+	});
+
+	it("redactResultValues gives the same result for an ok/data/error envelope with extra names", () => {
+		fc.assert(
+			fc.property(
+				keyValues.chain((keys) =>
+					fc.tuple(
+						fc.constant(keys),
+						fc.dictionary(propertyName(keys), payloadFor(keys), {
+							maxKeys: 3,
+						}),
+						fc.dictionary(propertyName(keys), payloadFor(keys), {
+							maxKeys: 3,
+						}),
+						payloadFor(keys),
+						textAround(keys),
+						fc.boolean(),
+					),
+				),
+				([keys, extras, errorExtras, data, message, failed]) => {
+					// Fixed names come after the generated ones, so they win a clash.
+					const structuredContent = failed
+						? {
+								...extras,
+								ok: false,
+								error: { ...errorExtras, message, details: data },
+							}
+						: { ...extras, ok: true, data };
+					const result: CallToolResult = {
+						content: [
+							{ type: "text", text: JSON.stringify(structuredContent) },
+						],
+						structuredContent,
+					};
 					assert.deepStrictEqual(
 						redactResultValues(result, keys),
 						refRedactResult(result, keys),
