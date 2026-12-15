@@ -47,6 +47,7 @@ export function redactStringValues(
 function scrubRecord(
 	record: Record<string, unknown>,
 	values: readonly string[],
+	depth: number,
 ): Record<string, unknown> {
 	const entries = Object.entries(record);
 	const scrubbedNames = entries.map(([name]) =>
@@ -68,26 +69,41 @@ function scrubRecord(
 				}
 				taken.add(scrubbed);
 			}
-			return [scrubbed, scrubPayload(inner, values)];
+			return [scrubbed, scrubPayload(inner, values, depth + 1)];
 		}),
 	);
 }
 
-/** Scrub every string in a payload, property names included, at any depth. */
+/**
+ * How deep a payload is walked before a subtree is replaced outright. It
+ * matches the 64 levels credential redaction allows, which is well past any
+ * real tool result and far short of the stack.
+ */
+const MAX_PAYLOAD_DEPTH = 64;
+
+/**
+ * Scrub every string in a payload, property names included. Past
+ * MAX_PAYLOAD_DEPTH the subtree is replaced with the marker, so a structure
+ * nested thousands deep scrubs instead of overflowing the stack.
+ */
 export function scrubPayload(
 	node: unknown,
 	values: readonly string[],
+	depth = 0,
 ): unknown {
 	if (typeof node === "string") {
 		return redactStringValues(node, values);
 	}
+	if (!Array.isArray(node) && !isRecord(node)) {
+		return node;
+	}
+	if (depth >= MAX_PAYLOAD_DEPTH) {
+		return REDACTED_VALUE;
+	}
 	if (Array.isArray(node)) {
-		return node.map((item) => scrubPayload(item, values));
+		return node.map((item) => scrubPayload(item, values, depth + 1));
 	}
-	if (isRecord(node)) {
-		return scrubRecord(node, values);
-	}
-	return node;
+	return scrubRecord(node as Record<string, unknown>, values, depth);
 }
 
 /**

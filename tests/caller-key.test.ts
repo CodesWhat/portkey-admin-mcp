@@ -1437,6 +1437,71 @@ describe("redaction of tool results", { concurrency: false }, () => {
 		assert.ok(JSON.stringify(result).length < 2_000);
 	});
 
+	it("scrubs a structuredContent nested 20,000 deep instead of overflowing the stack", () => {
+		const secret = "deep-structured-key-0123";
+		let deep: unknown = { leaf: secret };
+		for (let level = 0; level < 20_000; level += 1) {
+			deep = { next: deep };
+		}
+		const result = redactResultValues(
+			{
+				content: [{ type: "text", text: "placeholder" }],
+				structuredContent: {
+					ok: true,
+					data: { note: `shallow ${secret}`, [secret]: 1, deep },
+				},
+			} as CallToolResult,
+			[secret],
+		);
+		const structured = result.structuredContent as {
+			data: { note: string; deep: unknown } & Record<string, unknown>;
+		};
+		assert.equal(structured.data.note, "shallow [REDACTED]");
+		assert.equal(structured.data["[REDACTED]"], 1);
+		// The text block is rebuilt from the scrubbed envelope, so it can't carry
+		// the key either, and the whole result serializes.
+		const text = (result.content[0] as { text: string }).text;
+		assert.ok(!text.includes(secret));
+		assert.ok(!JSON.stringify(result).includes(secret));
+		let node = structured.data.deep as Record<string, unknown> | string;
+		let levels = 0;
+		while (typeof node === "object") {
+			node = node.next as Record<string, unknown> | string;
+			levels += 1;
+		}
+		assert.equal(node, "[REDACTED]");
+		assert.ok(levels < 100, `${levels} levels survived`);
+	});
+
+	it("leaves a 30-level structuredContent unchanged and still scrubs its leaf", () => {
+		const secret = "thirty-deep-key-01234";
+		const build = (leaf: string): Record<string, unknown> => {
+			let deep: unknown = { leaf };
+			for (let level = 0; level < 30; level += 1) {
+				deep = { next: deep };
+			}
+			return { ok: true, data: { deep } };
+		};
+		const clean = build("nothing to scrub");
+		const unchanged = redactResultValues(
+			{
+				content: [{ type: "text", text: JSON.stringify(clean) }],
+				structuredContent: clean,
+			} as CallToolResult,
+			[secret],
+		);
+		assert.deepEqual(unchanged.structuredContent, clean);
+
+		const scrubbed = redactResultValues(
+			{
+				content: [{ type: "text", text: "placeholder" }],
+				structuredContent: build(`has ${secret}`),
+			} as CallToolResult,
+			[secret],
+		);
+		assert.deepEqual(scrubbed.structuredContent, build("has [REDACTED]"));
+	});
+
 	it("keeps colliding scrubbed keys apart with a numbered suffix", async () => {
 		const first = "first-secret-key-0001";
 		const second = "second-secret-key-02";
