@@ -16,7 +16,7 @@
 // committed seeds in fuzz/corpus/<target>/ are read but never written to.
 // Crash, timeout and oom inputs land in .fuzz-artifacts/.
 import { spawnSync } from "node:child_process";
-import { existsSync, globSync, mkdirSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,18 @@ const DISABLED_DETECTORS = [
 const targets = globSync("fuzz/*.ts", { cwd: root })
 	.map((file) => path.basename(file, ".ts"))
 	.sort();
+
+// Jazzer.js only awaits the promise an async fuzz function returns when it
+// runs without --sync; with it, a rejection is never seen and the target
+// passes whatever it finds. A target declares itself async by exporting
+// `async function fuzz`, and gets no --sync below.
+const asyncTargets = new Set(
+	targets.filter((name) =>
+		/^export\s+async\s+function\s+fuzz\b/m.test(
+			readFileSync(path.join(root, "fuzz", `${name}.ts`), "utf8"),
+		),
+	),
+);
 
 const { values, positionals } = parseArgs({
 	allowPositionals: true,
@@ -111,7 +123,7 @@ for (const name of selected) {
 		cli,
 		`${BUILD_DIR}/fuzz/${name}.js`,
 		...corpusArgs,
-		"--sync",
+		...(asyncTargets.has(name) ? [] : ["--sync"]),
 		`--includes=${BUILD_DIR}/src/`,
 		"--excludes=node_modules",
 		...DISABLED_DETECTORS.map((id) => `--disableBugDetectors=${id}`),

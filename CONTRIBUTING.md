@@ -116,8 +116,9 @@ Jazzer.js runs coverage-guided fuzz targets from `fuzz/`, one file per target:
 the request-path classifiers, the Host and Origin allow-list, the private-host
 guard, credential redaction, header redaction for logs and audit records,
 `buildQueryString`, `diffJson`, the caller-key header check, exact-value
-scrubbing of tool results, the `time_range` grammar and the path segment
-guard. Each target
+scrubbing of tool results, the `time_range` grammar, the path segment guard,
+the bounded body readers (`readBoundedText` and `readBoundedJson`) and the tool
+wrapper's handling of bad arguments. Each target
 throws when an invariant breaks and judges the code against the oracles the
 seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
 replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a
@@ -149,6 +150,10 @@ plain ESM in `.fuzz-build/` first and instruments only `src/`. New inputs go to
 `.fuzz-corpus/<target>/`. The committed seeds in `fuzz/corpus/<target>/` and
 the dictionaries in `fuzz/dict/` are read but never written. A target reads its
 integer choices from the end of the input and its strings from the front.
+
+A target that needs `await` exports `async function fuzz`. `scripts/fuzz.mjs`
+spots that and leaves out `--sync`, because with it Jazzer.js never awaits the
+promise and a failed assertion would pass unseen.
 
 A crash, timeout or out-of-memory input is written to `.fuzz-artifacts/`. In
 CI it is the `fuzz-crash-<target>` artifact on the failed job. Replay it with:
