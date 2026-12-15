@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FetchError } from "../src/lib/fetch.js";
 import { Logger } from "../src/lib/logger.js";
+import { AccessPoliciesService } from "../src/services/access-policies.service.js";
 import { AnalyticsService } from "../src/services/analytics.service.js";
 import {
 	BaseService,
@@ -3527,3 +3528,48 @@ describe("MCP sub-resource paging", () => {
 		assert.deepEqual(q(4), {});
 	});
 });
+
+describe("AccessPoliciesService list normalization", () => {
+	it("passes a list response without a data array through unchanged", async () => {
+		enqueue({ object: "list", total: 0 });
+		const result = await new AccessPoliciesService(
+			"test-key",
+			BASE_URL,
+		).listAccessPolicies({ workspace_id: "ws-main" });
+
+		assert.deepEqual(result, { object: "list", total: 0 });
+		assert.equal(capturedUrl(0).pathname, "/v1/policies/access");
+		assert.equal(capturedUrl(0).searchParams.get("workspace_id"), "ws-main");
+	});
+
+	it("normalizes numeric flags and the truncated object name on each listed policy", async () => {
+		enqueue({
+			object: "list",
+			total: 1,
+			data: [
+				{
+					id: "6d1f7f0e-8f4d-4d5e-9a4b-1c2d3e4f5a6b",
+					object: "acces",
+					enabled: 1,
+				},
+			],
+		});
+		const result = await new AccessPoliciesService(
+			"test-key",
+			BASE_URL,
+		).listAccessPolicies();
+
+		assert.equal(result.data?.[0]?.enabled, true);
+		assert.equal(result.data?.[0]?.object, "access");
+	});
+});
+
+// CV34 branches recorded as unreachable. The scratch lcov run (dev/0.16,
+// ea88621) showed these as the only uncovered branches in src/services:
+//
+// - prompts.service.ts `sourceVersion.parameters ?? {}` in promotePrompt:
+//   sourceVersion is `getPrompt().current_version`, and the getPrompt
+//   normalizer already writes `parameters: raw.parameters ?? {}`, so the value
+//   is never undefined by the time promotePrompt reads it.
+// - base.service.ts `halves[0] ?? ""`: documented in the MT31 comment in
+//   base-services.test.ts (`split("::")` never returns an empty array).
