@@ -3,9 +3,12 @@
  * caller today: it must not appear anywhere a tool hands back, whatever field
  * or error text it landed in.
  *
- * Only the payload is scrubbed. The MCP envelope (content[].type, isError,
- * _meta, and the `ok`, `data` and `error` fields of the standard envelope)
- * keeps its shape, so a value that happens to equal "text" can't break it.
+ * Only values are scrubbed. The MCP envelope (content[].type, isError, the
+ * names of `_meta` and content block fields, and the `ok`, `data` and `error`
+ * fields of the standard envelope) keeps its shape, so a value that happens to
+ * equal "text" can't break it. Strings in `_meta` and in non-text content
+ * blocks are scrubbed too, except base64 `data` and `blob` fields. Each value
+ * is also scrubbed in its JSON-escaped and percent-encoded spellings.
  */
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { isRecord } from "./type-guards.js";
@@ -23,6 +26,12 @@ export function redactStringValues(
 		const escaped = JSON.stringify(value).slice(1, -1);
 		if (escaped !== value) {
 			redacted = redacted.split(escaped).join(REDACTED_VALUE);
+		}
+		// The percent-encoded spelling, as an upstream echoes it back in a URL or
+		// a query string.
+		const encoded = encodeURIComponent(value);
+		if (encoded !== value) {
+			redacted = redacted.split(encoded).join(REDACTED_VALUE);
 		}
 		redacted = redacted.split(value).join(REDACTED_VALUE);
 	}
@@ -104,6 +113,69 @@ function scrubEnvelope(envelope: unknown, values: readonly string[]): unknown {
 	);
 }
 
+/** How deep `_meta` and a content block are walked before a subtree is dropped. */
+const MAX_SCRUB_DEPTH = 16;
+
+/** Fields that hold base64 or raw bytes: image and audio `data`, resource `blob`. */
+const BINARY_FIELDS: ReadonlySet<string> = new Set(["data", "blob"]);
+
+/**
+ * Scrub every string value under a node, leaving property names alone. Used for
+ * `_meta` and for the fields of a content block, where the names are protocol
+ * and the values are free text. With `skipBinary`, a string under `data` or
+ * `blob` is left as it is. Past MAX_SCRUB_DEPTH the subtree is replaced
+ * outright, so a deep structure can't carry a value past the walk.
+ */
+function scrubStrings(
+	node: unknown,
+	values: readonly string[],
+	skipBinary: boolean,
+	depth = 0,
+): unknown {
+	if (typeof node === "string") {
+		return redactStringValues(node, values);
+	}
+	if (!Array.isArray(node) && !isRecord(node)) {
+		return node;
+	}
+	if (depth >= MAX_SCRUB_DEPTH) {
+		return REDACTED_VALUE;
+	}
+	if (Array.isArray(node)) {
+		return node.map((item) =>
+			scrubStrings(item, values, skipBinary, depth + 1),
+		);
+	}
+	return Object.fromEntries(
+		Object.entries(node).map(([name, inner]) => [
+			name,
+			skipBinary && BINARY_FIELDS.has(name) && typeof inner === "string"
+				? inner
+				: scrubStrings(
+						inner,
+						values,
+						// A block's own `_meta` is free-form, so a `data` string in it is
+						// text like any other.
+						name === "_meta" ? false : skipBinary,
+						depth + 1,
+					),
+		]),
+	);
+}
+
+/**
+ * Scrub the fields of one content block, `type` aside: the text of an embedded
+ * resource, a resource link's uri and description, annotations, `_meta`, and
+ * whatever else a block type carries. The base64 `data` and `blob` fields stay.
+ */
+function scrubBlockFields<T extends { type: string }>(
+	block: T,
+	values: readonly string[],
+): T {
+	const { type, ...rest } = block;
+	return { type, ...(scrubStrings(rest, values, true) as object) } as T;
+}
+
 /**
  * Last line of defense for a per-caller Portkey key: remove it from anything a
  * tool is about to return. Takes a normalized result, whose single text block
@@ -121,20 +193,28 @@ export function redactResultValues(
 			? undefined
 			: scrubEnvelope(result.structuredContent, values);
 	const rebuildText = structured !== undefined && result.content.length === 1;
-	const content = result.content.map((item) =>
-		item.type === "text"
+	const content = result.content.map((item) => {
+		const scrubbed = scrubBlockFields(item, values);
+		return item.type === "text"
 			? {
-					...item,
+					...scrubbed,
 					text: rebuildText
 						? JSON.stringify(structured)
 						: redactStringValues(item.text, values),
 				}
-			: item,
-	);
+			: scrubbed;
+	}) as CallToolResult["content"];
 
 	return {
 		...result,
 		content,
+		...(result._meta === undefined
+			? {}
+			: {
+					_meta: scrubStrings(result._meta, values, false) as NonNullable<
+						CallToolResult["_meta"]
+					>,
+				}),
 		...(structured === undefined
 			? {}
 			: { structuredContent: structured as Record<string, unknown> }),

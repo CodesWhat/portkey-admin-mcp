@@ -822,7 +822,9 @@ describe("the strict boolean flag parser", () => {
 		return "throws";
 	}
 
-	const parsers: Array<[string, (raw: string | undefined) => boolean]> = [
+	const parsers: Array<
+		[string, (raw: string | undefined) => boolean | "required"]
+	> = [
 		["PORTKEY_CALLER_KEYS", parseCallerKeysFlag],
 		["PORTKEY_READ_ONLY", parseReadOnlyMode],
 	];
