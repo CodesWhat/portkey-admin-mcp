@@ -1898,7 +1898,7 @@ describe("discover.ts MT33 mutation survivors", () => {
 		assert.deepEqual(describeListed(open.get("search_tools")), {
 			title: "Search Portkey Admin Tools",
 			description:
-				"Search the Portkey Admin tools this server hosts by keyword. Every word in the query must match a tool's name, title, description or domain. Use this first, then describe_tool for a tool's input schema, then call_tool to run it.",
+				"Search the Portkey Admin tools this server hosts by keyword. Every word in the query must match a tool's name, title, description or domain. A query can be at most 500 characters. Use this first, then describe_tool for a tool's input schema, then call_tool to run it.",
 			annotations: {
 				readOnlyHint: true,
 				destructiveHint: false,
