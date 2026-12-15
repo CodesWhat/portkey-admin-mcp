@@ -404,6 +404,39 @@ describe("nextPageFor over the whole safe-integer range", () => {
 		);
 	});
 
+	it("names a page_size within 1..max whatever the offset, even one bigger than what came back", () => {
+		fc.assert(
+			fc.property(
+				fc.integer({ min: 1, max: 1000 }),
+				fc.integer({ min: 1, max: Number.MAX_SAFE_INTEGER }),
+				(max, offset) => {
+					const hint = nextPageFor(offset, max);
+					assert.ok(hint);
+					assert.ok(hint.page_size >= 1 && hint.page_size <= max);
+					assert.equal(hint.current_page * hint.page_size, offset);
+					assert.ok(Number.isSafeInteger(hint.current_page));
+					assert.equal(hint.page_size, largestDivisorAtMost(offset, max));
+				},
+			),
+		);
+	});
+
+	it("keeps an offset within the max as one page", () => {
+		fc.assert(
+			fc.property(
+				fc.integer({ min: 1, max: 1000 }),
+				fc.double({ min: 0, max: 1, noNaN: true }),
+				(max, fraction) => {
+					const offset = 1 + Math.floor(fraction * (max - 1));
+					assert.deepEqual(nextPageFor(offset, max), {
+						page_size: offset,
+						current_page: 1,
+					});
+				},
+			),
+		);
+	});
+
 	it("gives no hint for an offset or size that isn't a positive safe integer", () => {
 		const badNumber = fc.oneof(
 			fc.integer({ min: -1000, max: 0 }),
@@ -594,6 +627,26 @@ const argsArb: fc.Arbitrary<Args> = fc.oneof(
 
 const fractionArb = fc.double({ min: 0, max: 1, noNaN: true });
 
+/** The page_size maximum list_egress_allowlist publishes. */
+const EGRESS_MAX_PAGE_SIZE = 100;
+
+/**
+ * The continuation hint for a cut that kept `kept` items and left the next
+ * unseen item at `offset`: the largest page_size the tool allows that lands
+ * exactly on it, with a narrowing note when only tiny pages do.
+ */
+function expectedHint(offset: number, kept: number): unknown {
+	const next = nextPageFor(offset, EGRESS_MAX_PAGE_SIZE);
+	if (!next) return NARROW_HINT;
+	if (next.page_size < 5 && next.page_size * 2 < kept) {
+		return {
+			...next,
+			note: `Offset ${offset} only divides into pages of ${next.page_size}. ${NARROW_HINT}`,
+		};
+	}
+	return next;
+}
+
 function egressScenario(input: {
 	lengths: number[];
 	defaultPageSize: number;
@@ -630,7 +683,7 @@ function egressScenario(input: {
 			available: page.length,
 			total,
 			reason: `result exceeded the ${cap}-byte limit`,
-			continuation: nextPageFor(base + kept, kept),
+			continuation: expectedHint(base + kept, kept),
 		}),
 		idsOf: (structured) => {
 			const envelope = structured?.data as
@@ -949,14 +1002,21 @@ describe("following the continuation hint from any starting point", () => {
 							covered.fellBack += 1;
 							break;
 						}
-						const paging = hint as { page_size: number; current_page: number };
-						assert.deepStrictEqual(Object.keys(paging).sort(), [
-							"current_page",
-							"page_size",
-						]);
-						assert.ok(paging.page_size >= 1 && paging.page_size <= got.length);
+						const paging = hint as {
+							page_size: number;
+							current_page: number;
+							note?: string;
+						};
+						// The page may be bigger than what came back, up to the tool's max.
+						assert.ok(
+							paging.page_size >= 1 && paging.page_size <= EGRESS_MAX_PAGE_SIZE,
+						);
 						assert.equal(paging.page_size * paging.current_page, offset);
-						args = paging;
+						assert.deepStrictEqual(hint, expectedHint(offset, got.length));
+						args = {
+							page_size: paging.page_size,
+							current_page: paging.current_page,
+						};
 						covered.followed += 1;
 						continue;
 					}

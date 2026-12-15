@@ -654,14 +654,62 @@ const TRUNCATION_META_KEY = "portkey/truncated";
  */
 const PAGING_IGNORED_TOOLS: ReadonlySet<string> = new Set(["list_configs"]);
 
-/** True when the tool accepts both page_size and current_page. */
-function acceptsPaging(toolName: string, inputSchema: unknown): boolean {
+/**
+ * Largest page_size a continuation hint will name. The divisor search walks
+ * down from the page size limit, so an effectively unbounded limit (a bare
+ * `z.number().int()` publishes the safe-integer range) must not set the loop
+ * length. Lower is always valid, since the hint stays within what the tool allows.
+ */
+const HINT_PAGE_SIZE_CEILING = 1000;
+
+/** A hinted page_size under this, and under half of what came back, gets a note. */
+const SMALL_PAGE_FLOOR = 5;
+
+/** Limit assumed when the schema declares none and the call gave no page_size. */
+const FALLBACK_PAGE_SIZE_LIMIT = 100;
+
+/** What a paging tool's schema says about its page_size, when it accepts paging. */
+interface PagingInfo {
+	/** The schema's `maximum` for page_size; undefined when it declares none. */
+	maxPageSize: number | undefined;
+}
+
+/**
+ * The `maximum` a tool's page_size schema declares, read from the same JSON
+ * Schema tools/list publishes. Undefined when the field has no maximum, is not
+ * a Zod type, or cannot be converted. A maximum past the ceiling counts as none.
+ */
+function declaredPageSizeMaximum(pageSizeField: unknown): number | undefined {
+	if (!(pageSizeField instanceof z.ZodType)) return undefined;
+	try {
+		const converted = z.toJSONSchema(pageSizeField, {
+			io: "input",
+			unrepresentable: "any",
+		});
+		const maximum = converted.maximum;
+		return typeof maximum === "number" &&
+			Number.isSafeInteger(maximum) &&
+			maximum >= 1 &&
+			maximum <= HINT_PAGE_SIZE_CEILING
+			? maximum
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Paging details when the tool accepts both page_size and current_page. */
+function pagingFor(
+	toolName: string,
+	inputSchema: unknown,
+): PagingInfo | undefined {
 	if (PAGING_IGNORED_TOOLS.has(toolName) || !isRecord(inputSchema)) {
-		return false;
+		return undefined;
 	}
 	// A Zod object exposes its fields on .shape; a raw shape is the fields.
 	const shape = isRecord(inputSchema.shape) ? inputSchema.shape : inputSchema;
-	return "page_size" in shape && "current_page" in shape;
+	if (!("page_size" in shape && "current_page" in shape)) return undefined;
+	return { maxPageSize: declaredPageSizeMaximum(shape.page_size) };
 }
 
 function integerAtLeast(value: unknown, min: number): number | undefined {
@@ -687,23 +735,45 @@ const UNKNOWN_PAGE_SIZE_HINT = `The page size in effect isn't known (the call ga
  * endpoint and that the schemas don't carry, so the offset isn't known and the
  * hint says to narrow the request. The count of items that came back is not a
  * stand-in: a short last page returns fewer than a full one.
+ *
+ * The hinted page_size is the largest divisor of the next offset that the tool
+ * allows, not one bounded by how many items came back. It can be bigger than
+ * `returned`: if that page is too big too, it is cut again with a fresh hint.
+ * The limit is the page_size `maximum` the tool's schema declares. A schema
+ * with none falls back to the larger of the call's own page_size and 100.
  */
 function buildContinuation(
-	pagingParams: boolean,
+	paging: PagingInfo | undefined,
 	input: unknown,
 	returned: number,
 ): unknown {
-	if (!pagingParams) return NARROW_HINT;
+	if (!paging) return NARROW_HINT;
 	const args = isRecord(input) ? input : {};
 	const currentPage = integerAtLeast(args.current_page, 0) ?? 0;
+	const requestedPageSize = integerAtLeast(args.page_size, 1);
 	let baseOffset = 0;
 	if (currentPage > 0) {
-		const pageSize = integerAtLeast(args.page_size, 1);
-		if (pageSize === undefined) return UNKNOWN_PAGE_SIZE_HINT;
-		baseOffset = currentPage * pageSize;
+		if (requestedPageSize === undefined) return UNKNOWN_PAGE_SIZE_HINT;
+		baseOffset = currentPage * requestedPageSize;
 	}
-	const next = nextPageFor(baseOffset + returned, returned);
-	return next ?? NARROW_HINT;
+	const nextOffset = baseOffset + returned;
+	const limit =
+		paging.maxPageSize ??
+		Math.min(
+			Math.max(requestedPageSize ?? 0, FALLBACK_PAGE_SIZE_LIMIT),
+			HINT_PAGE_SIZE_CEILING,
+		);
+	const next = nextPageFor(nextOffset, limit);
+	if (!next) return NARROW_HINT;
+	// A big prime-ish offset above the limit only divides into tiny pages, which
+	// is a slow way to walk the rest. Say so, and point at the cheaper route.
+	if (next.page_size < SMALL_PAGE_FLOOR && next.page_size * 2 < returned) {
+		return {
+			...next,
+			note: `Offset ${nextOffset} only divides into pages of ${next.page_size}. ${NARROW_HINT}`,
+		};
+	}
+	return next;
 }
 
 /**
@@ -717,7 +787,7 @@ function truncateListResult(
 	result: CallToolResult,
 	limit: number,
 	input: unknown,
-	pagingParams: boolean,
+	paging: PagingInfo | undefined,
 ): CallToolResult | undefined {
 	if (result.isError) return undefined;
 	const envelope = result.structuredContent;
@@ -737,7 +807,7 @@ function truncateListResult(
 			available,
 			...(list.total === undefined ? {} : { total: list.total }),
 			reason: `result exceeded the ${limit}-byte limit`,
-			continuation: buildContinuation(pagingParams, input, count),
+			continuation: buildContinuation(paging, input, count),
 		};
 		return {
 			...result,
@@ -785,19 +855,13 @@ function enforceToolResultLimit(
 	toolName: string,
 	result: CallToolResult,
 	input?: unknown,
-	pagingParams = false,
+	paging?: PagingInfo,
 ): CallToolResult {
 	const limit = getMaxToolResultBytes();
 	const bytes = measureToolResultBytes(result);
 	if (bytes <= limit) return result;
 
-	const truncated = truncateListResult(
-		toolName,
-		result,
-		limit,
-		input,
-		pagingParams,
-	);
+	const truncated = truncateListResult(toolName, result, limit, input, paging);
 	if (truncated) return truncated;
 
 	const bodyHint =
@@ -819,7 +883,7 @@ function enforceToolResultLimit(
 function wrapToolCallback(
 	toolName: string,
 	callback: ToolCallback,
-	pagingParams = false,
+	paging?: PagingInfo,
 ): ToolCallback {
 	return async (...args) => {
 		try {
@@ -827,7 +891,7 @@ function wrapToolCallback(
 				toolName,
 				normalizeToolResult((await callback(...args)) as CallToolResult),
 				args[0],
-				pagingParams,
+				paging,
 			);
 		} catch (error) {
 			const message = getToolErrorMessage(error);
@@ -1060,7 +1124,7 @@ function createSafeToolServer(
 				),
 				annotations,
 			},
-			wrapToolCallback(name, callback, acceptsPaging(name, config.inputSchema)),
+			wrapToolCallback(name, callback, pagingFor(name, config.inputSchema)),
 		]);
 	}) as McpServer["registerTool"];
 	return safeServer;

@@ -328,7 +328,8 @@ describe("continuation hint", () => {
 			current_page: number;
 		};
 		assert.equal(hint.page_size * hint.current_page, next);
-		assert.ok(hint.page_size >= 1 && hint.page_size <= notice.returned);
+		// The tool allows pages up to 100, so the hint may ask for more than came back.
+		assert.ok(hint.page_size >= 1 && hint.page_size <= 100);
 		assert.deepEqual(
 			idsOf(result),
 			corpus.slice(200, next).map((i) => i.id),
@@ -380,6 +381,72 @@ describe("continuation hint", () => {
 		);
 		assert.ok(truncatedCalls >= 1, "the walk should start with a cut page");
 		assert.ok(calls > 2, "the hint's smaller pages need several calls");
+	});
+
+	/**
+	 * Call the tool under the smallest cap that keeps exactly `count` items, so
+	 * a test can pin the offset the hint has to start from.
+	 */
+	async function callKeeping(
+		args: Record<string, unknown>,
+		count: number,
+	): Promise<ToolOutcome> {
+		for (let cap = 1500; cap <= 60_000; cap += 100) {
+			setCap(cap);
+			const result = await callTool("list_egress_allowlist", args, [
+				"egress-allowlist",
+			]);
+			if (
+				result.content.length === 2 &&
+				parseNotice(result).returned === count
+			) {
+				return result;
+			}
+		}
+		return assert.fail(`no cap kept exactly ${count} items`);
+	}
+
+	it("asks for a page as big as the offset allows, not one bounded by the items returned", async () => {
+		// Offset 2 * 37 + 5 = 79 is prime. A page size bounded by the 5 items
+		// that fit would be 1 at page 79; the tool allows 79 at page 1.
+		const result = await callKeeping({ page_size: 37, current_page: 2 }, 5);
+		assert.deepEqual(parseNotice(result).continuation, {
+			page_size: 79,
+			current_page: 1,
+		});
+		assert.deepEqual(
+			idsOf(result),
+			corpus.slice(74, 79).map((i) => i.id),
+		);
+
+		const again = await callTool(
+			"list_egress_allowlist",
+			{ page_size: 79, current_page: 1 },
+			["egress-allowlist"],
+		);
+		assert.equal(idsOf(again)[0], corpus[79]?.id);
+	});
+
+	it("hints the whole offset as one page when 7 of a 50-item page fit", async () => {
+		// Offset 50 + 7 = 57 = 3 * 19, which a bound of 7 turned into 3 at page 19.
+		const result = await callKeeping({ page_size: 50, current_page: 1 }, 7);
+		assert.deepEqual(parseNotice(result).continuation, {
+			page_size: 57,
+			current_page: 1,
+		});
+	});
+
+	it("adds a narrowing note when an offset past the page limit only divides into tiny pages", async () => {
+		// Offset 2 * 100 + 23 = 223 is prime and over the 100 the tool allows.
+		const result = await callKeeping({ page_size: 100, current_page: 2 }, 23);
+		const hint = parseNotice(result).continuation as {
+			page_size: number;
+			current_page: number;
+			note: string;
+		};
+		assert.equal(hint.page_size, 1);
+		assert.equal(hint.current_page, 223);
+		assert.match(hint.note, /Narrow the request with filters/);
 	});
 
 	it("starts at offset 0 when the call named no page, so the hint needs no page size", async () => {
