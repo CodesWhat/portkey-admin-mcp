@@ -34,6 +34,15 @@ Operators must use least-privilege keys, restrict exposed tools with
 `PORTKEY_TOOL_DOMAINS`, `PORTKEY_READ_ONLY`, `PORTKEY_TOOLS` or
 `PORTKEY_TOOLS_EXCLUDE`, and protect the MCP transport.
 
+`PORTKEY_TOOL_MODE=discover` replaces the tool list with `search_tools`,
+`describe_tool` and `call_tool`. It is a context-size option, not an access
+control: `call_tool` is a dispatcher, so it can reach exactly the tools those
+filters leave registered and no others. A tool a filter removes can't be
+searched, described or called, and `call_tool` returns the same unknown-tool
+error without making an upstream request. It runs the registered handler, so
+input validation, result size limits and error handling are the same as a direct
+call. `call_tool` is annotated destructive unless `PORTKEY_READ_ONLY` is on.
+
 ## Threat model and trust boundaries
 
 Threat actors include an unauthenticated HTTP client, an authenticated but

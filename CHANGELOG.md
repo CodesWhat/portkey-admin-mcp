@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- `PORTKEY_TOOL_MODE=discover` is an opt-in low-context mode for clients with small context windows. The server lists three tools, `search_tools`, `describe_tool` and `call_tool`, about 2 KB of `tools/list` instead of about 500 KB for all 226. The tools behind `call_tool` are the ones full mode would register after `PORTKEY_TOOL_DOMAINS`, `?tools=`, `PORTKEY_TOOLS`, `PORTKEY_TOOLS_EXCLUDE` and `PORTKEY_READ_ONLY`, so a filtered-out tool can't be searched, described or called and gets the usual unknown-tool error. `call_tool` runs the same wrapped handler through the same validation, so results, errors and size caps match a direct call, and `describe_tool` returns the same input schema `tools/list` shows in full mode. `call_tool` is annotated destructive, or read-only when `PORTKEY_READ_ONLY` is on. `full` is the default and leaves `tools/list` unchanged; the value is case-insensitive and anything else stops startup with an error, in stdio and HTTP. Startup logs the mode and how many tools sit behind `call_tool`, and the generator and tool-quality scripts strip the variable.
+
 ## [0.16.18] - 2026-12-14
 
 Read tools no longer hand credentials to the model: guardrail checks, config versions, virtual key model configs, integration model headers, and log and audit headers are now masked, and write tools reject the masked marker so a read-then-write can't overwrite a stored secret. This release also adds read-only mode, per-tool allow and deny lists, `get_log` `include_bodies`, and `dry_run` for config and guardrail updates, plus coverage-guided fuzzing.
