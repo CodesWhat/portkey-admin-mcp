@@ -2137,6 +2137,36 @@ describe("SR4 resource bounds in discover mode", () => {
 		assert.ok(elapsed < 400, `took ${elapsed.toFixed(0)} ms`);
 	});
 
+	it("MT41 repeats an unknown tool name as it is when no values are to be scrubbed", async () => {
+		const server = new McpServer(
+			{ name: "probe", version: "1" },
+			{ capabilities: { tools: { listChanged: false } } },
+		);
+		const registry = createToolRegistry(getSharedPortkeyService(), {
+			domains: ["configs"],
+		});
+		registerDiscoverTools(server, registry, { readOnly: false });
+		const client = new Client({ name: "mt41-test", version: "1" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		openConnections.push({
+			client,
+			close: async () => {
+				await Promise.allSettled([client.close(), server.close()]);
+			},
+		});
+
+		for (const tool of ["describe_tool", "call_tool"]) {
+			const result = await callDirect(client, tool, {
+				name: "Stryker was here undefined",
+			});
+			assert.equal(result.isError, true);
+			assert.equal(textOf(result), "Tool Stryker was here undefined not found");
+		}
+	});
+
 	it("clips and scrubs the tool name an unknown-tool error repeats", async () => {
 		const key = "pk-sr4-secret-key-value";
 		const server = new McpServer(
@@ -2193,3 +2223,13 @@ describe("SR4 resource bounds in discover mode", () => {
 		assert.equal(textOf(result), `Tool ${pair.repeat(100)}... not found`);
 	});
 });
+
+// MT41 (scoped local run on 0fb7ce9) over the lines SR4 changed in
+// src/tools/discover.ts left 2 survivors. 1 is killed in the "MT41" test
+// above (the default for `redactValues` in unknownToolResult). This one
+// cannot change observable behaviour, so it has no test. The line number is
+// that of that run.
+//
+// - 313 `tokens.size === 0` to false in searchTools: with no tokens, scoreTool
+//   loops over nothing and returns 0, and `score > 0` drops every tool, so the
+//   result is the same empty list.

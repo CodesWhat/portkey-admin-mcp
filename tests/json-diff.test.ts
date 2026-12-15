@@ -350,6 +350,52 @@ describe("keys that share a name with an inherited property", () => {
 		}
 	});
 
+	it("MT41 keeps an undefined array element past the shared length", () => {
+		assert.deepEqual(diffJson([1], [1, undefined]), [
+			{ path: "[1]", op: "add", after: undefined },
+		]);
+		assert.deepEqual(diffJson([1, undefined], [1]), [
+			{ path: "[1]", op: "remove", before: undefined },
+		]);
+		assert.deepEqual(diffJson([1, 2], [1, 5, undefined, 7]), [
+			{ path: "[1]", op: "replace", before: 2, after: 5 },
+			{ path: "[2]", op: "add", after: undefined },
+			{ path: "[3]", op: "add", after: 7 },
+		]);
+	});
+
+	it("MT41 masks nothing when only a mask is given", () => {
+		assert.deepEqual(diffJson({ a: 1 }, { a: 2 }, { mask: () => "M" }), [
+			{ path: "a", op: "replace", before: 1, after: 2 },
+		]);
+		assert.deepEqual(
+			diffJson(
+				{ a: 1 },
+				{ a: 2 },
+				{ mask: () => "M", isSensitiveKey: () => true },
+			),
+			[{ path: "a", op: "replace", before: "M", after: "M" }],
+		);
+	});
+
+	it("MT41 orders many keys by code unit whatever order they arrive in", () => {
+		const count = 400;
+		const names = Array.from(
+			{ length: count },
+			(_, index) => `k${String((index * 7919) % count).padStart(4, "0")}`,
+		);
+		const before: Record<string, number> = {};
+		const after: Record<string, number> = {};
+		for (const [index, name] of names.entries()) {
+			before[name] = index;
+			after[name] = index + 1;
+		}
+		const paths = diffJson(before, after).map((change) => change.path);
+
+		assert.equal(paths.length, count);
+		assert.deepEqual(paths, [...names].sort());
+	});
+
 	it("diffRedacted reports the same inherited-name adds and removes", () => {
 		assert.deepEqual(diffRedacted({}, { toString: 1, valueOf: 2 }), [
 			{ path: "toString", op: "add", after: 1 },
@@ -370,3 +416,20 @@ describe("keys that share a name with an inherited property", () => {
 		);
 	});
 });
+
+// MT41 (scoped local run on 0fb7ce9) over the lines PF1 changed in
+// src/lib/json-diff.ts left 10 survivors. 2 are killed in the "MT41" tests
+// above (`Math.min` to `Math.max` over the shared array length, and the
+// `?? false` default for a key with no isSensitiveKey). These 8 cannot change
+// observable behaviour, so they have no test. Line numbers are those of that
+// run.
+//
+// - 43 `a < b` to `a <= b`, and 44 `a > b` to `>=`, `<=`, true and false, in
+//   compareKeys: it only ever compares two different keys, since the key sets
+//   are unique. The result for `a === b` is never read, and V8's sort acts on
+//   a comparator result only as negative or not (the 400-key test above still
+//   orders the same under a comparator that never returns 1).
+// - 48 `.filter(...)` and `.sort(compareKeys)` dropped from definedKeys, and
+//   49 the filter's condition to true: a key holding undefined reads as
+//   undefined through ownValue, so walk treats it as absent either way, and
+//   the caller sorts the merged key list again.

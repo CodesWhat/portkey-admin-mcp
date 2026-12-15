@@ -223,6 +223,66 @@ describe("list_configs over the cap", () => {
 	});
 });
 
+describe("MT41 the cut is exact to the byte", () => {
+	const source = Array.from({ length: 1000 }, (_, i) => configItem(i));
+
+	it("keeps one more item at the byte it fits and drops it one byte under", async () => {
+		respondWith({ object: "list", total: 1000, data: source });
+		setCap(CAP);
+		const first = await callTool("list_configs", {}, ["configs"]);
+		const notice = parseNotice(first);
+		const n = notice.returned;
+		const build = (count: number) => ({
+			envelope: {
+				ok: true,
+				data: { total: 1000, configurations: source.slice(0, count) },
+			},
+			notice: { ...notice, returned: count },
+		});
+		const needed = sizeWithFirst(n + 1, build);
+		assert.ok(needed > CAP);
+
+		// Within 4 bytes of fitting is still over: the notice block's own
+		// `{"type":"text","text":...}` wrapper is part of what is measured.
+		for (const [cap, expected] of [
+			[needed, n + 1],
+			[needed - 1, n],
+			[needed - 4, n],
+		] as const) {
+			setCap(cap);
+			const result = await callTool("list_configs", {}, ["configs"]);
+			assert.equal(parseNotice(result).returned, expected, `cap ${cap}`);
+			assert.ok(measure(result) <= cap, `cap ${cap}`);
+		}
+	});
+
+	it("never reports a count that the cap would not hold, across a run of caps", async () => {
+		respondWith({ object: "list", total: 1000, data: source });
+		setCap(CAP);
+		const first = await callTool("list_configs", {}, ["configs"]);
+		const notice = parseNotice(first);
+		const build = (count: number) => ({
+			envelope: {
+				ok: true,
+				data: { total: 1000, configurations: source.slice(0, count) },
+			},
+			notice: { ...notice, returned: count },
+		});
+		// Each cap keeps the most items that fit it, and never fewer than a
+		// smaller cap did.
+		let previous = -1;
+		for (let cap = CAP; cap < CAP + 1500; cap += 13) {
+			setCap(cap);
+			const result = await callTool("list_configs", {}, ["configs"]);
+			const returned = parseNotice(result).returned;
+			assert.ok(returned >= previous, `cap ${cap}`);
+			assert.ok(sizeWithFirst(returned, build) <= cap, `cap ${cap}`);
+			assert.ok(sizeWithFirst(returned + 1, build) > cap, `cap ${cap}`);
+			previous = returned;
+		}
+	});
+});
+
 describe("a list under the cap", () => {
 	it("is returned byte for byte as before, with no notice", async () => {
 		const body = {
@@ -747,6 +807,33 @@ describe("results that stay an error", () => {
 	});
 });
 
+describe("MT41 no truncation warning when not even one item fits", () => {
+	it("returns the over-limit error and logs no truncation", async () => {
+		setCap(CAP);
+		const writes: string[] = [];
+		mock.method(process.stderr, "write", (chunk: unknown) => {
+			writes.push(String(chunk));
+			return true;
+		});
+		respondWith({
+			object: "list",
+			total: 2,
+			data: [
+				{ ...configItem(0), name: "n".repeat(20_000) },
+				{ ...configItem(1), name: "m".repeat(20_000) },
+			],
+		});
+		const result = await callTool("list_configs", {}, ["configs"]);
+
+		assert.equal(result.isError, true);
+		assert.match(JSON.stringify(result.content), /Nothing was truncated/);
+		assert.ok(
+			!writes.join("").includes("Tool result truncated to fit the size limit"),
+			writes.join(""),
+		);
+	});
+});
+
 describe("truncation warning", () => {
 	it("logs the tool name and counts, and no payload content", async () => {
 		setCap(CAP);
@@ -793,3 +880,43 @@ describe("truncation warning", () => {
 		assert.ok(!JSON.stringify(warning).includes(marker));
 	});
 });
+
+// MT41 (scoped local run on 0fb7ce9) over the lines PF1 changed in
+// src/tools/index.ts (truncateListResult) left 17 survivors, 2 of them with no
+// covering test. 2 are killed in the "MT41" blocks above (the notice wrapper's
+// `type` in the fast size, and the warning logged when nothing fits). These 15
+// cannot change observable behaviour, so they have no test here. Line numbers
+// are those of that run.
+//
+// The fast size (prefixTextSizer) and the exact size (serialise and measure a
+// candidate) are the same number by construction, and tests/property-list-
+// truncation.test.ts holds the sizer to the measured text of every prefix.
+// Everything that only chooses between them, or falls back from one to the
+// other, therefore returns the same count:
+// - 893 `sizeOf` and 897 `exactSize` to `() => undefined`: the exact size is
+//   only asked when the fast one is missing, or when the fast one found
+//   nothing and the exact one agrees that nothing fits.
+// - 901 `render` to `() => undefined` and to `{}`: the sizer can't find the
+//   list in the text, returns undefined, and the exact size does the work.
+// - 907 the body of `fastSize` to `{}`: it returns undefined, nothing "fits",
+//   and the fallback settles it with the exact size.
+// - 935 `fastSize ?? exactSize` to `fastSize && exactSize`: with a sizer the
+//   exact size is used, which is the number the fast one stands for.
+// - 941 the fallback condition to false, 942 `!truncated || ...` to false, 943
+//   the fallback block to `{}` and 945 `count > 0 ? build(count) : undefined`
+//   to false: the fallback only runs when the fast count is 0 or the sizer
+//   disagrees with a real measurement of the text block. The sizer doesn't
+//   disagree for text that JSON.stringify produced, and a count of 0 is 0 by
+//   the exact size too.
+//
+// `largestFitting` binary-searches counts 1 to available - 1. It only moves
+// `count` to a `mid` that fits and only lowers `high` below a `mid` that
+// doesn't, so it ends on a count that fits whose successor doesn't (or
+// available - 1, whose successor is the whole list, already known to be over).
+// The two walks after it never find anything to do:
+// - 931 `count + 1 < available && fits(count + 1)` to false, and its
+//   `count += 1` (no coverage): the next count never fits.
+// - 932 `count > 0 && !fits(count)` to false and to `count >= 0`, and its
+//   `count -= 1` (no coverage): `count` above 0 was set by a fit. At 0 the
+//   `>=` mutant takes one off when even the empty list is over the cap, giving
+//   -1, which `count > 0 ? ... : undefined` treats like 0.
