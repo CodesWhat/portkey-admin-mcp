@@ -404,6 +404,11 @@ class Builder {
 				expected[hostKey] = "https://example.com/v1";
 			}
 		}
+		if (this.input.consumeBoolean()) {
+			// Userinfo in a URL field is masked even when the URL is embedded.
+			input.base_url = `see https://user:${this.secret()}@example.com/v1 now`;
+			expected.base_url = `see https://${REDACTED}@example.com/v1 now`;
+		}
 		if (depth < 1 && this.input.consumeBoolean()) {
 			const nested = this.target(depth + 1);
 			input.targets = [nested.input];

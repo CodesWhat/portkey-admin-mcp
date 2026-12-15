@@ -186,16 +186,20 @@ function safeStringify(value: unknown): string | undefined {
 	}
 }
 
-// `scheme://user:pass@host`: the userinfo is everything between the `//` and
-// the last `@` before the first `/`, `?` or `#`.
-const URL_USERINFO = /^([a-z][a-z\d+.-]*:\/\/)[^/?#\s]*@/i;
+// `scheme://user:pass@host` anywhere in a string: the userinfo is everything
+// between the `//` and the last `@` before the first `/`, `?`, `#`, whitespace,
+// quote or angle bracket. The lookbehind keeps a start from landing inside a
+// run of scheme characters, so a long run can't make the scan quadratic. An `@`
+// in a path or query, and a bare `user@host` with no scheme, don't match.
+const URL_USERINFO = /(?<![a-z\d+.-])([a-z][a-z\d+.-]*:\/\/)[^\s/?#<>"']*@/gi;
 // A custom_host is a URL by contract, so a missing scheme (`user:pass@host`) or
 // a bare `//` still counts.
 const CUSTOM_HOST_USERINFO = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?[^/?#\s]*@/i;
 
 /**
- * Masks the `user:pass@` part of a URL as `[REDACTED]@`. A string that isn't a
- * URL, or a URL without userinfo, comes back as it was.
+ * Masks the `user:pass@` part of every URL in a string as `[REDACTED]@`, wherever
+ * the URL sits. Text without a URL, or a URL without userinfo, comes back as it
+ * was.
  */
 function maskUrlUserinfo(value: string): string {
 	return value.replace(
@@ -214,6 +218,35 @@ function maskCustomHostUserinfo(value: string): string {
 /** `custom_host` and `customHost`, the Portkey config field for a provider URL. */
 function isCustomHostKey(key: string): boolean {
 	return normalizeKey(key) === "customhost";
+}
+
+const URL_FIELD_KEYS = new Set(["baseurl", "webhookurl", "url", "endpoint"]);
+
+/** Keys whose string value is a URL that can carry userinfo. */
+function isUrlFieldKey(key: string): boolean {
+	return URL_FIELD_KEYS.has(normalizeKey(key));
+}
+
+/**
+ * Masks userinfo in every string under a header value that is an object,
+ * walking to `MAX_REDACTION_DEPTH` and replacing anything deeper by the marker.
+ */
+function maskHeaderObject(value: unknown, depth = 0): unknown {
+	if (typeof value === "string") return maskUrlUserinfo(value);
+	if (Array.isArray(value)) {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return value.map((item) => maskHeaderObject(item, depth + 1));
+	}
+	if (value && typeof value === "object") {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return Object.fromEntries(
+			Object.entries(value).map(([key, inner]) => [
+				key,
+				maskHeaderObject(inner, depth + 1),
+			]),
+		);
+	}
+	return value;
 }
 
 // Joined phrases that name a credential inside a header name, whatever the
@@ -337,6 +370,7 @@ function redactHeaderValue(name: string, value: unknown): unknown {
 			? value
 			: masked;
 	}
+	if (value && typeof value === "object") return maskHeaderObject(value);
 	return value;
 }
 
@@ -508,6 +542,9 @@ function redactCredentialsAt(value: unknown, depth: number): unknown {
 				if (isCredentialKey(key)) return [key, REDACTED];
 				if (isCustomHostKey(key) && typeof inner === "string") {
 					return [key, maskCustomHostUserinfo(inner)];
+				}
+				if (isUrlFieldKey(key) && typeof inner === "string") {
+					return [key, maskUrlUserinfo(inner)];
 				}
 				return [key, redactCredentialsAt(inner, depth + 1)];
 			}),

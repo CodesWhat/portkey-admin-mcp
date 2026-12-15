@@ -1010,3 +1010,113 @@ describe("custom_host userinfo", () => {
 		assert.deepEqual(redactCredentials(once), once);
 	});
 });
+
+describe("userinfo in embedded URLs and URL fields", () => {
+	it("masks userinfo in a URL anywhere in a header value", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({
+				Link: '<https://u:p@h/x>; rel="next"',
+				"x-note": "see https://u:p@h/x and http://a:b@c/d now",
+				"x-multi": ["see ftp://z@h/", "plain"],
+			}),
+			{
+				Link: `<https://${MASK}@h/x>; rel="next"`,
+				"x-note": `see https://${MASK}@h/x and http://${MASK}@c/d now`,
+				"x-multi": [`see ftp://${MASK}@h/`, "plain"],
+			},
+		);
+	});
+
+	it("masks a password that holds an @ up to the last one in the authority", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({ "x-note": "go https://u:p@ss@h/x" }),
+			{ "x-note": `go https://${MASK}@h/x` },
+		);
+	});
+
+	it("leaves an @ in a path or query, a bare email, and a URL without userinfo alone", () => {
+		const headers = {
+			Link: "<https://h/x?email=a@b>; rel=next",
+			"x-note": "mail me@example.com about https://example.com/v1",
+			Referer: "see https://h/a@b#c@d",
+		};
+		assert.deepEqual(redactCredentialHeaders(headers), headers);
+	});
+
+	it("masks userinfo under base_url, webhook_url, url and endpoint keys", () => {
+		const input = {
+			base_url: "https://u:p@h/v1",
+			baseUrl: "https://u:p@h/v1",
+			webhook_url: "see https://u:p@h/hook",
+			webhookUrl: "https://u:p@h/hook",
+			url: "https://u:p@h/",
+			endpoint: "https://u:p@h/e",
+			nested: { targets: [{ endpoint: "https://u:p@h/e" }] },
+		};
+		const out = redactCredentials(input) as Record<string, unknown>;
+		assert.ok(!JSON.stringify(out).includes("u:p"));
+		assert.equal(out.base_url, `https://${MASK}@h/v1`);
+		assert.equal(out.webhook_url, `see https://${MASK}@h/hook`);
+		assert.deepEqual(out.nested, {
+			targets: [{ endpoint: `https://${MASK}@h/e` }],
+		});
+	});
+
+	it("leaves plain URL fields and other string keys alone", () => {
+		const input = {
+			url: "https://h/x?email=a@b",
+			endpoint: "https://example.com/v1",
+			base_url: "",
+			note: "https://u:p@h/x",
+			email: "me@example.com",
+		};
+		assert.deepEqual(redactCredentials(input), input);
+	});
+
+	it("masks a scheme-less custom_host", () => {
+		assert.deepEqual(
+			redactCredentials({ custom_host: "user:pass@host:8080/v1" }),
+			{ custom_host: `${MASK}@host:8080/v1` },
+		);
+	});
+
+	it("masks an IPv6 custom_host", () => {
+		assert.deepEqual(
+			redactCredentials({ custom_host: "https://u:p@[::1]:8080/v1" }),
+			{ custom_host: `https://${MASK}@[::1]:8080/v1` },
+		);
+	});
+
+	it("leaves an embedded URL with no userinfo unchanged", () => {
+		const headers = {
+			Link: '<https://h/x>; rel="next"',
+			"x-n": "see http://h",
+		};
+		assert.deepEqual(redactCredentialHeaders(headers), headers);
+	});
+
+	it("handles a long run of scheme-like text in linear time", () => {
+		const nasty = `${"a".repeat(200_000)} ${"http://".repeat(20_000)}`;
+		const started = Date.now();
+		redactCredentialHeaders({ "x-note": nasty });
+		assert.ok(Date.now() - started < 2000);
+	});
+});
+
+describe("object values under a non-credential header", () => {
+	it("does not throw on a 20,000-deep object and still serialises", () => {
+		const out = redactCredentialHeaders({
+			"x-custom": nest(20_000, "leaf"),
+		}) as Record<string, unknown>;
+
+		assert.doesNotThrow(() => JSON.stringify(out));
+		assert.equal(descend(out["x-custom"]).end, MASK);
+	});
+
+	it("masks userinfo in a string inside an object value", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({ "x-custom": { u: "see https://a:b@h/x" } }),
+			{ "x-custom": { u: `see https://${MASK}@h/x` } },
+		);
+	});
+});
