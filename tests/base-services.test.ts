@@ -1070,6 +1070,29 @@ describe("validateUrl override flags and hints", () => {
 describe("BaseService API key redaction", () => {
 	const KEY = "sk-live-mt31-secret";
 
+	it("trims a padded PORTKEY_API_KEY, sends the bare key and redacts it from an upstream error", async () => {
+		// fetch strips whitespace from a header value, so upstream echoes the bare
+		// key. The service must hold the bare key for both sending and scrubbing.
+		process.env.PORTKEY_API_KEY = `  ${KEY}\n`;
+		const service = new TestBaseService(undefined, BASE_URL);
+		assert.equal(service.exposedApiKey, KEY);
+		enqueue({ error: { message: `Invalid key ${KEY}` } }, 401);
+
+		await assert.rejects(service.read("/resources"), (error: unknown) => {
+			assert.equal((error as Error).message, "Invalid key [REDACTED]");
+			return true;
+		});
+		assert.equal(capturedHeaders(0)["x-portkey-api-key"], KEY);
+	});
+
+	it("treats a whitespace-only PORTKEY_API_KEY as unset", () => {
+		process.env.PORTKEY_API_KEY = " \t\n";
+		assert.throws(
+			() => new TestBaseService(),
+			/PORTKEY_API_KEY environment variable is not set/,
+		);
+	});
+
 	it("redacts the API key from the message, slug, code and type of an upstream error", async () => {
 		const service = new TestBaseService(KEY, BASE_URL);
 		enqueue(

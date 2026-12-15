@@ -193,6 +193,69 @@ describe("diffRedacted", () => {
 			{ path: "mode", op: "replace", before: "simple", after: "semantic" },
 		]);
 	});
+
+	it("masks userinfo in a changed URL string on both sides, as redactCredentials does", () => {
+		assert.deepEqual(
+			diffRedacted(
+				{
+					webhook_url: "https://u1:p1@hook.example/a",
+					custom_host: "u2:p2@gateway.example",
+				},
+				{
+					webhook_url: "https://u4:p4@hook.example/b",
+					custom_host: "u5:p5@gateway.example",
+				},
+			),
+			[
+				{
+					path: "custom_host",
+					op: "replace",
+					before: "[REDACTED]@gateway.example",
+					after: "[REDACTED]@gateway.example",
+				},
+				{
+					path: "webhook_url",
+					op: "replace",
+					before: "https://[REDACTED]@hook.example/a",
+					after: "https://[REDACTED]@hook.example/b",
+				},
+			],
+		);
+	});
+});
+
+describe("diffJson redact key", () => {
+	it("passes the object key a value sits under, and undefined at the root and for array elements", () => {
+		const seen: Array<[unknown, string | undefined]> = [];
+		diffJson(
+			{ a: [1], b: 1 },
+			{ a: [2, 3], b: 2 },
+			{
+				redact: (value, key) => {
+					seen.push([value, key]);
+					return value;
+				},
+			},
+		);
+		assert.deepEqual(seen, [
+			[1, undefined],
+			[2, undefined],
+			[3, undefined],
+			[1, "b"],
+			[2, "b"],
+		]);
+		const root: Array<[unknown, string | undefined]> = [];
+		diffJson("x", "y", {
+			redact: (value, key) => {
+				root.push([value, key]);
+				return value;
+			},
+		});
+		assert.deepEqual(root, [
+			["x", undefined],
+			["y", undefined],
+		]);
+	});
 });
 
 describe("keys that share a name with an inherited property", () => {

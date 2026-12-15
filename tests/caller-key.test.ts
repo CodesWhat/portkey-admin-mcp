@@ -498,6 +498,38 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			);
 		});
 
+		it("sends and scrubs the trimmed operator key when PORTKEY_API_KEY carries padding", async () => {
+			// fetch strips leading and trailing whitespace from a header value, so
+			// upstream sees and echoes the bare key. The scrubbers must hold the
+			// same bare key, not the padded env string.
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: `  ${ENV_KEY}\n` },
+				async ({ upstream, callTool }) => {
+					upstream.mode = "echo-200";
+					const echoed = await callTool();
+					assert.equal(echoed.status, 200, echoed.text);
+					assert.deepEqual(
+						upstream.calls.map((call) => call.key),
+						[ENV_KEY],
+					);
+					assert.match(resultText(echoed), /ws-\[REDACTED\]/);
+					assert.ok(
+						!echoed.text.includes(ENV_KEY),
+						"the result leaked the key",
+					);
+
+					upstream.mode = "echo-401";
+					const rejected = await callTool();
+					assert.equal(rejected.body.result?.isError, true, rejected.text);
+					assert.match(resultText(rejected), /\[REDACTED\]/);
+					assert.ok(
+						!rejected.text.includes(ENV_KEY),
+						"the error leaked the key",
+					);
+				},
+			);
+		});
+
 		it("scrubs the operator key from results when true falls back to it", async () => {
 			await withApp(
 				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },

@@ -498,6 +498,43 @@ describe("x-portkey-config header", () => {
 		}
 	});
 
+	it("masks a truncated or malformed inline config and keeps a plain config slug", () => {
+		const truncated = '{"provider":"openai","api_key":"sk-TRUNC-SECRET-1';
+		const truncatedArray = '[{"provider":"openai","api_key":"sk-TRUNC-SECRET-2';
+		const padded = `  \n${truncated}`;
+		for (const raw of [truncated, truncatedArray, padded]) {
+			const result = redactCredentialHeaders({
+				"x-portkey-config": raw,
+				accept: "*/*",
+			}) as Record<string, string>;
+			assert.equal(result["x-portkey-config"], MASK, raw);
+			assert.equal(result.accept, "*/*");
+		}
+
+		const inArray = redactCredentialHeaders({
+			"x-portkey-config": ["pc-abc123", truncated],
+		}) as { "x-portkey-config": unknown[] };
+		assert.deepEqual(inArray["x-portkey-config"], ["pc-abc123", MASK]);
+
+		const log = redactLogHeaders({
+			request: { headers: { "x-portkey-config": truncated } },
+			response: { headers: [["x-portkey-config", truncated, "pc-abc123"]] },
+		}) as {
+			request: { headers: Record<string, string> };
+			response: { headers: [string, string, string][] };
+		};
+		assert.ok(!JSON.stringify(log).includes("SECRET"));
+		assert.equal(log.request.headers["x-portkey-config"], MASK);
+		assert.deepEqual(log.response.headers, [
+			["x-portkey-config", MASK, "pc-abc123"],
+		]);
+
+		for (const id of ["pc-abc123", "my-config-slug", "pc-{abc", "default"]) {
+			const headers = { "x-portkey-config": id };
+			assert.deepEqual(redactCredentialHeaders(headers), headers, id);
+		}
+	});
+
 	it("masks credentials inside an inline JSON config", () => {
 		const headers = {
 			"x-portkey-config": JSON.stringify(inlineConfig),
