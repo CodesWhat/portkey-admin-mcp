@@ -15,9 +15,11 @@ import {
 // map, `[name, ...values]` pairs, `{ name, value }` and `{ key, value }`
 // entries, each as a JSON string too), plants a unique secret under credential
 // header names in random case and -/_ spelling, and mixes in non-credential
-// headers, config ids and inline `x-portkey-config` JSON that carries api_key.
-// The collections also sit inside a gateway log, next to bodies that look like
-// credentials and must stay as they were.
+// headers, config ids and inline `x-portkey-config` JSON that carries api_key
+// and a `custom_host` with or without `user:pass@` userinfo. The collections
+// also sit inside a gateway log, next to bodies that look like credentials and
+// must stay as they were, and next to truncated header strings that aren't
+// valid JSON, which a log masks whole.
 //
 // Invariants:
 //   - No planted secret survives JSON.stringify of any output.
@@ -391,6 +393,17 @@ class Builder {
 			input.custom_headers = { "x-upstream": this.secret() };
 			expected.custom_headers = { "x-upstream": REDACTED };
 		}
+		if (this.input.consumeBoolean()) {
+			// Userinfo in a custom_host is masked; a URL without any is kept.
+			const hostKey = this.pick(["custom_host", "customHost"]);
+			if (this.input.consumeBoolean()) {
+				input[hostKey] = `https://user:${this.secret()}@example.com/v1`;
+				expected[hostKey] = `https://${REDACTED}@example.com/v1`;
+			} else {
+				input[hostKey] = "https://example.com/v1";
+				expected[hostKey] = "https://example.com/v1";
+			}
+		}
 		if (depth < 1 && this.input.consumeBoolean()) {
 			const nested = this.target(depth + 1);
 			input.targets = [nested.input];
@@ -523,6 +536,23 @@ class Builder {
 		};
 	}
 
+	/**
+	 * A header map cut off mid-string, as Portkey can return it. It never closes
+	 * its object, so it is never valid JSON, and a log masks it whole.
+	 */
+	truncated(): Built {
+		const mark = this.secrets.length;
+		const raw = `{"Authorization":"Bearer ${this.secret()}","${this.text(6)}":"`;
+		return {
+			base: "map",
+			json: true,
+			entries: [],
+			input: raw,
+			expected: REDACTED,
+			secrets: this.secrets.slice(mark),
+		};
+	}
+
 	log(): BuiltLog {
 		const mark = this.secrets.length;
 		const input: Record<string, unknown> = {
@@ -549,6 +579,14 @@ class Builder {
 				const secondKey = this.pick(PORTKEY_HEADERS_KEYS);
 				holder[secondKey] = second.input;
 				slots.push({ carrier, key: secondKey, built: second });
+			}
+			if (this.input.consumeBoolean()) {
+				const truncatedKey = this.pick(PORTKEY_HEADERS_KEYS);
+				if (!Object.hasOwn(holder, truncatedKey)) {
+					const truncated = this.truncated();
+					holder[truncatedKey] = truncated.input;
+					slots.push({ carrier, key: truncatedKey, built: truncated });
+				}
 			}
 			// Look-alikes: a body is never masked, whatever it holds.
 			holder.body = {
@@ -629,6 +667,17 @@ export function fuzz(data: Buffer): void {
 
 	const collection = builder.collection();
 	const log = builder.log();
+	const cut = builder.truncated();
+	assert.equal(
+		redactAuditRequestHeaders(cut.input),
+		REDACTED,
+		"a truncated header string was not masked whole",
+	);
+	assert.equal(
+		redactCredentialHeaders(cut.input),
+		cut.input,
+		"redactCredentialHeaders changed a string that isn't JSON",
+	);
 	assertPlantedNames(collection);
 	for (const slot of log.slots) assertPlantedNames(slot.built);
 	deepFreeze(collection.input);

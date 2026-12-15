@@ -26,6 +26,10 @@ release until that reference and the release notes say so.
 
 - An empty or whitespace-only `PORTKEY_BASE_URL` now falls back to the default Portkey URL instead of failing at startup. MCPB hosts pass an empty string when the optional base URL field is left blank.
 
+### Security
+
+- Header masking closes four edge cases. `get_log` masks a `request_headers` or `response_headers` string that isn't valid JSON (a map Portkey truncated, say) whole as `[REDACTED]`, the same rule `list_audit_logs` already applied, instead of returning it as is. Redaction stops at 64 levels, so a log or inline config nested thousands deep no longer crashes it with a stack overflow, and anything below that depth comes back as `[REDACTED]` rather than unscrubbed. The `user:pass@` part of a `custom_host` or `customHost` URL, nested `targets` included, and of any URL-shaped header value is masked as `[REDACTED]@`; a URL without userinfo is untouched. In HTTP mode with `PORTKEY_CALLER_KEYS=true`, the MCP transport and adapter error logs scrub the caller's key from the error message.
+
 ### Tests
 
 - CI smoke-tests the unpacked `.mcpb` (starts it, lists tools, checks no dev or test files ship) and fails on any production npm audit finding.

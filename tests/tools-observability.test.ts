@@ -1535,6 +1535,45 @@ describe("get_log guards", () => {
 		});
 	});
 
+	it("masks a request_headers or response_headers string that isn't valid JSON whole", async () => {
+		const callback = loggingTool(
+			{
+				getLog: async () => ({
+					id: "log-1",
+					request_headers: '{"Authorization":"Bearer SECRET-TRUNC","x":"',
+					response_headers: "Set-Cookie: sid=SECRET-TRUNC2 {",
+				}),
+			},
+			"get_log",
+		);
+
+		const result = await callback({ log_id: "log-1" });
+
+		assert.deepEqual(parseToolResult(result), {
+			id: "log-1",
+			request_headers: "[REDACTED]",
+			response_headers: "[REDACTED]",
+		});
+		assert.ok(!JSON.stringify(result).includes("SECRET-TRUNC"));
+	});
+
+	it("parses, masks and re-serialises a header string that is valid JSON", async () => {
+		const callback = loggingTool(
+			{
+				getLog: async () => ({
+					request_headers: '{ "Authorization": "SECRET-OK", "Accept": "*/*" }',
+					response_headers: "",
+				}),
+			},
+			"get_log",
+		);
+
+		assert.deepEqual(parseToolResult(await callback({ log_id: "log-1" })), {
+			request_headers: '{"Authorization":"[REDACTED]","Accept":"*/*"}',
+			response_headers: "",
+		});
+	});
+
 	it("keeps the read-only annotations and titles", () => {
 		const configs = loggingRegistrations();
 		assert.deepEqual(configs.get("get_log")?.annotations, {
