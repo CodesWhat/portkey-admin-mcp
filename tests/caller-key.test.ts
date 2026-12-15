@@ -1410,6 +1410,52 @@ describe("redaction of tool results", { concurrency: false }, () => {
 		);
 	});
 
+	it("scrubs the value from property names beside ok and data in an envelope-shaped payload", async () => {
+		const secret = "secret-key-0123456789";
+		const result = await redactingTool([secret], {
+			ok: true,
+			data: [],
+			[secret]: "x",
+			[`prefix-${secret}`]: "y",
+			"[REDACTED]": "z",
+		})({ id: "e" }, {});
+		const text = (result.content[0] as { text: string }).text;
+		assert.ok(!text.includes(secret), text);
+		assert.ok(!JSON.stringify(result.structuredContent).includes(secret));
+		// Names that scrub to the same text stay apart, and the literal envelope
+		// names stay where they are.
+		assert.deepEqual(result.structuredContent, {
+			ok: true,
+			data: [],
+			"[REDACTED]#2": "x",
+			"prefix-[REDACTED]": "y",
+			"[REDACTED]": "z",
+		});
+		assert.deepEqual(JSON.parse(text), result.structuredContent);
+	});
+
+	it("scrubs the value from extra names in an error envelope but keeps message and details", async () => {
+		const secret = "secret-key-0123456789";
+		const result = await redactingTool([secret], {
+			ok: false,
+			error: {
+				message: `bad ${secret}`,
+				details: { [secret]: 1 },
+				[secret]: "extra",
+			},
+		})({ id: "e" }, {});
+		const text = (result.content[0] as { text: string }).text;
+		assert.ok(!text.includes(secret), text);
+		assert.deepEqual(result.structuredContent, {
+			ok: false,
+			error: {
+				message: "bad [REDACTED]",
+				details: { "[REDACTED]": 1 },
+				"[REDACTED]": "extra",
+			},
+		});
+	});
+
 	it("scrubs the value from object keys at any depth", async () => {
 		const secret = "secret-key-0123456789";
 		const result = await redactingTool([secret], {
