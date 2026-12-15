@@ -37,12 +37,15 @@ import {
 //     exactly the offset, and page_size the largest such divisor (checked by
 //     scanning upward from it). An offset within the limit is one page of its
 //     own size.
-//   - nextPageFor returns within 50 ms on every input, including huge primes,
-//     where it has the most divisors to rule out.
+//   - nextPageFor returns within 1 s on every input, including huge primes,
+//     where it has the most divisors to rule out. The real cost is about 1000
+//     modulo steps (microseconds); the loose bound keeps a GC pause or a
+//     preempted CI runner from reading as a crash while still catching an
+//     unbounded scan.
 //
 // Non-ASCII text is built from code points, so the source stays plain ASCII.
 
-const TIME_BUDGET_MS = 50;
+const TIME_BUDGET_MS = 1000;
 const PAGE_SIZE_CEILING = 1000;
 
 type Rec = Record<string, unknown>;

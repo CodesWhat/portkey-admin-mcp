@@ -177,13 +177,14 @@ export function fuzz(data: Buffer): void {
 	const input = new FuzzedDataProvider(data);
 	const saved = process.env[VARIABLE];
 	try {
-		const [goodRaw, goodWant] = pick(KNOWN_GOOD, input);
-		setEnv(goodRaw);
-		assert.equal(
-			resolveBaseUrlEnv(),
-			goodWant,
-			`known case ${JSON.stringify(goodRaw)} failed`,
-		);
+		for (const [goodRaw, goodWant] of KNOWN_GOOD) {
+			setEnv(goodRaw);
+			assert.equal(
+				resolveBaseUrlEnv(),
+				goodWant,
+				`known case ${JSON.stringify(goodRaw)} failed`,
+			);
+		}
 		const raw = envSafe(value(input));
 		check(input.consumeBoolean() ? raw : undefined);
 		check(raw);
