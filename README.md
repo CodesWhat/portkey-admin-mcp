@@ -314,6 +314,17 @@ Providers, while the current Admin API still exposes both `/virtual-keys` and
 `/providers`. This server keeps both domains: Virtual Keys manage provider access
 credentials, and Providers manage workspace provider configurations.
 
+### Prompts
+
+The server also publishes MCP prompts that clients can offer as slash commands or templates. Each runbook renders a step-by-step plan that uses only tools from this server, and tells the agent to stay within the tool domains the server is configured with. A runbook is listed when every tool it requires is registered, so `PORTKEY_READ_ONLY=true` hides `rotate_api_key_runbook` (it requires `rotate_api_key`), and a `PORTKEY_TOOL_DOMAINS` subset hides each runbook whose required tools fall outside it. Optional tools only serve one step each: when one isn't registered, the prompt leaves that step out, renumbers the rest, and never names the missing tool. For example, `PORTKEY_TOOL_DOMAINS=analytics` still lists `investigate_errors_runbook`, without the `get_log` step and the workspace slug lookup. `time_range` takes one line of plain text up to 80 characters, with no control, line-separator or invisible format characters.
+
+| Prompt                        | Arguments                                                  | What it does                                                                                                                  |
+| ----------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `plan_portkey_admin_workflow` | `task`, optional `area`                                    | Plans a safe Portkey admin task and attaches the workflow guide.                                                              |
+| `rotate_api_key_runbook`      | `api_key_id`, optional `workspace_id`                      | Confirms the key, checks recent usage, rotates it, verifies it, and lists the consumers to update before the old key expires. |
+| `audit_workspace_runbook`     | `workspace_id`                                             | Read-only audit of members, keys, limits, configs, guardrails, and audit logs, ending in a findings report.                   |
+| `investigate_errors_runbook`  | optional `time_range`, `workspace_id`, `provider`, `model` | Reads error rate, status codes, and stacks, localises by provider and model, then summarises causes and next actions.         |
+
 <hr>
 
 <h2 align="center" id="api-key-scopes">API Key Scopes</h2>

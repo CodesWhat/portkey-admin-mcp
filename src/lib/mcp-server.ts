@@ -23,6 +23,7 @@ import {
 } from "../tools/index.js";
 import { parseStrictBooleanFlag } from "./config.js";
 import { Logger } from "./logger.js";
+import { registerRunbookPrompts } from "./runbook-prompts.js";
 
 const PACKAGE_JSON_URL_CANDIDATES = [
 	new URL("../../package.json", import.meta.url),
@@ -422,6 +423,25 @@ export function logToolFilter(): void {
 }
 
 /**
+ * Wrap `server` so every tool that reaches `registerTool` is added to `names`.
+ * Tool filters run inside registerAllTools before it calls registerTool, so the
+ * set holds exactly the tools tools/list will return.
+ */
+function recordRegisteredTools(
+	server: McpServer,
+	names: Set<string>,
+): McpServer {
+	const registerTool = server.registerTool.bind(server);
+	const recording = Object.create(server) as McpServer;
+	recording.registerTool = ((name: string, ...rest: unknown[]) => {
+		const registered = Reflect.apply(registerTool, server, [name, ...rest]);
+		names.add(name);
+		return registered;
+	}) as McpServer["registerTool"];
+	return recording;
+}
+
+/**
  * Result of creating an MCP server
  */
 export interface McpServerResult {
@@ -521,6 +541,11 @@ export function createMcpServer(
 
 	// Register all Admin API tools. Discover mode registers them on an internal
 	// registry instead and exposes only the three discovery tools.
+	// `registeredTools` records the tools a runbook can actually use, because a
+	// runbook is only offered when every tool it names is registered. In full
+	// mode that is what survives the domain, read-only and name filters. In
+	// discover mode it is the registry's tools, which are what call_tool can run.
+	const registeredTools = new Set<string>();
 	const toolOptions = {
 		domains: resolveToolDomains(options.toolDomains),
 		redactValues: portkeyApiKey === undefined ? undefined : [portkeyApiKey],
@@ -535,14 +560,22 @@ export function createMcpServer(
 		});
 		registerDiscoverTools(server, registry, { readOnly });
 		toolCount = registry.tools.size;
+		for (const name of registry.tools.keys()) {
+			registeredTools.add(name);
+		}
 	} else {
-		toolCount = registerAllTools(server, service, toolOptions);
+		toolCount = registerAllTools(
+			recordRegisteredTools(server, registeredTools),
+			service,
+			toolOptions,
+		);
 	}
 	// A per-request ?tools= may legitimately land on a domain the lists leave
 	// empty, so only the server-wide configuration is held to a non-empty result.
 	if (!options.toolDomains) {
 		assertToolsRegistered(toolCount, readOnly, nameFilter);
 	}
+	registerRunbookPrompts(server, registeredTools, toolMode);
 
 	return {
 		server,

@@ -15,6 +15,7 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 | ------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Entrypoints        | `src/index.ts`, `src/server.ts`               | Start the stdio or HTTP transport and own process shutdown.                                                                     |
 | MCP server         | `src/lib/mcp-server.ts`                       | Create an MCP server, register its workflow resource and prompt, select tool domains, and connect tools to one service facade.  |
+| Runbook prompts    | `src/lib/runbook-prompts.ts`                  | Register the key-rotation, workspace-audit, and error-investigation runbook prompts when their required tools exist.            |
 | Tool adapters      | `src/tools/*.tools.ts`                        | Define MCP schemas and annotations, validate tool input, call a domain service, and curate the MCP result.                      |
 | Service clients    | `src/services/*.service.ts`                   | Map typed domain operations to Portkey Admin API paths and response contracts.                                                  |
 | HTTP client base   | `src/services/base.service.ts`                | Validate the upstream URL, attach the Portkey API key, apply timeouts, encode requests, and normalize upstream errors.          |
