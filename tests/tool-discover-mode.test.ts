@@ -3,6 +3,35 @@
  * call_tool, and the filtered tool set sits behind call_tool. The load-bearing
  * claim is that call_tool is a transparent dispatcher, so most of this file
  * compares it against a direct call in full mode for every tool in the catalog.
+ *
+ * MT33 (scoped Stryker run 49496468963 on dev/0.16 at 001a9a3) left 36
+ * survivors in src/tools/discover.ts. 23 are killed in the "discover.ts MT33
+ * mutation survivors" block. These 13 cannot change observable behaviour, so
+ * they have no test. Line numbers are those of that run.
+ *
+ * - 125 (three mutants: the info object emptied, and "portkey-admin-mcp-registry"
+ *   and "0.0.0" emptied): the registry McpServer is never connected to a
+ *   transport and nothing exposes it, so its name and version are never read.
+ * - 216 (six mutants: the whole condition to true, `&&` to `||`, either
+ *   operand to true, and either `" "` emptied): the check only skips the
+ *   back-off when the cut already lands on a word boundary. Running the
+ *   back-off there gives the same text, because lastIndexOf(" ", keep) finds
+ *   the space at keep, or the one at keep - 1, which trimEnd drops anyway.
+ *   The summary text has had its whitespace collapsed to single spaces, so two
+ *   spaces never sit side by side, and either space is far past the halfway
+ *   floor.
+ * - 227 (block emptied, condition to false) in compareNames: two entries with
+ *   the same name only happen in a hand-built registry, since the real map is
+ *   keyed by name. The mutant then returns 1 instead of 0 for the equal pair.
+ *   V8's sort only ever asks (later, earlier), where 1 and 0 both keep the
+ *   later one after, so registration order survives. A scratch differential
+ *   over 2 to 1000 equal-score entries with repeated names, comparing the
+ *   original comparator with the mutant, found no reordering.
+ * - 230 `a < b` to `a <= b`: differs only for a === b, which the guard at 227
+ *   already returned for.
+ * - 264 `tokens.length === 0` to false: with no tokens scoreTool returns 0 for
+ *   every tool, so the filter on `score > 0` empties the list anyway. The branch
+ *   only skips that work.
  */
 import assert from "node:assert/strict";
 import {
@@ -1740,6 +1769,220 @@ describe("discover edge paths on a stubbed registry", () => {
 		assert.equal(entry.description, "");
 		assert.deepEqual(entry.annotations, {});
 		assert.equal(entry.readOnly, false);
+	});
+});
+
+describe("discover.ts MT33 mutation survivors", () => {
+	function stub(
+		name: string,
+		overrides: Partial<DiscoverableTool> = {},
+	): [string, DiscoverableTool] {
+		return [
+			name,
+			{
+				name,
+				domain: "configs",
+				title: name,
+				description: "A stub tool.",
+				annotations: { readOnlyHint: true },
+				readOnly: true,
+				tool: { enabled: true } as DiscoverableTool["tool"],
+				...overrides,
+			},
+		];
+	}
+
+	function registryOf(
+		entries: Array<[string, DiscoverableTool]>,
+		call: ToolRegistry["call"] = async () => {
+			throw new Error("not used");
+		},
+	): ToolRegistry {
+		return { tools: new Map(entries), inputSchemaJson: () => undefined, call };
+	}
+
+	async function connectRegistered(
+		registry: ToolRegistry,
+		readOnly: boolean,
+		beforeRegister: (server: McpServer) => void = () => {},
+	) {
+		const server = new McpServer(
+			{ name: "probe", version: "1" },
+			{ capabilities: { tools: { listChanged: false } } },
+		);
+		beforeRegister(server);
+		registerDiscoverTools(server, registry, { readOnly });
+		const client = new Client({
+			name: "tool-discover-mode-test",
+			version: "1",
+		});
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		openConnections.push({
+			client,
+			close: async () => {
+				await Promise.allSettled([client.close(), server.close()]);
+			},
+		});
+		return client;
+	}
+
+	it("backs off to a space exactly halfway through the summary, and not to one just before it", () => {
+		// The only space sits at code point 80, which is MAX_SUMMARY_LENGTH / 2.
+		assert.equal(
+			summarizeDescription(`${"a".repeat(80)} ${"b".repeat(100)}`),
+			`${"a".repeat(80)}…`,
+		);
+		// At 79 backing off would throw away more than half, so the cut stays at 159.
+		assert.equal(
+			summarizeDescription(`${"a".repeat(79)} ${"b".repeat(101)}`),
+			`${"a".repeat(79)} ${"b".repeat(79)}…`,
+		);
+	});
+
+	it("matches a query word that only the title carries", () => {
+		const registry = registryOf([
+			stub("zzz_one", { title: "Widget Manager", description: "Unrelated." }),
+			stub("aaa_two", { title: "Other", description: "Unrelated." }),
+		]);
+		const { tools, total } = searchTools(registry, "widget", 20);
+		assert.equal(total, 1);
+		assert.deepEqual(
+			tools.map((hit) => hit.name),
+			["zzz_one"],
+		);
+	});
+
+	it("adds a title hit to a name hit instead of subtracting it", () => {
+		// Name plus title is 12 and title alone is 4. If the title weight were
+		// subtracted, both would score 4 and the name order would put a_other first.
+		const registry = registryOf([
+			stub("a_other", { title: "Widget thing", description: "x." }),
+			stub("z_widget", { title: "Widget", description: "x." }),
+		]);
+		const { tools } = searchTools(registry, "widget", 20);
+		assert.deepEqual(
+			tools.map((hit) => hit.name),
+			["z_widget", "a_other"],
+		);
+	});
+
+	it("advertises each discover tool's title, description, argument docs and annotations", async () => {
+		type ListedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];
+		const describeListed = (tool: ListedTool | undefined) => {
+			assert.ok(tool, "tool is not listed");
+			const { properties } = tool.inputSchema as {
+				properties: Record<string, { description?: string }>;
+			};
+			return {
+				title: tool.title,
+				description: tool.description,
+				annotations: tool.annotations,
+				argumentDocs: Object.fromEntries(
+					Object.entries(properties).map(([key, value]) => [
+						key,
+						value.description,
+					]),
+				),
+			};
+		};
+		const listed = async (readOnly: boolean) => {
+			const client = await connectRegistered(registryOf([]), readOnly);
+			const { tools } = await client.listTools();
+			return new Map(tools.map((tool) => [tool.name, tool]));
+		};
+
+		const open = await listed(false);
+		assert.deepEqual(describeListed(open.get("search_tools")), {
+			title: "Search Portkey Admin Tools",
+			description:
+				"Search the Portkey Admin tools this server hosts by keyword. Every word in the query must match a tool's name, title, description or domain. Use this first, then describe_tool for a tool's input schema, then call_tool to run it.",
+			annotations: {
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			argumentDocs: {
+				query: "Keywords to look for, such as 'list configs' or 'rate limit'",
+				limit: "Maximum tools to return (1-50)",
+			},
+		});
+		assert.deepEqual(describeListed(open.get("describe_tool")), {
+			title: "Describe a Portkey Admin Tool",
+			description:
+				"Return one tool's full description, annotations and JSON input schema, the same schema a normal tools/list entry carries. Use this before call_tool so the arguments are right.",
+			annotations: {
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			argumentDocs: { name: "Exact tool name from search_tools" },
+		});
+		assert.deepEqual(describeListed(open.get("call_tool")), {
+			title: "Call a Portkey Admin Tool",
+			description:
+				"Run a tool found with search_tools, passing the arguments its input schema from describe_tool asks for. Returns the tool's own result. Can reach write and destructive tools, so confirm the tool and arguments first.",
+			annotations: {
+				readOnlyHint: false,
+				destructiveHint: true,
+				idempotentHint: false,
+				openWorldHint: true,
+			},
+			argumentDocs: {
+				name: "Exact tool name from search_tools",
+				arguments: "Arguments for the tool, matching its input schema",
+			},
+		});
+
+		const readOnly = await listed(true);
+		assert.deepEqual(describeListed(readOnly.get("call_tool")), {
+			title: "Call a Portkey Admin Tool",
+			description:
+				"Run a read tool found with search_tools, passing the arguments its input schema from describe_tool asks for. Returns the tool's own result. Write tools are not available on this server.",
+			annotations: {
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: false,
+				openWorldHint: true,
+			},
+			argumentDocs: {
+				name: "Exact tool name from search_tools",
+				arguments: "Arguments for the tool, matching its input schema",
+			},
+		});
+	});
+
+	it("projects a finished result but never an input-required one", async () => {
+		const pending = {
+			resultType: "input_required",
+			requestState: "state-1",
+		};
+		const finished = { content: [{ type: "text" as const, text: "done" }] };
+		let rounds = 0;
+		const registry = registryOf([stub("needs_input")], async () => {
+			rounds += 1;
+			return rounds === 1 ? (pending as never) : finished;
+		});
+		let projected: ReturnType<typeof mock.method> | undefined;
+		const client = await connectRegistered(registry, false, (server) => {
+			projected = mock.method(server.server, "projectCallToolResult");
+		});
+
+		const result = await callThrough(client, "needs_input", {});
+
+		assert.equal(rounds, 2);
+		assert.equal(textOf(result), "done");
+		// The client's retry drove the second round. The handler projects that
+		// finished result, and the SDK's own tools/call step projects what the
+		// handler returned. The input-required answer reaches neither.
+		assert.equal(projected?.mock.callCount(), 2);
+		for (const call of projected?.mock.calls ?? []) {
+			assert.deepEqual(call.arguments[0], finished);
+		}
 	});
 });
 
