@@ -1310,3 +1310,86 @@ describe("object values under a non-credential header", () => {
 		);
 	});
 });
+
+// CV35 coverage gaps in src/lib/credential-redaction.ts.
+//
+// Two branches have no test because no input reaches them:
+// - redactPortkeyConfigValue's `redacted === undefined` return. The copy comes
+//   from redactCredentials, which stops at MAX_REDACTION_DEPTH, and the input is
+//   the output of JSON.parse, so it has no cycle or BigInt. JSON.stringify of a
+//   64-level copy never throws.
+// - The `redacted === undefined` half of the "too deep to serialise" check in
+//   redactCredentialHeadersAt. redactHeaderStructure is depth-capped the same
+//   way, so only `original` (the uncapped parse) can fail to serialise.
+describe("depth cap and non-string values in header redaction", () => {
+	it("collapses an array that sits at the cap under an object header value", () => {
+		// Header value objects start at depth 1, so 63 wrapping objects put the
+		// array at depth 64 with no object above it to hit the cap first.
+		const out = redactCredentialHeaders({
+			"x-trace": nest(63, ["https://u:SECRET-CAP@h/x"]),
+		}) as Record<string, unknown>;
+
+		assert.ok(!JSON.stringify(out).includes("SECRET-CAP"));
+		const { hops, end } = descend(out["x-trace"]);
+		assert.equal(hops, 63);
+		assert.equal(end, MASK);
+	});
+
+	it("keeps an array one level above the cap and masks its userinfo", () => {
+		const out = redactCredentialHeaders({
+			"x-trace": nest(62, ["https://u:SECRET-CAP@h/x"]),
+		}) as Record<string, unknown>;
+
+		assert.ok(!JSON.stringify(out).includes("SECRET-CAP"));
+		const { hops, end } = descend(out["x-trace"]);
+		assert.equal(hops, 62);
+		assert.deepEqual(end, [`https://${MASK}@h/x`]);
+	});
+
+	it("collapses a repeated header value at the cap inside a deep log", () => {
+		// The header map sits at depth 63 in the walk, so its repeated value
+		// starts at depth 64.
+		const deepest = (log: unknown): unknown => {
+			const { end } = descend(log);
+			return (end as { headers: Record<string, unknown> }).headers["x-multi"];
+		};
+		const atCap = redactLogHeaders(
+			nest(62, { headers: { "x-multi": ["https://u:SECRET-ML@h/x"] } }),
+		);
+		const belowCap = redactLogHeaders(
+			nest(61, { headers: { "x-multi": ["https://u:SECRET-ML@h/x"] } }),
+		);
+
+		assert.equal(deepest(atCap), MASK);
+		assert.deepEqual(deepest(belowCap), [`https://${MASK}@h/x`]);
+		assert.ok(!JSON.stringify(atCap).includes("SECRET-ML"));
+		assert.ok(!JSON.stringify(belowCap).includes("SECRET-ML"));
+	});
+
+	it("leaves a non-string x-portkey-config value as it was", () => {
+		for (const value of [42, true, null]) {
+			assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": value }), {
+				"x-portkey-config": value,
+			});
+		}
+	});
+
+	it("never returns the secret from a header string nested 20,000 deep", () => {
+		// Built by hand, since JSON.stringify can't always produce this depth.
+		// Whether it can serialise the parsed form depends on the engine's stack:
+		// node 24 throws RangeError, so the whole value is masked, while node 26
+		// manages it, so the depth-capped copy comes back instead. Either way the
+		// secret below the cap never appears.
+		const raw = `{"x-trace":${'{"n":'.repeat(20_000)}"SECRET-RAW"${"}".repeat(20_000)}}`;
+
+		for (const out of [
+			redactCredentialHeaders(raw),
+			redactAuditRequestHeaders(raw),
+		]) {
+			assert.equal(typeof out, "string");
+			assert.ok(!(out as string).includes("SECRET-RAW"));
+			assert.notEqual(out, raw);
+			if (out !== MASK) assert.ok((out as string).includes(MASK));
+		}
+	});
+});

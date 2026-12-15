@@ -30,6 +30,44 @@
  * wrapper one text block. normalizeToolResult and measureToolResultBytes are
  * now exported for tests, and the "MT35 envelope inputs" block feeds them empty,
  * missing, non-text and non-JSON content directly, so those mutants are killed.
+ *
+ * CV35 (coverage run on dev/0.16 at db988e8) left these branches of
+ * src/tools/index.ts without a test because no input reaches them. Line numbers
+ * are those of that run. The two already described above (268-269 and 319-320)
+ * stay unreachable for the reasons given there.
+ * - 877 and 878, the walk after the binary search in truncateListResult. Size
+ *   isn't monotonic in the count (the small-page note comes and goes), but
+ *   fits() is deterministic. The search ends with count equal to high, which is
+ *   either available - 1 or one below a count that just failed, so the walk up
+ *   stops at once. Every count the search sets already passed fits(), so the
+ *   walk down never starts. The full argument is in the MT35b header of
+ *   tests/tools-page-size-cache.test.ts.
+ * - 1013, 1059, 1063, 1092, 1169 and 1176 in the registration wrapper and its
+ *   schema helpers. They guard a registrar that passes a schema with no
+ *   ~standard, a converter or a JSON Schema `properties` map, an input or
+ *   output schema that isn't an object, or a config with no description. Every
+ *   registrar passes Zod schemas and a description string, and createSafeToolServer
+ *   and TOOL_DOMAIN_REGISTRARS aren't exported, so no registration builds
+ *   those shapes.
+ * - 1266 to 1287, the closing `export { registerAnalyticsTools, ... }` block.
+ *   It's a re-export clause, which the module linker resolves into live
+ *   bindings without running any statement, so node reports its lines as 0
+ *   whatever imports it. "CV35 selective registration exports" below imports all
+ *   19 names through the barrel and still sees them at 0. That test is there to
+ *   check the public re-exports (each is a function that registers only its own
+ *   catalog tools), not to move the number.
+ *
+ * The same run listed single lines that are the `export function` header of a
+ * function that runs (its FNDA count is above zero), not a missed statement.
+ * With source maps on, node reports the header line as uncovered, so there is
+ * nothing to test: caller-key.ts parseCallerKeyHeader (25), json-diff.ts
+ * diffJson (145), limits.ts buildRateLimits (202), list-truncation.ts
+ * nextPageFor (104), log-bodies.ts omitLogBodies (45), mcp-server.ts
+ * createMcpServer (521), path-segment.ts isInvalidPathSegment (17),
+ * redact-values.ts redactResultValues (271), request-path.ts
+ * isHealthOrReadyPath (45), runbook-prompts.ts registerRunbookPrompts (513),
+ * tools/discover.ts registerDiscoverTools (293) and tools/utils.ts jsonResult
+ * (22). Ranges that start at line 1 are the import header, same cause.
  */
 import assert from "node:assert/strict";
 import {
@@ -45,14 +83,35 @@ import { z } from "zod";
 import { Logger } from "../src/lib/logger.js";
 import type { PortkeyService } from "../src/services/index.js";
 import {
+	getToolCatalog,
 	isToolDomain,
 	measureToolResultBytes,
 	normalizeToolDomains,
 	normalizeToolResult,
 	registerAllTools,
+	registerAnalyticsTools,
+	registerAuditTools,
+	registerCollectionsTools,
+	registerConfigsTools,
+	registerGuardrailsTools,
+	registerIntegrationsTools,
+	registerKeysTools,
+	registerLabelsTools,
+	registerLimitsTools,
+	registerLoggingTools,
+	registerMcpIntegrationsTools,
+	registerMcpServersTools,
+	registerPartialsTools,
+	registerPromptsTools,
+	registerProvidersTools,
+	registerSecretReferencesTools,
+	registerTracingTools,
+	registerUsersTools,
+	registerWorkspacesTools,
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../src/tools/index.js";
+import { formatFullName, jsonResult } from "../src/tools/utils.js";
 
 type Handler = (args: unknown, extra: unknown) => Promise<CallToolResult>;
 
@@ -640,6 +699,109 @@ describe("MT35a envelope seams", () => {
 			});
 			assert.ok(!text.includes("include_bodies"));
 		});
+	});
+});
+
+describe("CV35 selective registration exports", () => {
+	const REGISTRAR_EXPORTS = {
+		registerAnalyticsTools,
+		registerAuditTools,
+		registerCollectionsTools,
+		registerConfigsTools,
+		registerGuardrailsTools,
+		registerIntegrationsTools,
+		registerKeysTools,
+		registerLabelsTools,
+		registerLimitsTools,
+		registerLoggingTools,
+		registerMcpIntegrationsTools,
+		registerMcpServersTools,
+		registerPartialsTools,
+		registerPromptsTools,
+		registerProvidersTools,
+		registerSecretReferencesTools,
+		registerTracingTools,
+		registerUsersTools,
+		registerWorkspacesTools,
+	};
+
+	it("re-exports each domain registrar, and each one registers its own catalog tools", () => {
+		const catalog = getToolCatalog();
+		const owners = new Map<string, string>();
+
+		for (const [exportName, registrar] of Object.entries(REGISTRAR_EXPORTS)) {
+			assert.equal(typeof registrar, "function", exportName);
+
+			const names: string[] = [];
+			registrar(
+				{
+					registerTool(name: string) {
+						names.push(name);
+						return {};
+					},
+				} as unknown as McpServer,
+				{} as PortkeyService,
+			);
+
+			assert.ok(names.length > 0, `${exportName} registered nothing`);
+			for (const name of names) {
+				assert.ok(catalog.has(name), `${name} is not in the tool catalog`);
+				assert.equal(
+					owners.get(name),
+					undefined,
+					`${name} registered by ${owners.get(name)} and ${exportName}`,
+				);
+				owners.set(name, exportName);
+			}
+		}
+	});
+
+	it("gives every registered tool a description and an object input schema", () => {
+		for (const [name, { config }] of register()) {
+			assert.equal(typeof config.description, "string", name);
+			assert.ok(
+				(config.description as string).length > 0,
+				`${name} has an empty description`,
+			);
+			assert.equal(typeof config.inputSchema, "object", name);
+			assert.notEqual(config.inputSchema, null, name);
+		}
+	});
+});
+
+describe("CV35 tool result helpers", () => {
+	it("serialises a value JSON.stringify can't represent as null text", () => {
+		for (const value of [undefined, () => 1, Symbol("s")]) {
+			assert.deepEqual(jsonResult(value), {
+				content: [{ type: "text", text: "null" }],
+			});
+		}
+	});
+
+	it("attaches structuredContent only for a plain object", () => {
+		const data = { a: 1, nested: { b: [2] } };
+		const object = jsonResult(data);
+		assert.equal(object.structuredContent, data);
+		assert.deepEqual(object.content, [
+			{ type: "text", text: JSON.stringify(data) },
+		]);
+
+		for (const value of [[1, 2], "text", 7, null, true]) {
+			const result = jsonResult(value);
+			assert.equal("structuredContent" in result, false, JSON.stringify(value));
+			assert.deepEqual(result.content, [
+				{ type: "text", text: JSON.stringify(value) },
+			]);
+		}
+	});
+
+	it("joins the names that are present and trims the result", () => {
+		assert.equal(formatFullName("Ada", "Lovelace"), "Ada Lovelace");
+		assert.equal(formatFullName("Ada"), "Ada");
+		assert.equal(formatFullName(undefined, "Lovelace"), "Lovelace");
+		assert.equal(formatFullName("", ""), "");
+		assert.equal(formatFullName(), "");
+		assert.equal(formatFullName(" Ada ", ""), "Ada");
 	});
 });
 
