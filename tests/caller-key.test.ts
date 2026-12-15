@@ -982,6 +982,33 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			);
 		});
 
+		it("warns at startup only when true can fall back to the operator key", async () => {
+			for (const [env, expected] of [
+				[{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY }, 1],
+				[{ PORTKEY_CALLER_KEYS: "true" }, 0],
+				[{ PORTKEY_CALLER_KEYS: "required", PORTKEY_API_KEY: ENV_KEY }, 0],
+				[{ PORTKEY_CALLER_KEYS: "false", PORTKEY_API_KEY: ENV_KEY }, 0],
+				[{ PORTKEY_API_KEY: ENV_KEY }, 0],
+			] as const) {
+				const restore = applyEnvironment({ ...env });
+				const warn = mock.method(Logger, "warn", () => {});
+				const runtime = createHttpAppRuntime();
+				try {
+					const fallbackWarnings = warn.mock.calls.filter((call) =>
+						String(call.arguments[0]).includes("PORTKEY_CALLER_KEYS=required"),
+					);
+					assert.equal(fallbackWarnings.length, expected, JSON.stringify(env));
+					for (const call of warn.mock.calls) {
+						assert.ok(!String(call.arguments[0]).includes(ENV_KEY));
+					}
+				} finally {
+					warn.mock.restore();
+					await runtime.closeHttpApp();
+					restore();
+				}
+			}
+		});
+
 		it("logs the mode at startup", async () => {
 			for (const [flag, logged] of [
 				["required", "required"],

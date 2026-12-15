@@ -631,6 +631,12 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 		);
 	}
 
+	if (config.callerKeys === true && process.env.PORTKEY_API_KEY) {
+		Logger.warn(
+			`PORTKEY_CALLER_KEYS=true with PORTKEY_API_KEY set: a request without the ${CALLER_KEY_HEADER} header runs on the operator key. Set PORTKEY_CALLER_KEYS=required to refuse those requests.`,
+		);
+	}
+
 	const healthService = process.env.PORTKEY_API_KEY
 		? getSharedPortkeyService().health
 		: null;
