@@ -29,7 +29,9 @@
  *   fits(count + 1) is false or out of range. Every count the search sets
  *   passed fits(), so fits(count) is true for the second walk. Size depends only
  *   on the count and the input, so a deterministic request can't reach either
- *   body. (Only the guards are tested, through the number of size checks.)
+ *   body. This doesn't need size to grow with the count (the small-page note
+ *   makes it non-monotonic), only that fits() gives the same answer twice.
+ *   (Only the guards are tested, through the number of size checks.)
  * - 922 `redactValues = []` to `["Stryker was here"]` in wrapToolCallback: the
  *   only caller, createSafeToolServer, always passes an array (it has its own
  *   `= []` default), so the parameter default is never used.
@@ -421,7 +423,7 @@ describe("MT35b truncation search", () => {
 	// one at 37. Cutting to 99 takes seven probes and one look at 99. Each is
 	// followed by the build of the result that is returned.
 	for (const kept of [37, 99]) {
-		it(`finds a cut of ${kept} of 100 items with 8 size checks`, async () => {
+		it(`finds a cut of ${kept} of 100 items with at most 8 size checks`, async () => {
 			const tool = serversTool(100);
 			await truncatedTo(tool, {}, kept);
 			const limit = process.env[LIMIT_ENV];
@@ -443,7 +445,12 @@ describe("MT35b truncation search", () => {
 			process.env[LIMIT_ENV] = limit;
 			const result = await tool.handler(input, {});
 			assert.equal(noticeOf(result)?.returned, kept);
-			assert.equal(reads, 9);
+			// An upper bound, so a refactor that reads current_page less often still
+			// passes. The mutants this kills (868, 874) each add a probe and read 10.
+			assert.ok(
+				reads <= 9,
+				`expected at most 9 current_page reads, got ${reads}`,
+			);
 		});
 	}
 });
