@@ -831,6 +831,13 @@ describe("ToolChoiceSchema", () => {
 // parseErrorResponse
 // ---------------------------------------------------------------------------
 
+// MT40 (scoped local run on 92f5775) over normalizeToolResult and
+// parseErrorResponse killed 45 of 46 mutants. The one survivor is at
+// src/lib/fetch.ts:214, `typeof statusCode === "number"` replaced with `true`.
+// It's equivalent: Number.isFinite does no coercion, so it already returns
+// false for every non-number (a string, null, an object), and the `&&` still
+// falls through to response.status. No body can tell the two apart.
+
 describe("parseErrorResponse", () => {
 	it("extracts message from body.error (standard format)", async () => {
 		const res = fakeResponse(422, {
