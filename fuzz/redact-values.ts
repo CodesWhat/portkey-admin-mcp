@@ -26,6 +26,10 @@ import {
 // Invariants:
 //   - The output never holds the raw key, its encoded form or its JSON-escaped
 //     form, in any string value or property name, at any depth.
+//   - In an envelope with extra top-level names (and extra names in `error`)
+//     that hold the key, no output property name holds any spelling of it, and
+//     `ok`, `data`, `error`, `message` and `details` are still there when they
+//     were in the input.
 //   - Nothing throws on arbitrary nested objects, arrays and primitives.
 //   - A binary `data` or `blob` field on a content block is unchanged, and so
 //     is the block's `type`.
@@ -75,6 +79,32 @@ function planted(input: FuzzedDataProvider, key: string): string {
 		);
 	}
 	return parts.join("");
+}
+
+/** A property name that always holds the key, in one of its spellings. */
+function needleName(input: FuzzedDataProvider, key: string): string {
+	const form = input.consumeIntegralInRange(0, 2);
+	return `${filler(input)}${
+		form === 0
+			? key
+			: form === 1
+				? encodeURIComponent(key)
+				: JSON.stringify(key).slice(1, -1)
+	}${filler(input)}`;
+}
+
+/** Set an own data property, so a `__proto__` name stays an ordinary name. */
+function setOwn(
+	target: Record<string, unknown>,
+	name: string,
+	value: unknown,
+): void {
+	Object.defineProperty(target, name, {
+		value,
+		enumerable: true,
+		writable: true,
+		configurable: true,
+	});
 }
 
 // Under a content block (outside its own `_meta`) a string called `data` or
@@ -179,10 +209,11 @@ function strings(node: unknown, names: boolean, out: string[] = []): string[] {
 	return out;
 }
 
-// Property names are scrubbed in the envelope's payload only. In a content
-// block and in `_meta` they are protocol names, so only values are checked
-// there (`names` false) and the serialised form, which holds the names, is
-// left out.
+// Property names are scrubbed in the envelope, apart from `ok`, `data` and
+// `error` and the `message` and `details` inside `error` (assertEnvelopeNames
+// checks those five). In a content block and in `_meta` they are protocol
+// names, so only values are checked there (`names` false) and the serialised
+// form, which holds the names, is left out.
 function assertClean(
 	label: string,
 	node: unknown,
@@ -209,6 +240,59 @@ function assertClean(
 	assert.equal(typeof serialised, "string");
 	for (const form of forms) {
 		assert.ok(!serialised.includes(form), `${label}: ${form} in serialised`);
+	}
+}
+
+/** Every property name at any depth under a node. */
+function names(node: unknown, out: string[] = []): string[] {
+	if (Array.isArray(node)) {
+		for (const item of node) names(item, out);
+	} else if (node !== null && typeof node === "object") {
+		for (const [name, inner] of Object.entries(node)) {
+			out.push(name);
+			names(inner, out);
+		}
+	}
+	return out;
+}
+
+// In an envelope, only `ok`, `data` and `error`, and `message` and `details`
+// inside `error`, keep their names. Every other name, at the top level, in
+// `error` and below, is scrubbed, so none of the key's spellings (the
+// lowercase-hex one included) may survive in any name, and each of those five
+// names has to come back when it went in.
+function assertEnvelopeNames(
+	input: Record<string, unknown> | undefined,
+	output: unknown,
+	key: string,
+): void {
+	if (input === undefined) return;
+	const encoded = encodeURIComponent(key);
+	const forms = [
+		key,
+		encoded,
+		JSON.stringify(key).slice(1, -1),
+		encoded.replace(/%[0-9A-F]{2}/g, (hex) => hex.toLowerCase()),
+	];
+	for (const name of names(output)) {
+		for (const form of forms) {
+			assert.ok(!name.includes(form), `envelope name ${name} holds ${form}`);
+		}
+	}
+	const out = output as Record<string, unknown>;
+	for (const kept of ["ok", "data", "error"]) {
+		if (Object.hasOwn(input, kept)) {
+			assert.ok(Object.hasOwn(out, kept), `envelope name ${kept} dropped`);
+		}
+	}
+	const error = input.error as Record<string, unknown> | undefined;
+	if (error !== undefined) {
+		const outError = out.error as Record<string, unknown>;
+		for (const kept of ["message", "details"]) {
+			if (Object.hasOwn(error, kept)) {
+				assert.ok(Object.hasOwn(outError, kept), `error name ${kept} dropped`);
+			}
+		}
 	}
 }
 
@@ -239,20 +323,30 @@ function checkResult(input: FuzzedDataProvider, key: string): void {
 	);
 	const result: Record<string, unknown> = { content: blocks };
 	if (input.consumeBoolean()) {
-		result.structuredContent = {
+		const envelope: Record<string, unknown> = {
 			ok: input.consumeBoolean(),
 			data: nested(input, key, 0),
-			// The names inside `error` are protocol names and stay as they are, so
-			// the planted key goes in their values.
-			...(input.consumeBoolean()
-				? {
-						error: {
-							code: nested(input, key, 0),
-							message: nested(input, key, 0),
-						},
-					}
-				: {}),
 		};
+		if (input.consumeBoolean()) {
+			// Only `message` and `details` keep their names inside `error`; any
+			// other name is an upstream's and is scrubbed, so one carrying the key
+			// goes in beside them.
+			const error: Record<string, unknown> = {
+				code: nested(input, key, 0),
+				message: nested(input, key, 0),
+			};
+			if (input.consumeBoolean()) error.details = nested(input, key, 0);
+			if (input.consumeBoolean()) {
+				setOwn(error, needleName(input, key), nested(input, key, 0));
+			}
+			envelope.error = error;
+		}
+		// Extra top-level names, which the envelope doesn't own, carrying the key.
+		const extras = input.consumeIntegralInRange(0, 3);
+		for (let i = 0; i < extras; i++) {
+			setOwn(envelope, needleName(input, key), nested(input, key, 0));
+		}
+		result.structuredContent = envelope;
 	}
 	if (input.consumeBoolean()) result._meta = nested(input, key, 0);
 	if (input.consumeBoolean()) result.isError = input.consumeBoolean();
@@ -284,6 +378,11 @@ function checkResult(input: FuzzedDataProvider, key: string): void {
 	});
 	assertClean("content", stripped, key, false);
 	assertClean("structuredContent", out.structuredContent, key);
+	assertEnvelopeNames(
+		result.structuredContent as Record<string, unknown> | undefined,
+		out.structuredContent,
+		key,
+	);
 	assertClean("_meta", out._meta, key, false);
 	assert.equal(out.isError, result.isError);
 	assert.equal(
