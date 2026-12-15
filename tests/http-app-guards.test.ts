@@ -382,6 +382,7 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 	it("writes no JSON-RPC client error once the response headers are already sent", async () => {
 		const abort = new AbortController();
 		let guardDecided: Promise<void> | undefined;
+		let pollFailure: unknown;
 		try {
 			await withInterceptedApp(
 				(req, res, app) => {
@@ -393,11 +394,18 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 						() => res.getHeader("allow") === "POST",
 						"the 405 branch to run",
 						abort.signal,
-					).then(() => {
-						if (!abort.signal.aborted) {
-							res.end();
-						}
-					});
+					).then(
+						() => {
+							if (!abort.signal.aborted) {
+								res.end();
+							}
+						},
+						(error: unknown) => {
+							// End the response so fetch fails now, not at the test timeout.
+							pollFailure = error;
+							res.destroy();
+						},
+					);
 				},
 				async (baseUrl) => {
 					const response = await fetch(`${baseUrl}/mcp`, {
@@ -413,6 +421,10 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 					);
 				},
 			);
+		} catch (error) {
+			// The poll times out before res.destroy() fails the fetch, so its error
+			// explains the failure better than the fetch error does.
+			throw pollFailure ?? error;
 		} finally {
 			// Stop the poll and wait for it, so no timer outlives the test.
 			abort.abort();
@@ -2098,6 +2110,7 @@ describe("MT26 http-app response and startup guards", {
 		const errors = mock.method(Logger, "error", () => {});
 		const abort = new AbortController();
 		let handlerRan: Promise<void> | undefined;
+		let pollFailure: unknown;
 		try {
 			await withInterceptedApp(
 				(req, res, app) => {
@@ -2115,12 +2128,19 @@ describe("MT26 http-app response and startup guards", {
 							),
 						"the error handler to run",
 						abort.signal,
-					).then(() => {
-						if (!abort.signal.aborted) {
-							res.statusCode = 418;
-							res.end("ended by the test");
-						}
-					});
+					).then(
+						() => {
+							if (!abort.signal.aborted) {
+								res.statusCode = 418;
+								res.end("ended by the test");
+							}
+						},
+						(error: unknown) => {
+							// End the response so fetch fails now, not at the test timeout.
+							pollFailure = error;
+							res.destroy();
+						},
+					);
 				},
 				async (baseUrl) => {
 					const response = await postInitialize(baseUrl);
@@ -2128,6 +2148,10 @@ describe("MT26 http-app response and startup guards", {
 					assert.equal(await response.text(), "ended by the test");
 				},
 			);
+		} catch (error) {
+			// The poll times out before res.destroy() fails the fetch, so its error
+			// explains the failure better than the fetch error does.
+			throw pollFailure ?? error;
 		} finally {
 			abort.abort();
 			await handlerRan;
