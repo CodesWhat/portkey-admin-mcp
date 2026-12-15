@@ -53,6 +53,9 @@ export function readOperatorApiKey(): string | undefined {
 	return key ? key : undefined;
 }
 
+/** How much of a request path a log line or error keeps. */
+const MAX_LOGGED_PATH_LENGTH = 512;
+
 const PRIVATE_BASE_URL_OVERRIDE_HINT =
 	"Set PORTKEY_ALLOW_PRIVATE_BASE_URL=true to allow self-hosted gateways on loopback or private networks.";
 const INSECURE_HTTP_OVERRIDE_HINT =
@@ -350,6 +353,20 @@ export class BaseService {
 		};
 	}
 
+	/**
+	 * The request path as it goes into a log line or an error. Some paths carry
+	 * an ID an upstream list response chose (migrate_prompt's next request, for
+	 * one), so a hostile upstream could put the key or a huge string in it. The
+	 * key is scrubbed first and the length capped after, so a cut can't leave
+	 * part of the key behind.
+	 */
+	private loggablePath(path: string): string {
+		const scrubbed = this.redactApiKey(path);
+		return scrubbed.length > MAX_LOGGED_PATH_LENGTH
+			? `${scrubbed.slice(0, MAX_LOGGED_PATH_LENGTH)}...`
+			: scrubbed;
+	}
+
 	private async executeRequest<T>(
 		method: HttpMethod,
 		path: string,
@@ -374,13 +391,14 @@ export class BaseService {
 		const url = this.buildUrl(path, options.params, options.baseUrl);
 		this.assertPathNotNormalised(options.baseUrl ?? this.baseUrl, path, url);
 		const startTime = Date.now();
+		const loggedPath = this.loggablePath(path);
 
 		// Log only the param keys, never the composed URL — query values can carry
 		// sensitive identifiers and should not land in debug logs.
 		Logger.debug("HTTP request started", {
 			requestId,
 			method,
-			path,
+			path: loggedPath,
 			metadata: {
 				paramKeys: options.params ? Object.keys(options.params) : [],
 			},
@@ -406,7 +424,7 @@ export class BaseService {
 				Logger.error("HTTP request failed", {
 					requestId,
 					method,
-					path,
+					path: loggedPath,
 					statusCode: response.status,
 					duration_ms,
 					error: apiError.message,
@@ -417,7 +435,7 @@ export class BaseService {
 			Logger.info("HTTP request completed", {
 				requestId,
 				method,
-				path,
+				path: loggedPath,
 				statusCode: response.status,
 				duration_ms,
 			});
@@ -433,7 +451,7 @@ export class BaseService {
 					// Never truncate: a partial JSON body is useless, so say what
 					// happened and how to get a smaller response or a bigger limit.
 					throw new Error(
-						`Portkey ${method} ${path} returned a response larger than ${maxBodyBytes} bytes (${MAX_UPSTREAM_BODY_BYTES_ENV}). Narrow the request with filters or a smaller page_size, or raise the limit.`,
+						`Portkey ${method} ${loggedPath} returned a response larger than ${maxBodyBytes} bytes (${MAX_UPSTREAM_BODY_BYTES_ENV}). Narrow the request with filters or a smaller page_size, or raise the limit.`,
 					);
 				}
 				throw error;
@@ -446,7 +464,7 @@ export class BaseService {
 				Logger.error("HTTP request error", {
 					requestId,
 					method,
-					path,
+					path: loggedPath,
 					duration_ms,
 					error: this.redactApiKey(
 						error instanceof Error ? error.message : String(error),

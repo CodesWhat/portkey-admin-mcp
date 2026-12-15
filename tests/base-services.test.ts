@@ -581,6 +581,41 @@ describe("BaseService guard mutants", () => {
 		};
 	}
 
+	it("keeps the key and an unbounded upstream-chosen ID out of the logged path", async () => {
+		const key = "caller+key/ABCD=EFGH~1234";
+		const svc = new TestBaseService(key, BASE_URL);
+		// migrate_prompt builds its next path from an ID an upstream list returned.
+		const hostileId = `${encodeURIComponent(key)}-${"z".repeat(5000)}`;
+		const path = `/prompts/${hostileId}`;
+		const { calls, restore } = captureLogs();
+		try {
+			enqueue({ ok: true });
+			await svc.read(path);
+			enqueue({ error: { message: "nope" } }, 404);
+			await assert.rejects(svc.read(path));
+		} finally {
+			restore();
+		}
+		const logged = [...calls.debug, ...calls.info, ...calls.error];
+		assert.equal(logged.length, 4);
+		for (const { extra } of logged) {
+			const loggedPath = String(extra.path);
+			assert.ok(!loggedPath.includes(key), loggedPath);
+			assert.ok(!loggedPath.includes(encodeURIComponent(key)), loggedPath);
+			assert.match(loggedPath, /^\/prompts\/\[REDACTED\]-z+\.\.\.$/);
+			assert.ok(loggedPath.length <= 512 + 3, "logged path not capped");
+		}
+		// An ordinary path is logged as it was.
+		const ordinary = captureLogs();
+		try {
+			enqueue({ ok: true });
+			await svc.read("/prompts/pp-abc123");
+		} finally {
+			ordinary.restore();
+		}
+		assert.equal(ordinary.calls.info[0]?.extra.path, "/prompts/pp-abc123");
+	});
+
 	it("accepts a hash fragment in the built path without refusing the request", async () => {
 		const svc = new TestBaseService("test-key", BASE_URL);
 		await svc.read("/things#frag");
