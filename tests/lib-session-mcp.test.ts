@@ -618,6 +618,14 @@ describe("PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE", () => {
 		);
 	});
 
+	it("does not fail closed when read-only and a domain alone leave no tools", () => {
+		// The tracing domain has no read-only tools. No name list is active, so
+		// the empty result is a domain/read-only choice, not a list typo.
+		setFilters({ domains: "tracing", readOnly: "true" });
+		assert.doesNotThrow(() => createMcpServer());
+		assert.doesNotThrow(() => logToolFilter());
+	});
+
 	it("adds the subset sentence to the instructions only when a list is active", async () => {
 		const instructions = async (): Promise<string | undefined> => {
 			const { client, close } = await connect({ toolDomains: ["prompts"] });
