@@ -76,6 +76,19 @@ export function findListPayload(
 }
 
 /**
+ * Copy of `payload` with `items` standing where the list is. Every other
+ * field, and the key order, stays as it was. The original is not touched.
+ */
+export function replaceListItems(
+	payload: unknown,
+	list: ListPayload,
+	items: unknown,
+): unknown {
+	if (list.field === undefined) return items;
+	return { ...(payload as Record<string, unknown>), [list.field]: items };
+}
+
+/**
  * Copy of `payload` whose list holds only its first `count` items. Every other
  * field, and the key order, stays as it was. The original is not touched.
  */
@@ -84,9 +97,62 @@ export function takeListItems(
 	list: ListPayload,
 	count: number,
 ): unknown {
-	const kept = list.items.slice(0, count);
-	if (list.field === undefined) return kept;
-	return { ...(payload as Record<string, unknown>), [list.field]: kept };
+	return replaceListItems(payload, list, list.items.slice(0, count));
+}
+
+/**
+ * Bytes a text block of `JSON.stringify(render(prefix))` takes on the wire for
+ * each count of leading items, counted the way the result cap counts a text
+ * block: the text itself plus the same text escaped as a JSON string. `render`
+ * returns the value to serialise with the list replaced by what it is handed.
+ *
+ * Serialising a candidate per count costs a full pass over the payload each
+ * time. This serialises each item once instead. The text of any prefix is the
+ * text around the list, then the first `count` item texts joined by commas, so
+ * its size is a running sum. The escaped size follows too: escaping a string is
+ * decided one character at a time, and every piece here is the output of
+ * JSON.stringify, which leaves no lone surrogate or raw control character for
+ * the escaping to treat differently across a boundary.
+ *
+ * Returns undefined when the text around the list can't be found exactly once,
+ * and the caller measures candidates one by one.
+ */
+export function prefixTextSizer(
+	items: readonly unknown[],
+	render: (list: unknown) => unknown,
+): ((count: number) => number) | undefined {
+	const marker = `__list_prefix_${Math.random().toString(36).slice(2)}__`;
+	const whole = JSON.stringify(render(marker));
+	if (typeof whole !== "string") return undefined;
+	const quoted = JSON.stringify(marker);
+	const at = whole.indexOf(quoted);
+	if (at === -1 || whole.lastIndexOf(quoted) !== at) return undefined;
+	const around = [whole.slice(0, at), whole.slice(at + quoted.length)];
+	// The list's own brackets, then what surrounds it, raw and escaped. The
+	// escaped form of a string is the escaped bytes of its characters between a
+	// pair of quotes.
+	let rawBase = 2;
+	let escapedBase = 2 + 2;
+	for (const piece of around) {
+		rawBase += Buffer.byteLength(piece);
+		escapedBase += Buffer.byteLength(JSON.stringify(piece)) - 2;
+	}
+	// Running totals including each item's trailing comma, which is one byte
+	// either way. The last item's comma is taken back off below.
+	const raw = new Float64Array(items.length + 1);
+	const escaped = new Float64Array(items.length + 1);
+	for (let index = 0; index < items.length; index += 1) {
+		const text = JSON.stringify(items[index]) ?? "null";
+		raw[index + 1] = (raw[index] as number) + Buffer.byteLength(text) + 1;
+		escaped[index + 1] =
+			(escaped[index] as number) +
+			(Buffer.byteLength(JSON.stringify(text)) - 2) +
+			1;
+	}
+	return (count) =>
+		rawBase +
+		escapedBase +
+		(count > 0 ? (raw[count] as number) + (escaped[count] as number) - 2 : 0);
 }
 
 /** Paging arguments for a follow-up call. */
