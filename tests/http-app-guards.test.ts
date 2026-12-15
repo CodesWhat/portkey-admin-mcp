@@ -358,6 +358,13 @@ function postWithHost(
 // - 123 `host.trim()` to `host` in normalizeAdvertisedHost: the only caller
 //   passes config.host, and getServerConfig has already trimmed MCP_HOST (and
 //   rejects a blank one), so trimming it again is a no-op.
+//
+// MT39 (full four-shard run 49597134219 on dev/0.16 at 5cb38c2) left 18 here:
+// the 17 above plus one more at 119, the whole condition in
+// normalizeBaseUrlPath set to false. It's equivalent for the same reason as
+// the other five there: the regex has already stripped every trailing slash,
+// so `trimmed` is never "/", and when it's "" returning `trimmed` is the same
+// as returning "".
 
 describe("http-app guard behavior", { concurrency: false }, () => {
 	it("treats a zero hop count as a numeric trust proxy setting", async () => {
