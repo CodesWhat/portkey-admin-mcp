@@ -14,6 +14,31 @@
 // TypeScript 7 no longer ships that API, so it throws. The rewrite only matters
 // for tsconfig files that extend or reference files outside the project, and ours
 // doesn't, so skipping it is safe. tsx still reads tsconfig.json from the sandbox.
+// Files to mutate, grouped into the shards the weekly workflow runs as separate
+// jobs. The full list takes well over the 150 minute job timeout in one run
+// (the core group alone is about 90 minutes, mcp-server.ts about 40 and
+// tools/index.ts about 90), so mutation.yml reads this object to build its
+// matrix. Order inside a group is kept; a plain `npm run test:mutation` still
+// mutates every shard's files.
+export const mutationShards = {
+	core: [
+		"src/lib/auth.ts",
+		"src/lib/security.ts",
+		"src/lib/http-app.ts",
+		"src/lib/credential-redaction.ts",
+		"src/lib/limits.ts",
+		"src/lib/request-path.ts",
+		"src/lib/path-segment.ts",
+		"src/services/base.service.ts",
+		"src/lib/redact-values.ts",
+		"src/lib/caller-key.ts",
+		"src/lib/base-url.ts",
+		"src/tools/discover.ts",
+	],
+	server: ["src/lib/mcp-server.ts"],
+	tools: ["src/tools/index.ts"],
+};
+
 export default {
 	tsconfigFile: "tsconfig.stryker-skip.json",
 	testRunner: "tap",
@@ -36,22 +61,7 @@ export default {
 			"./scripts/stryker-child-coverage.mjs",
 		],
 	},
-	mutate: [
-		"src/lib/auth.ts",
-		"src/lib/security.ts",
-		"src/lib/http-app.ts",
-		"src/lib/credential-redaction.ts",
-		"src/lib/limits.ts",
-		"src/lib/request-path.ts",
-		"src/lib/path-segment.ts",
-		"src/services/base.service.ts",
-		"src/lib/redact-values.ts",
-		"src/lib/caller-key.ts",
-		"src/lib/base-url.ts",
-		"src/tools/discover.ts",
-		"src/lib/mcp-server.ts",
-		"src/tools/index.ts",
-	],
+	mutate: Object.values(mutationShards).flat(),
 	// tests/http-server.test.ts runs src/server.ts in a child process. The child
 	// inherits the active mutant through the environment, so it can kill mutants.
 	// Coverage needed help: scripts/stryker-child-coverage.mjs reports what the
