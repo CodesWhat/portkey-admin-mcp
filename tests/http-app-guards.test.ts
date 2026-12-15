@@ -20,6 +20,7 @@ import {
 } from "./helpers/tls-cert.js";
 
 const AUTH_TOKEN = "http-app-guards-secret";
+const CALLER_KEY_HEADER = "x-portkey-api-key";
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
@@ -43,6 +44,7 @@ const MANAGED_ENV_KEYS = [
 	"MCP_TRUST_PROXY",
 	"PORT",
 	"PORTKEY_API_KEY",
+	"PORTKEY_CALLER_KEYS",
 	"PORTKEY_MAX_TOOL_RESULT_BYTES",
 	"PORTKEY_MAX_UPSTREAM_BODY_BYTES",
 	"PORTKEY_READ_ONLY",
@@ -266,8 +268,9 @@ type AppInterceptor = (
 async function withInterceptedApp(
 	intercept: AppInterceptor,
 	run: (baseUrl: string) => Promise<void>,
+	env: Record<string, string> = {},
 ): Promise<void> {
-	await withEnvironment({}, async () => {
+	await withEnvironment(env, async () => {
 		const runtime = createHttpAppRuntime();
 		const server = createHttpServer((req, res) =>
 			intercept(req, res, runtime.app as never),
@@ -313,6 +316,37 @@ function postWithHost(
 	});
 }
 
+// MT30 (Stryker run 49460719673 on dev/0.16) left 20 survivors in
+// src/lib/http-app.ts. The tests named "scrubs only a valid caller key",
+// "escapes double quotes", "doubled root slash" and the `[]` host case in
+// "advertises the configured host" kill the ones that can change behaviour.
+// These cannot. Line numbers are those of that run.
+//
+// - 119 (three mutants) in normalizeBaseUrlPath: `trimmed` has had every
+//   trailing slash stripped, so it is never "/", and when it is "" the other
+//   branch returns the same "". Both conditions and the "/" literal are dead.
+// - 158 and 160 (the condition, the block and the message): the guard for an
+//   empty hostname after the protocol check. The URL parser rejects an empty
+//   host for http and https, so `new URL` throws before it can be reached.
+//   Checked "http://", "https:///", "http://:80", "http://@/" and others.
+// - 187, 189, 196 and 579, the `[]` to `["Stryker was here"]` mutants: the
+//   list is only used to scrub values from an error message, so it differs
+//   only for a message that contains that sentinel. The 196 default is also
+//   never used, because both callers pass their own list.
+// - 659 `{ maxAge, includeSubDomains }` to `{}`: helmet's defaults are
+//   `max-age=31536000; includeSubDomains`, the same header.
+// - 696 the type check to true: Express only calls an error handler with a
+//   truthy value, and reading `.type` off a truthy non-object is undefined,
+//   the same as the guarded path.
+// - 797 `listener.closeIdleConnections()` removed: since Node 19
+//   `server.close()` closes idle connections itself, and the package needs
+//   Node 24. Timed a keep-alive connection closing with and without the
+//   call: no difference. A connection that is busy at that moment is not idle
+//   yet, so the call would not touch it either.
+// - 959 and 966 `!sigintHandler` and `!sigtermHandler` to true: both handlers
+//   are cleared in the same place `server` is, so they are always unset once
+//   startHttpServer gets past its `if (server)` check.
+
 describe("http-app guard behavior", { concurrency: false }, () => {
 	it("treats a zero hop count as a numeric trust proxy setting", async () => {
 		const expectations: Array<[string, boolean | number | string]> = [
@@ -349,6 +383,9 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 			["[::1]", "http://[::1]:32125/mcp"],
 			["0.0.0.0", "http://127.0.0.1:32125/mcp"],
 			["[::]", "http://127.0.0.1:32125/mcp"],
+			// Brackets around nothing leave an empty host, which the URL setter would
+			// ignore and leave as localhost.
+			["[]", "http://127.0.0.1:32125/mcp"],
 			// A lone bracket is not an IPv6 literal, so it must not be unwrapped.
 			["[::1", "http://localhost:32125/mcp"],
 			["::1]", "http://localhost:32125/mcp"],
@@ -1800,11 +1837,17 @@ function postInitialize(
 	});
 }
 
-/** Makes the security-header middleware throw `thrown` for this response. */
+/**
+ * Makes the security-header middleware throw `thrown` for this response. It
+ * throws once, so Express's own fallback error page, which sets the same
+ * header, can still answer if the app's error handler breaks.
+ */
 function throwFromSecurityHeaders(res: ServerResponse, thrown: unknown): void {
 	const originalSetHeader = res.setHeader.bind(res);
+	let thrownAlready = false;
 	res.setHeader = ((name: string, value: string | number | string[]) => {
-		if (name.toLowerCase() === "x-content-type-options") {
+		if (name.toLowerCase() === "x-content-type-options" && !thrownAlready) {
+			thrownAlready = true;
 			throw thrown;
 		}
 		return originalSetHeader(name, value);
@@ -2104,6 +2147,105 @@ describe("MT26 http-app response and startup guards", {
 				}
 			},
 		);
+	});
+
+	it("scrubs only a valid caller key from the error log of a failed /mcp request", async () => {
+		const key = "caller-key-0123456789abcdef";
+		const message = `middleware failed for ${key}`;
+		const cases: Array<{
+			name: string;
+			env: Record<string, string>;
+			header: string | undefined;
+			logged: string;
+		}> = [
+			{
+				name: "a valid key",
+				env: { PORTKEY_CALLER_KEYS: "true" },
+				header: key,
+				logged: "middleware failed for [REDACTED]",
+			},
+			// Nothing to scrub: the message is logged as it came.
+			{
+				name: "no key header",
+				env: { PORTKEY_CALLER_KEYS: "true" },
+				header: undefined,
+				logged: message,
+			},
+			{
+				name: "an invalid key",
+				env: { PORTKEY_CALLER_KEYS: "true" },
+				header: "short",
+				logged: message,
+			},
+			// The header means nothing while per-caller keys are off, so the value
+			// is not one of the server's secrets.
+			{
+				name: "a key header while per-caller keys are off",
+				env: {},
+				header: key,
+				logged: message,
+			},
+		];
+		for (const { name, env, header, logged } of cases) {
+			await withInterceptedApp(
+				(req, res, app) => {
+					throwFromSecurityHeaders(res, new Error(message));
+					app(req, res);
+				},
+				async (baseUrl) => {
+					const errors = mock.method(Logger, "error", () => {});
+					try {
+						await assertJsonRpcError(
+							await postInitialize(
+								baseUrl,
+								"",
+								mcpHeaders(
+									header === undefined ? {} : { [CALLER_KEY_HEADER]: header },
+								),
+							),
+							{
+								status: 500,
+								code: -32603,
+								message: "Internal server error (POST /mcp)",
+							},
+						);
+						const entry = errors.mock.calls.find(
+							(call) =>
+								call.arguments[0] === "MCP transport request handling failed",
+						);
+						assert.deepEqual(
+							entry?.arguments[1],
+							{ metadata: { context: "POST /mcp", error: logged } },
+							name,
+						);
+					} finally {
+						errors.mock.restore();
+					}
+				},
+				env,
+			);
+		}
+	});
+
+	it("escapes double quotes in the advertised address on the status page", async () => {
+		await withListeningApp(
+			{ ...NO_AUTH_ENV, MCP_HOST: 'a"b' },
+			async ({ baseUrl }) => {
+				const html = await (await fetch(`${baseUrl}/`)).text();
+				assert.ok(html.includes("a&quot;b"), html);
+				assert.ok(!html.includes('a"b'), "the host reached the page unescaped");
+			},
+		);
+	});
+
+	it("serves the status page for a doubled root slash", async () => {
+		// The route is the literal "/", which Express also matches with an extra
+		// slash. An empty route string would answer 404 here.
+		await withListeningApp(NO_AUTH_ENV, async ({ baseUrl }) => {
+			const response = await fetch(`${baseUrl}//`);
+			assert.equal(response.status, 200);
+			assert.match(await response.text(), /Portkey Admin MCP Server/);
+		});
 	});
 
 	it("writes no JSON-RPC internal error once the response headers are already sent", async () => {
