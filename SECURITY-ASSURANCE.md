@@ -118,9 +118,10 @@ set, so no caller falls back to the operator key. With `true` and an operator
 key set, a request without the header does fall back to the operator key, and
 startup logs a warning saying so. `required` is the isolating mode. The HTTP
 server honors the setting however it's started (the `portkey-admin-mcp-http`
-bin, `npm run start:http`, Docker or the Vercel handler), whether or not
-`MCP_TRANSPORT` is set; the stdio server ignores it and logs a warning when it's
-set. The server builds a Portkey service
+bin, `npm run start:http` or the Vercel handler), without needing
+`MCP_TRANSPORT=http`. The Docker image runs the stdio server unless
+`MCP_TRANSPORT=http` is set, and the stdio server ignores the setting and logs
+a warning when it's set. The server builds a Portkey service
 for that key for that request alone: it is never cached, never stored in the
 shared-service memo, and no module-level cache holds a key or a per-key
 response (the tool schema caches are keyed by tool name, and the health probe
