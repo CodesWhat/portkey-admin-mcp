@@ -5,6 +5,15 @@ import {
 	isInvalidPathSegment,
 } from "../src/lib/path-segment.js";
 
+// MT32 (Stryker run 49460719673 on dev/0.16) left 2 survivors in
+// src/lib/path-segment.ts, both on line 13, and neither can change behaviour.
+// Line numbers are those of that run.
+//
+// - 13 `value === "."` to false and `value === ".."` to false: decodeURIComponent
+//   never throws on "." or ".." and returns them unchanged, so whenever the raw
+//   value is a dot segment `decoded` already is one and the earlier operands
+//   return true. The raw comparisons only matter if decoding could fail on a
+//   dot segment, and it can't.
 describe("isDotPathSegment", () => {
 	it("is true for dots, however they are spelled", () => {
 		for (const value of [".", "..", "%2e", "%2E", "%2e%2e", ".%2E", "%2e."]) {

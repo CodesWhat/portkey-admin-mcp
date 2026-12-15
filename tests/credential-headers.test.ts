@@ -878,6 +878,95 @@ describe("redactLogHeaders depth cap", () => {
 	});
 });
 
+// MT32 (Stryker run 49460719673 on dev/0.16) left 5 survivors in
+// src/lib/credential-redaction.ts. All five are killable, and the tests in
+// "depth cap in arrays and under a header map" kill them. Line numbers are
+// those of that run (unchanged on dev/0.16 since: #348 was already in it).
+//
+// - 91 `depth >= MAX_REDACTION_DEPTH` to false or `>` (maskAllLeaves, arrays),
+//   and 92 `depth + 1` to `depth - 1`: the array collapses to the marker at the
+//   cap, not one level later or never.
+// - 95 `depth >= MAX_REDACTION_DEPTH` to false (maskAllLeaves, objects): same
+//   for an object.
+// - 544 `depth >= MAX_REDACTION_DEPTH` to false (redactLogNode, arrays): a log
+//   nested in arrays alone has no object to hit the cap on line 548, so only
+//   this line stops the walk.
+
+/** `depth` single-element arrays wrapped around a leaf, built without recursion. */
+function nestArray(depth: number, leaf: unknown): unknown {
+	let node = leaf;
+	for (let i = 0; i < depth; i++) node = [node];
+	return node;
+}
+
+/** How many `[0]` hops it takes to reach a non-array, and what is there. */
+function descendArray(root: unknown): { hops: number; end: unknown } {
+	let node = root;
+	let hops = 0;
+	while (Array.isArray(node)) {
+		node = node[0];
+		hops += 1;
+	}
+	return { hops, end: node };
+}
+
+describe("depth cap in arrays and under a header map", () => {
+	it("collapses an array in a redactLogHeaders log at the cap, with no object to stop it", () => {
+		const { hops, end } = descendArray(
+			redactLogHeaders(nestArray(200, "leaf")),
+		);
+
+		assert.equal(end, MASK);
+		assert.equal(hops, 64);
+	});
+
+	it("keeps the shape of an array log up to the cap", () => {
+		const { hops, end } = descendArray(redactLogHeaders(nestArray(60, "leaf")));
+
+		assert.equal(end, "leaf");
+		assert.equal(hops, 60);
+	});
+
+	it("collapses arrays under a headers key at the cap and masks the leaves above it", () => {
+		const out = redactCredentials({
+			headers: nestArray(200, "SECRET-HDR"),
+		}) as {
+			headers: unknown;
+		};
+
+		assert.ok(!JSON.stringify(out).includes("SECRET-HDR"));
+		const { hops, end } = descendArray(out.headers);
+		assert.equal(end, MASK);
+		assert.equal(hops, 63);
+	});
+
+	it("collapses objects under a headers key at the cap and masks the leaves above it", () => {
+		const out = redactCredentials({
+			headers: nest(200, "SECRET-HDR"),
+		}) as { headers: unknown };
+
+		assert.ok(!JSON.stringify(out).includes("SECRET-HDR"));
+		const { hops, end } = descend(out.headers);
+		assert.equal(end, MASK);
+		assert.equal(hops, 63);
+	});
+
+	it("keeps the shape of a header map nested below the cap", () => {
+		const arrays = redactCredentials({
+			custom_headers: nestArray(60, "SECRET-HDR"),
+		}) as { custom_headers: unknown };
+		const objects = redactCredentials({
+			custom_headers: nest(60, "SECRET-HDR"),
+		}) as { custom_headers: unknown };
+
+		assert.deepEqual(descendArray(arrays.custom_headers), {
+			hops: 60,
+			end: MASK,
+		});
+		assert.deepEqual(descend(objects.custom_headers), { hops: 60, end: MASK });
+	});
+});
+
 describe("redactLogHeaders on a header string that isn't JSON", () => {
 	it("masks a truncated request_headers or response_headers string whole", () => {
 		const log = {
