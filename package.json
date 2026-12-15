@@ -32,6 +32,7 @@
 		"verify:generated": "node scripts/verify-generated.mjs",
 		"build:mcpb": "node scripts/build-mcpb.mjs",
 		"validate:mcpb": "mcpb validate mcpb/manifest.json",
+		"smoke:mcpb": "node scripts/smoke-mcpb.mjs",
 		"knip": "knip",
 		"ci": "npm run quality && npm run lint && npm run knip && npm run typecheck && npm run typecheck:tests && npm run test:coverage && npm run build && npm run verify:tool-quality && npm run test:e2e && npm run verify:readme-tools && npm run verify:generated",
 		"start:http": "node build/server.js",
