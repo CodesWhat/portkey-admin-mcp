@@ -188,10 +188,13 @@ function safeStringify(value: unknown): string | undefined {
 
 // `scheme://user:pass@host` anywhere in a string: the userinfo is everything
 // between the `//` and the last `@` before the first `/`, `?`, `#`, whitespace,
-// quote or angle bracket. The lookbehind keeps a start from landing inside a
-// run of scheme characters, so a long run can't make the scan quadratic. An `@`
-// in a path or query, and a bare `user@host` with no scheme, don't match.
-const URL_USERINFO = /(?<![a-z\d+.-])([a-z][a-z\d+.-]*:\/\/)[^\s/?#<>"']*@/gi;
+// quote or angle bracket. An `@` in a path or query, and a bare `user@host`
+// with no scheme, don't match.
+const URL_AUTHORITY_END = /[\s/?#<>"']/;
+const SCHEME_CHAR = /[a-z\d+.-]/i;
+const SCHEME_START = /[a-z]/i;
+// The longest scheme the walk back from `://` will look at.
+const MAX_SCHEME_LENGTH = 32;
 // A custom_host is a URL by contract, so a missing scheme (`user:pass@host`) or
 // a bare `//` still counts.
 const CUSTOM_HOST_USERINFO = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?[^/?#\s]*@/i;
@@ -202,10 +205,42 @@ const CUSTOM_HOST_USERINFO = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?[^/?#\s]*@/i;
  * was.
  */
 function maskUrlUserinfo(value: string): string {
-	return value.replace(
-		URL_USERINFO,
-		(_match, prefix: string) => `${prefix}${REDACTED}@`,
-	);
+	let out = "";
+	let copied = 0;
+	let from = 0;
+	for (;;) {
+		const sep = value.indexOf("://", from);
+		if (sep === -1) break;
+		from = sep + 3;
+		// Walk back over at most MAX_SCHEME_LENGTH scheme characters to the
+		// earliest letter, which starts the longest valid scheme. A digit glued
+		// in front of it (`2https://`) is not part of the scheme. The walk is
+		// bounded, so the whole scan stays linear.
+		let start = sep;
+		while (
+			sep - start < MAX_SCHEME_LENGTH &&
+			start > copied &&
+			SCHEME_CHAR.test(value.charAt(start - 1))
+		) {
+			start--;
+		}
+		while (start < sep && !SCHEME_START.test(value.charAt(start))) start++;
+		if (start === sep) continue;
+		let end = from;
+		while (end < value.length && !URL_AUTHORITY_END.test(value.charAt(end))) {
+			end++;
+		}
+		const at = value.slice(from, end).lastIndexOf("@");
+		if (at === -1) continue;
+		out += `${value.slice(copied, from)}${REDACTED}@`;
+		copied = from + at + 1;
+		// Resume right after the masked `@`, not at `end`: a `,` or `;` doesn't end
+		// the authority, so a second URL can start inside this run
+		// (`http://a:b@c,http://d:e@f`). The run holds no `/`, so the next `://` is
+		// at or past its end and no character is scanned twice.
+		from = copied;
+	}
+	return copied === 0 ? value : out + value.slice(copied);
 }
 
 function maskCustomHostUserinfo(value: string): string {
@@ -215,16 +250,29 @@ function maskCustomHostUserinfo(value: string): string {
 	);
 }
 
-/** `custom_host` and `customHost`, the Portkey config field for a provider URL. */
+/**
+ * `custom_host` and `customHost`, the Portkey config field for a provider URL,
+ * and a plain `host`. Both get the scheme-less userinfo rule, which leaves a
+ * host with no `@` as it was.
+ */
 function isCustomHostKey(key: string): boolean {
-	return normalizeKey(key) === "customhost";
+	const normalized = normalizeKey(key);
+	return normalized === "customhost" || normalized === "host";
 }
 
-const URL_FIELD_KEYS = new Set(["baseurl", "webhookurl", "url", "endpoint"]);
-
-/** Keys whose string value is a URL that can carry userinfo. */
+/**
+ * Keys whose string value is a URL that can carry userinfo: `url`, `uri`,
+ * `endpoint`, `host`, or any key ending in `url`, `uri` or `endpoint`
+ * (`server_url`, `callbackUrl`, `redirect_uri`, `upstream_endpoint`), whatever
+ * the case or separators.
+ */
 function isUrlFieldKey(key: string): boolean {
-	return URL_FIELD_KEYS.has(normalizeKey(key));
+	const normalized = normalizeKey(key);
+	return (
+		normalized.endsWith("url") ||
+		normalized.endsWith("uri") ||
+		normalized.endsWith("endpoint")
+	);
 }
 
 /**
@@ -356,20 +404,29 @@ function redactPortkeyConfigValue(value: unknown): unknown {
 	return redacted === safeStringify(parsed) ? value : redacted;
 }
 
-/** The value of one header, masked when its name says it is a credential. */
-function redactHeaderValue(name: string, value: unknown): unknown {
+/**
+ * The value of one header, masked when its name says it is a credential.
+ * `depth` is how deep the value sits in the structure being redacted, so the
+ * depth cap counts the levels above it.
+ */
+function redactHeaderValue(
+	name: string,
+	value: unknown,
+	depth: number,
+): unknown {
 	if (isCredentialHeaderName(name)) return REDACTED;
 	if (isPortkeyConfigHeaderName(name)) return redactPortkeyConfigValue(value);
 	if (typeof value === "string") return maskUrlUserinfo(value);
 	if (Array.isArray(value)) {
 		// A repeated header arrives as an array of values. An item that isn't a
 		// string goes through the same depth-capped walk as an object value.
-		const masked = value.map((item) => maskHeaderObject(item, 1));
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		const masked = value.map((item) => maskHeaderObject(item, depth + 1));
 		return masked.every((item, index) => item === value[index])
 			? value
 			: masked;
 	}
-	if (value && typeof value === "object") return maskHeaderObject(value);
+	if (value && typeof value === "object") return maskHeaderObject(value, depth);
 	return value;
 }
 
@@ -378,14 +435,16 @@ function redactHeaderValue(name: string, value: unknown): unknown {
  * `{ key, value }` object, with either key capitalised (`{ Name, Value }`).
  * Anything else comes back as it was.
  */
-function redactHeaderListEntry(entry: unknown): unknown {
+function redactHeaderListEntry(entry: unknown, depth: number): unknown {
 	if (Array.isArray(entry)) {
 		const [name, ...values] = entry as unknown[];
 		if (typeof name !== "string" || values.length === 0) return entry;
 		if (isCredentialHeaderName(name)) {
 			return [name, ...values.map(() => REDACTED)];
 		}
-		const redacted = values.map((value) => redactHeaderValue(name, value));
+		const redacted = values.map((value) =>
+			redactHeaderValue(name, value, depth + 1),
+		);
 		return redacted.every((value, index) => value === values[index])
 			? entry
 			: [name, ...redacted];
@@ -397,13 +456,16 @@ function redactHeaderListEntry(entry: unknown): unknown {
 		.map((key) => entry[key])
 		.find((candidate) => typeof candidate === "string");
 	if (typeof name !== "string") return entry;
-	const value = redactHeaderValue(name, entry[valueKey]);
+	const value = redactHeaderValue(name, entry[valueKey], depth + 1);
 	return value === entry[valueKey] ? entry : { ...entry, [valueKey]: value };
 }
 
-function redactHeaderStructure(headers: unknown): unknown {
+/** `depth` is how deep the header collection itself sits. */
+function redactHeaderStructure(headers: unknown, depth: number): unknown {
 	if (Array.isArray(headers)) {
-		const redacted = headers.map(redactHeaderListEntry);
+		const redacted = headers.map((entry) =>
+			redactHeaderListEntry(entry, depth + 1),
+		);
 		return redacted.every((item, index) => item === headers[index])
 			? headers
 			: redacted;
@@ -412,7 +474,7 @@ function redactHeaderStructure(headers: unknown): unknown {
 	return Object.fromEntries(
 		Object.entries(headers).map(([name, value]) => [
 			name,
-			redactHeaderValue(name, value),
+			redactHeaderValue(name, value, depth + 1),
 		]),
 	);
 }
@@ -430,7 +492,12 @@ function redactHeaderStructure(headers: unknown): unknown {
  * mask). Any other shape comes back unchanged.
  */
 export function redactCredentialHeaders(headers: unknown): unknown {
-	if (typeof headers !== "string") return redactHeaderStructure(headers);
+	return redactCredentialHeadersAt(headers, 0);
+}
+
+/** `redactCredentialHeaders` for a collection `depth` levels down a larger walk. */
+function redactCredentialHeadersAt(headers: unknown, depth: number): unknown {
+	if (typeof headers !== "string") return redactHeaderStructure(headers, depth);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(headers);
@@ -438,7 +505,7 @@ export function redactCredentialHeaders(headers: unknown): unknown {
 		return headers;
 	}
 	if (!Array.isArray(parsed) && !isPlainObject(parsed)) return headers;
-	const redacted = safeStringify(redactHeaderStructure(parsed));
+	const redacted = safeStringify(redactHeaderStructure(parsed, depth));
 	const original = safeStringify(parsed);
 	// Too deep to serialise, so too deep to vouch for.
 	if (redacted === undefined || original === undefined) return REDACTED;
@@ -484,10 +551,10 @@ function redactLogNode(node: unknown, depth: number): unknown {
 			if (key === "body") return [key, value];
 			if (isLogHeaderMapKey(key)) {
 				if (typeof value === "string") {
-					return [key, redactAuditRequestHeaders(value)];
+					return [key, redactAuditHeadersAt(value, depth + 1)];
 				}
 				if (Array.isArray(value) || isPlainObject(value)) {
-					return [key, redactCredentialHeaders(value)];
+					return [key, redactCredentialHeadersAt(value, depth + 1)];
 				}
 			}
 			return [key, redactLogNode(value, depth + 1)];
@@ -505,6 +572,10 @@ function redactLogNode(node: unknown, depth: number): unknown {
  * arrives already parsed are handled as is.
  */
 export function redactAuditRequestHeaders(raw: unknown): unknown {
+	return redactAuditHeadersAt(raw, 0);
+}
+
+function redactAuditHeadersAt(raw: unknown, depth: number): unknown {
 	if (typeof raw === "string" && raw !== "") {
 		try {
 			JSON.parse(raw);
@@ -512,7 +583,7 @@ export function redactAuditRequestHeaders(raw: unknown): unknown {
 			return REDACTED;
 		}
 	}
-	return redactCredentialHeaders(raw);
+	return redactCredentialHeadersAt(raw, depth);
 }
 
 /**

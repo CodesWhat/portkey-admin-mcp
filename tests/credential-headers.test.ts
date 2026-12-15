@@ -1095,6 +1095,71 @@ describe("userinfo in embedded URLs and URL fields", () => {
 		assert.deepEqual(redactCredentialHeaders(headers), headers);
 	});
 
+	it("masks userinfo under any URL-named key", () => {
+		const input = {
+			server_url: "https://u:p@h/v1",
+			callbackUrl: "https://u:p@h/cb",
+			redirect_uri: "https://u:p@h/r",
+			redirectUri: "https://u:p@h/r",
+			uri: "https://u:p@h/r",
+			upstream_endpoint: "https://u:p@h/e",
+			apiEndpoint: "https://u:p@h/e",
+			SERVER_URL: "https://u:p@h/v1",
+			host: "https://u:p@h:8080",
+			nested: { list: [{ proxy_url: "see https://u:p@h/x" }] },
+		};
+		const out = redactCredentials(input) as Record<string, unknown>;
+		assert.ok(!JSON.stringify(out).includes("u:p"));
+		assert.equal(out.server_url, `https://${MASK}@h/v1`);
+		assert.equal(out.callbackUrl, `https://${MASK}@h/cb`);
+		assert.equal(out.redirect_uri, `https://${MASK}@h/r`);
+		assert.equal(out.host, `https://${MASK}@h:8080`);
+	});
+
+	it("leaves a plain host and other non-URL keys alone", () => {
+		const input = {
+			host: "api.example.com:8080",
+			hostname: "https://u:p@h/x",
+			note: "https://u:p@h/x",
+			server_url: "https://h/v1",
+			redirect_uri: "https://h/r?e=a@b",
+		};
+		assert.deepEqual(redactCredentials(input), input);
+	});
+
+	it("masks a second URL that starts inside the first one's authority run", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({
+				"x-n": "http://a:b@c,http://d:e@f",
+				"x-m": "x://u@h;x://v@h",
+			}),
+			{
+				"x-n": `http://${MASK}@c,http://${MASK}@f`,
+				"x-m": `x://${MASK}@h;x://${MASK}@h`,
+			},
+		);
+	});
+
+	it("masks userinfo in a scheme glued to a digit", () => {
+		assert.deepEqual(redactCredentialHeaders({ "x-n": "2https://u:p@h/x" }), {
+			"x-n": `2https://${MASK}@h/x`,
+		});
+		assert.deepEqual(
+			redactCredentialHeaders({ "x-n": "go 9ftp://z@h/ and a2b://q:r@h/" }),
+			{ "x-n": `go 9ftp://${MASK}@h/ and a2b://${MASK}@h/` },
+		);
+	});
+
+	it("handles long runs of digits, colons and bare schemes in linear time", () => {
+		for (const unit of ["a2", "a://", "2://", ":"]) {
+			const run = unit.repeat(200_000 / unit.length);
+			const started = Date.now();
+			redactCredentialHeaders({ "x-n": run });
+			const elapsed = Date.now() - started;
+			assert.ok(elapsed < 200, `${unit} took ${elapsed}ms`);
+		}
+	});
+
 	it("handles a long run of scheme-like text in linear time", () => {
 		const nasty = `${"a".repeat(200_000)} ${"http://".repeat(20_000)}`;
 		const started = Date.now();
@@ -1118,6 +1183,26 @@ describe("object values under a non-credential header", () => {
 			redactCredentialHeaders({ "x-custom": { u: "see https://a:b@h/x" } }),
 			{ "x-custom": { u: `see https://${MASK}@h/x` } },
 		);
+	});
+
+	it("counts the depth of the enclosing log toward the cap on a header object", () => {
+		const log = nest(40, {
+			headers: {
+				"x-custom": nest(40, "https://u:p@h/"),
+				"x-multi": [nest(40, "https://u:p@h/")],
+			},
+		});
+		const out = redactLogHeaders(log);
+		const json = JSON.stringify(out);
+		assert.ok(!json.includes("u:p"));
+		const holder = descend(out).end as {
+			headers: Record<string, unknown>;
+		};
+		const custom = descend(holder.headers["x-custom"]);
+		assert.equal(custom.end, MASK);
+		assert.ok(40 + custom.hops < 66, `walked ${40 + custom.hops} levels`);
+		const multi = descend((holder.headers["x-multi"] as unknown[])[0]);
+		assert.equal(multi.end, MASK);
 	});
 
 	it("masks userinfo in objects and nested arrays inside a repeated header", () => {
