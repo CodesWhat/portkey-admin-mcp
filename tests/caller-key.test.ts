@@ -1502,6 +1502,38 @@ describe("redaction of tool results", { concurrency: false }, () => {
 		assert.deepEqual(scrubbed.structuredContent, build("has [REDACTED]"));
 	});
 
+	it("scrubs structuredContent that isn't a record envelope, and rebuilds the text from it", () => {
+		const secret = "shape-key-0123456789";
+		const arrayResult = redactResultValues(
+			{
+				content: [{ type: "text", text: "unused" }],
+				structuredContent: [secret, { error: secret }] as never,
+			},
+			[secret],
+		);
+		assert.deepEqual(arrayResult.structuredContent, [
+			"[REDACTED]",
+			{ error: "[REDACTED]" },
+		]);
+		assert.equal(
+			(arrayResult.content[0] as { text: string }).text,
+			JSON.stringify(["[REDACTED]", { error: "[REDACTED]" }]),
+		);
+
+		const stringResult = redactResultValues(
+			{
+				content: [{ type: "text", text: "unused" }],
+				structuredContent: `raw ${secret}` as never,
+			},
+			[secret],
+		);
+		assert.equal(stringResult.structuredContent as unknown, "raw [REDACTED]");
+		assert.equal(
+			(stringResult.content[0] as { text: string }).text,
+			JSON.stringify("raw [REDACTED]"),
+		);
+	});
+
 	it("keeps colliding scrubbed keys apart with a numbered suffix", async () => {
 		const first = "first-secret-key-0001";
 		const second = "second-secret-key-02";
