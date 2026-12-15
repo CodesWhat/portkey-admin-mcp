@@ -35,8 +35,10 @@ import { BaseService } from "../src/services/base.service.js";
 //   - The result is exactly what an independent model of the documented rules
 //     gives: the error, then data, then the top level is searched for the
 //     fields (so `"error": false` stops the search and `"error": null` does
-//     not); only strings count; errorCode wins over code; an empty message
-//     falls back to "HTTP error! status: N" with the code in brackets; a
+//     not); only strings count; a non-empty string error is the message unless
+//     the top level has a message, and is searched at the top level, so a
+//     string detail is the message when neither is set; errorCode wins over
+//     code; an empty message falls back to "HTTP error! status: N" with the code in brackets; a
 //     finite top-level status_code wins over the HTTP status; a body over the
 //     limit, a body that is not JSON and a body that cannot be read each give
 //     the HTTP status and a fixed message that never carries a byte of the
@@ -456,7 +458,8 @@ function fromText(status: number, text: string): PortkeyApiError {
 		return generic(status);
 	}
 	const top = isRecord(parsed) ? parsed : {};
-	const scope = top.error ?? top.data ?? top;
+	const errorText = str(top.error);
+	const scope = errorText ? top : (top.error ?? top.data ?? top);
 	const err = isRecord(scope) ? scope : {};
 	const code = str(err.errorCode) ?? str(err.code);
 	const reported = top.status_code;
@@ -467,6 +470,8 @@ function fromText(status: number, text: string): PortkeyApiError {
 				: status,
 		message:
 			str(err.message) ||
+			errorText ||
+			str(err.detail) ||
 			`HTTP error! status: ${status}${code ? ` (${code})` : ""}`,
 		slug: str(err.slug),
 		code,

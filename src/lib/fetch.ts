@@ -158,6 +158,7 @@ export interface PortkeyApiError {
 
 interface ErrorFields {
 	message?: string;
+	detail?: string;
 	slug?: string;
 	code?: string;
 	errorCode?: string;
@@ -166,7 +167,7 @@ interface ErrorFields {
 
 interface ErrorBody extends ErrorFields {
 	status_code?: number;
-	error?: ErrorFields;
+	error?: ErrorFields | string;
 	data?: ErrorFields;
 }
 
@@ -184,6 +185,13 @@ function asString(value: unknown): string | undefined {
  * Parse error response from Portkey API, preserving the full error structure.
  * Portkey returns errors as: { status_code, error: { message, slug, code, type }, success: false }
  * or sometimes: { message, ... } at the top level.
+ *
+ * Some endpoints send the error as a plain string, { error: "Invalid workspace" },
+ * and FastAPI-style ones send { detail: "..." }. The message is the first
+ * non-empty string of, in order: `message`, a string `error`, `detail`. A
+ * non-empty string `error` is not an object to search, so the other fields are
+ * read from the top level, which makes a top-level `message` win over it. An
+ * empty string `error` still ends the search and gives the generic message.
  */
 export async function parseErrorResponse(
 	response: Response,
@@ -194,7 +202,10 @@ export async function parseErrorResponse(
 		const body = asRecord(parsed) as ErrorBody;
 		// Portkey wraps errors in `error`, `data`, or top-level depending on endpoint.
 		// Upstream bodies are untrusted, so anything not of the documented type is dropped.
-		const err = asRecord(body.error ?? body.data ?? body) as ErrorFields;
+		const errorText = asString(body.error) || undefined;
+		const err = asRecord(
+			errorText === undefined ? (body.error ?? body.data ?? body) : body,
+		) as ErrorFields;
 		const errorCode = asString(err.errorCode);
 		const code = errorCode ?? asString(err.code);
 		const statusCode = body.status_code;
@@ -205,6 +216,8 @@ export async function parseErrorResponse(
 					: response.status,
 			message:
 				asString(err.message) ||
+				errorText ||
+				asString(err.detail) ||
 				`HTTP error! status: ${response.status}${code ? ` (${code})` : ""}`,
 			slug: asString(err.slug),
 			code,
