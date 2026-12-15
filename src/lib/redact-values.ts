@@ -15,27 +15,76 @@ import { isRecord } from "./type-guards.js";
 
 export const REDACTED_VALUE = "[REDACTED]";
 
-export function redactStringValues(
-	text: string,
-	values: readonly string[],
-): string {
-	let redacted = text;
+/**
+ * Every spelling to remove, in the order they are removed: for each value, its
+ * JSON-escaped spelling, its percent-encoded spelling, then the value itself.
+ * Built once per redaction call so a walk over a large result doesn't rebuild
+ * them for every string and property name.
+ */
+type Needles = readonly string[];
+
+function prepareNeedles(values: readonly string[]): Needles {
+	const needles: string[] = [];
 	for (const value of values) {
 		// The JSON-escaped spelling first: the envelope text is JSON inside a
 		// string, so a value holding a quote or backslash appears escaped there.
 		const escaped = JSON.stringify(value).slice(1, -1);
 		if (escaped !== value) {
-			redacted = redacted.split(escaped).join(REDACTED_VALUE);
+			needles.push(escaped);
 		}
 		// The percent-encoded spelling, as an upstream echoes it back in a URL or
 		// a query string.
 		const encoded = encodeURIComponent(value);
 		if (encoded !== value) {
-			redacted = redacted.split(encoded).join(REDACTED_VALUE);
+			needles.push(encoded);
 		}
-		redacted = redacted.split(value).join(REDACTED_VALUE);
+		needles.push(value);
+	}
+	return needles;
+}
+
+/**
+ * Remove each needle in order. A needle the text doesn't contain costs a scan
+ * and no allocation, so a string with nothing to scrub comes back as it was.
+ * The check runs against the text as it stands, because an earlier removal
+ * can leave behind text that a later needle matches.
+ */
+function scrubText(text: string, needles: Needles): string {
+	let redacted = text;
+	for (const needle of needles) {
+		if (redacted.includes(needle)) {
+			redacted = redacted.split(needle).join(REDACTED_VALUE);
+		}
 	}
 	return redacted;
+}
+
+export function redactStringValues(
+	text: string,
+	values: readonly string[],
+): string {
+	return scrubText(text, prepareNeedles(values));
+}
+
+/**
+ * Set an own data property the way Object.fromEntries does, so a `__proto__`
+ * key lands as a key instead of reaching the prototype setter.
+ */
+function setOwn(
+	target: Record<string, unknown>,
+	name: string,
+	value: unknown,
+): void {
+	if (name === "__proto__") {
+		Object.defineProperty(target, name, {
+			value,
+			writable: true,
+			enumerable: true,
+			configurable: true,
+		});
+	} else {
+		target[name] = value;
+	}
 }
 
 /**
@@ -46,32 +95,47 @@ export function redactStringValues(
  */
 function scrubRecord(
 	record: Record<string, unknown>,
-	values: readonly string[],
+	needles: Needles,
 	depth: number,
 ): Record<string, unknown> {
-	const entries = Object.entries(record);
-	const scrubbedNames = entries.map(([name]) =>
-		redactStringValues(name, values),
-	);
-	const taken = new Set<string>();
-	entries.forEach(([name], index) => {
-		if (scrubbedNames[index] === name) {
-			taken.add(name);
+	const names = Object.keys(record);
+	// Only built once a name actually changes; most records have nothing to
+	// scrub in their names.
+	let scrubbedNames: string[] | undefined;
+	for (let index = 0; index < names.length; index += 1) {
+		const name = names[index] as string;
+		const scrubbed = scrubText(name, needles);
+		if (scrubbed !== name) {
+			scrubbedNames ??= names.slice();
+			scrubbedNames[index] = scrubbed;
 		}
-	});
-	return Object.fromEntries(
-		entries.map(([name, inner], index) => {
-			let scrubbed = scrubbedNames[index] as string;
-			if (scrubbed !== name) {
-				const base = scrubbed;
-				for (let suffix = 2; taken.has(scrubbed); suffix += 1) {
-					scrubbed = `${base}#${suffix}`;
-				}
-				taken.add(scrubbed);
+	}
+	const result: Record<string, unknown> = {};
+	if (scrubbedNames === undefined) {
+		for (const name of names) {
+			setOwn(result, name, scrubNode(record[name], needles, depth + 1));
+		}
+		return result;
+	}
+	const taken = new Set<string>();
+	for (let index = 0; index < names.length; index += 1) {
+		if (scrubbedNames[index] === names[index]) {
+			taken.add(names[index] as string);
+		}
+	}
+	for (let index = 0; index < names.length; index += 1) {
+		const name = names[index] as string;
+		let scrubbed = scrubbedNames[index] as string;
+		if (scrubbed !== name) {
+			const base = scrubbed;
+			for (let suffix = 2; taken.has(scrubbed); suffix += 1) {
+				scrubbed = `${base}#${suffix}`;
 			}
-			return [scrubbed, scrubPayload(inner, values, depth + 1)];
-		}),
-	);
+			taken.add(scrubbed);
+		}
+		setOwn(result, scrubbed, scrubNode(record[name], needles, depth + 1));
+	}
+	return result;
 }
 
 /**
@@ -81,6 +145,22 @@ function scrubRecord(
  * real tool result and far short of the stack.
  */
 const MAX_PAYLOAD_DEPTH = 64;
+
+function scrubNode(node: unknown, needles: Needles, depth: number): unknown {
+	if (typeof node === "string") {
+		return scrubText(node, needles);
+	}
+	if (!Array.isArray(node) && !isRecord(node)) {
+		return node;
+	}
+	if (depth >= MAX_PAYLOAD_DEPTH) {
+		return REDACTED_VALUE;
+	}
+	if (Array.isArray(node)) {
+		return node.map((item) => scrubNode(item, needles, depth + 1));
+	}
+	return scrubRecord(node as Record<string, unknown>, needles, depth);
+}
 
 /**
  * Scrub every string in a payload, property names included. Past
@@ -92,28 +172,16 @@ export function scrubPayload(
 	values: readonly string[],
 	depth = 0,
 ): unknown {
-	if (typeof node === "string") {
-		return redactStringValues(node, values);
-	}
-	if (!Array.isArray(node) && !isRecord(node)) {
-		return node;
-	}
-	if (depth >= MAX_PAYLOAD_DEPTH) {
-		return REDACTED_VALUE;
-	}
-	if (Array.isArray(node)) {
-		return node.map((item) => scrubPayload(item, values, depth + 1));
-	}
-	return scrubRecord(node as Record<string, unknown>, values, depth);
+	return scrubNode(node, prepareNeedles(values), depth);
 }
 
 /**
  * Scrub the standard envelope's contents and leave its own field names alone:
  * `ok`, `data` and `error` stay where they are, as do the fields of `error`.
  */
-function scrubEnvelope(envelope: unknown, values: readonly string[]): unknown {
+function scrubEnvelope(envelope: unknown, needles: Needles): unknown {
 	if (!isRecord(envelope) || Array.isArray(envelope)) {
-		return scrubPayload(envelope, values);
+		return scrubNode(envelope, needles, 0);
 	}
 	return Object.fromEntries(
 		Object.entries(envelope).map(([key, inner]) => [
@@ -122,10 +190,10 @@ function scrubEnvelope(envelope: unknown, values: readonly string[]): unknown {
 				? Object.fromEntries(
 						Object.entries(inner).map(([field, detail]) => [
 							field,
-							scrubPayload(detail, values),
+							scrubNode(detail, needles, 0),
 						]),
 					)
-				: scrubPayload(inner, values),
+				: scrubNode(inner, needles, 0),
 		]),
 	);
 }
@@ -142,12 +210,12 @@ const BINARY_FIELDS: ReadonlySet<string> = new Set(["data", "blob"]);
  */
 function scrubStrings(
 	node: unknown,
-	values: readonly string[],
+	needles: Needles,
 	skipBinary: boolean,
 	depth = 0,
 ): unknown {
 	if (typeof node === "string") {
-		return redactStringValues(node, values);
+		return scrubText(node, needles);
 	}
 	if (!Array.isArray(node) && !isRecord(node)) {
 		return node;
@@ -157,24 +225,28 @@ function scrubStrings(
 	}
 	if (Array.isArray(node)) {
 		return node.map((item) =>
-			scrubStrings(item, values, skipBinary, depth + 1),
+			scrubStrings(item, needles, skipBinary, depth + 1),
 		);
 	}
-	return Object.fromEntries(
-		Object.entries(node).map(([name, inner]) => [
+	const result: Record<string, unknown> = {};
+	for (const name of Object.keys(node)) {
+		const inner = (node as Record<string, unknown>)[name];
+		setOwn(
+			result,
 			name,
 			skipBinary && BINARY_FIELDS.has(name) && typeof inner === "string"
 				? inner
 				: scrubStrings(
 						inner,
-						values,
+						needles,
 						// A block's own `_meta` is free-form, so a `data` string in it is
 						// text like any other.
 						name === "_meta" ? false : skipBinary,
 						depth + 1,
 					),
-		]),
-	);
+		);
+	}
+	return result;
 }
 
 /**
@@ -184,10 +256,10 @@ function scrubStrings(
  */
 function scrubBlockFields<T extends { type: string }>(
 	block: T,
-	values: readonly string[],
+	needles: Needles,
 ): T {
 	const { type, ...rest } = block;
-	return { type, ...(scrubStrings(rest, values, true) as object) } as T;
+	return { type, ...(scrubStrings(rest, needles, true) as object) } as T;
 }
 
 /**
@@ -202,19 +274,20 @@ export function redactResultValues(
 ): CallToolResult {
 	if (values.length === 0) return result;
 
+	const needles = prepareNeedles(values);
 	const structured =
 		result.structuredContent === undefined
 			? undefined
-			: scrubEnvelope(result.structuredContent, values);
+			: scrubEnvelope(result.structuredContent, needles);
 	const rebuildText = structured !== undefined && result.content.length === 1;
 	const content = result.content.map((item) => {
-		const scrubbed = scrubBlockFields(item, values);
+		const scrubbed = scrubBlockFields(item, needles);
 		return item.type === "text"
 			? {
 					...scrubbed,
 					text: rebuildText
 						? JSON.stringify(structured)
-						: redactStringValues(item.text, values),
+						: scrubText(item.text, needles),
 				}
 			: scrubbed;
 	}) as CallToolResult["content"];
@@ -225,7 +298,7 @@ export function redactResultValues(
 		...(result._meta === undefined
 			? {}
 			: {
-					_meta: scrubStrings(result._meta, values, false) as NonNullable<
+					_meta: scrubStrings(result._meta, needles, false) as NonNullable<
 						CallToolResult["_meta"]
 					>,
 				}),
