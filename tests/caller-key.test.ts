@@ -3,13 +3,14 @@ import { createHash, randomInt } from "node:crypto";
 import {
 	createServer as createHttpServer,
 	type Server as HttpServer,
+	request as httpRequest,
 	type IncomingMessage,
 	type ServerResponse,
 } from "node:http";
 import net from "node:net";
 import { afterEach, describe, it, mock } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 
 // The logger reads LOG_LEVEL once at load. Debug level makes the log capture
 // below see every line the server can write, not only warnings and errors.
@@ -751,6 +752,94 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 						}
 					} finally {
 						capture.stop();
+					}
+				},
+			);
+		});
+
+		it("scrubs the key from the logged error when handling fails after the response", async () => {
+			const key = randomKey("close-key");
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },
+				async ({ callTool }) => {
+					const closeFailure = mock.method(McpServer.prototype, "close", () =>
+						Promise.reject(new Error(`close failed for ${key}`)),
+					);
+					const errors = mock.method(Logger, "error", () => {});
+					try {
+						await callTool({ callerKey: key });
+						await sleep(20);
+						const logged = errors.mock.calls.find(
+							(call) =>
+								call.arguments[0] === "MCP transport request handling failed",
+						);
+						assert.deepEqual(logged?.arguments[1], {
+							metadata: {
+								context: "POST /mcp",
+								error: "close failed for [REDACTED]",
+							},
+						});
+						assert.ok(
+							!JSON.stringify(
+								errors.mock.calls.map((call) => call.arguments),
+							).includes(key),
+							"an error log leaked the key",
+						);
+					} finally {
+						errors.mock.restore();
+						closeFailure.mock.restore();
+					}
+				},
+			);
+		});
+
+		it("scrubs the key from the logged MCP adapter error", async () => {
+			// The adapter can't build a URL from this Host, and its error quotes it.
+			const key = "caller^host|0123456789abcdef";
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },
+				async ({ baseUrl }) => {
+					const errors = mock.method(Logger, "error", () => {});
+					try {
+						const status = await new Promise<number>((resolve, reject) => {
+							const req = httpRequest(
+								`${baseUrl}/mcp`,
+								{
+									method: "POST",
+									headers: {
+										accept: "application/json, text/event-stream",
+										authorization: `Bearer ${AUTH_SECRET}`,
+										"content-type": "application/json",
+										host: key,
+										[CALLER_KEY_HEADER]: key,
+									},
+								},
+								(res) => {
+									res.resume();
+									res.on("end", () => resolve(res.statusCode ?? 0));
+								},
+							);
+							req.once("error", reject);
+							req.end("{}");
+						});
+						assert.equal(status, 500);
+						const logged = errors.mock.calls.find(
+							(call) => call.arguments[0] === "MCP HTTP adapter failed",
+						);
+						assert.ok(logged, "the adapter error should be logged");
+						const message = (
+							logged.arguments[1] as { metadata?: { error?: string } }
+						).metadata?.error;
+						assert.match(String(message), /failed to parse url/i);
+						assert.match(String(message), /\[REDACTED\]/);
+						assert.ok(
+							!JSON.stringify(
+								errors.mock.calls.map((call) => call.arguments),
+							).includes(key),
+							"an error log leaked the key",
+						);
+					} finally {
+						errors.mock.restore();
 					}
 				},
 			);

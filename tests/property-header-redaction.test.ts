@@ -868,15 +868,15 @@ describe("get_log and list_audit_logs header redaction properties", () => {
 		fc.assert(
 			fc.property(unknownShape, (value) => {
 				assert.deepStrictEqual(redactCredentialHeaders(value), value);
-				assert.deepStrictEqual(
-					redactAuditRequestHeaders(value),
+				const expected =
 					typeof value === "string" && value !== "" && !isJson(value)
 						? "[REDACTED]"
-						: value,
-				);
+						: value;
+				assert.deepStrictEqual(redactAuditRequestHeaders(value), expected);
+				// A log's header string follows the audit rule.
 				assert.deepStrictEqual(
 					redactLogHeaders({ request: { headers: value } }),
-					{ request: { headers: value } },
+					{ request: { headers: expected } },
 				);
 			}),
 		);

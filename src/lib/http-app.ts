@@ -40,6 +40,7 @@ import {
 	parseConfiguredToolDomains,
 	resolveToolDomains,
 } from "./mcp-server.js";
+import { redactStringValues } from "./redact-values.js";
 import { isMcpRequestPath } from "./request-path.js";
 import {
 	closeRateLimitStore,
@@ -175,15 +176,33 @@ function buildConfiguredPublicBaseUrl(config: ServerConfig): string {
 	return `${url.origin}${normalizeBaseUrlPath(url.pathname)}`;
 }
 
+/**
+ * The caller's own Portkey key for a request, when per-caller keys are on and
+ * the header holds a valid one, as the list of values to scrub from its logs.
+ */
+function callerKeyValues(
+	req: express.Request,
+	config: ServerConfig,
+): readonly string[] {
+	if (!config.callerKeys) return [];
+	const callerKey = parseCallerKeyHeader(req.headers[CALLER_KEY_HEADER]);
+	return callerKey.status === "valid" ? [callerKey.key] : [];
+}
+
 function respondJsonRpcInternalError(
 	res: express.Response,
 	context: string,
 	error: unknown,
+	redactValues: readonly string[] = [],
 ): void {
+	// An error message can quote the request, including the caller's key.
 	Logger.error("MCP transport request handling failed", {
 		metadata: {
 			context,
-			error: error instanceof Error ? error.message : String(error),
+			error: redactStringValues(
+				error instanceof Error ? error.message : String(error),
+				redactValues,
+			),
 		},
 	});
 
@@ -557,16 +576,24 @@ function createMcpRequestHandler(
 			return closePromise;
 		};
 		activeRequests.add(close);
+		const redactValues = portkeyApiKey === undefined ? [] : [portkeyApiKey];
 		try {
 			await toNodeHandler(handler, {
 				onerror: (error) => {
 					Logger.error("MCP HTTP adapter failed", {
-						metadata: { error: error.message },
+						metadata: {
+							error: redactStringValues(error.message, redactValues),
+						},
 					});
 				},
 			})(req, res, req.body);
 		} catch (error) {
-			respondJsonRpcInternalError(res, `${req.method} /mcp`, error);
+			respondJsonRpcInternalError(
+				res,
+				`${req.method} /mcp`,
+				error,
+				redactValues,
+			);
 		} finally {
 			await close();
 		}
@@ -731,7 +758,12 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 				next(error);
 				return;
 			}
-			respondJsonRpcInternalError(res, `${req.method} /mcp`, error);
+			respondJsonRpcInternalError(
+				res,
+				`${req.method} /mcp`,
+				error,
+				callerKeyValues(req, config),
+			);
 		},
 	);
 

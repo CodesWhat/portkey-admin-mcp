@@ -6,6 +6,7 @@ import {
 	isRedactedKey,
 	redactAuditRequestHeaders,
 	redactCredentialHeaders,
+	redactCredentials,
 	redactLogHeaders,
 } from "../src/lib/credential-redaction.js";
 
@@ -100,7 +101,7 @@ describe("redactLogHeaders", () => {
 			},
 			response: { headers: { "Set-Cookie": "c" } },
 			nested: [{ headers: { cookie: "d", "x-keep": "1" } }],
-			headers: "not a map",
+			headers: "[1, 2]",
 		};
 
 		assert.deepEqual(redactLogHeaders(log), {
@@ -114,7 +115,7 @@ describe("redactLogHeaders", () => {
 			},
 			response: { headers: { "Set-Cookie": MASK } },
 			nested: [{ headers: { cookie: MASK, "x-keep": "1" } }],
-			headers: "not a map",
+			headers: "[1, 2]",
 		});
 	});
 
@@ -368,11 +369,22 @@ describe("header shapes other than a map", () => {
 			JSON.stringify([["Authorization"]]),
 			JSON.stringify({ accept: "*/*" }, null, 2),
 		];
+		// A log masks a non-empty string that isn't valid JSON whole; every other
+		// shape comes back as it was.
+		const notJson = (shape: unknown): boolean => {
+			if (typeof shape !== "string" || shape === "") return false;
+			try {
+				JSON.parse(shape);
+				return false;
+			} catch {
+				return true;
+			}
+		};
 		for (const shape of unknownShapes) {
 			assert.deepEqual(redactCredentialHeaders(shape), shape, String(shape));
 			assert.deepEqual(
 				headersOf(redactLogHeaders({ request: { headers: shape } })),
-				shape,
+				notJson(shape) ? MASK : shape,
 				String(shape),
 			);
 		}
@@ -797,5 +809,204 @@ describe("capitalised Name and Key header entries", () => {
 			{ Name: "x-portkey-config", Value: raw },
 		]) as Array<{ Value: string }>;
 		assert.ok(!JSON.stringify(out).includes("SECRET-CFG"));
+	});
+});
+
+/** `depth` single-key objects wrapped around a leaf, built without recursion. */
+function nest(depth: number, leaf: unknown, key = "n"): unknown {
+	let node = leaf;
+	for (let i = 0; i < depth; i++) node = { [key]: node };
+	return node;
+}
+
+/** How many `key` hops it takes to reach a non-object, and what is there. */
+function descend(root: unknown, key = "n"): { hops: number; end: unknown } {
+	let node = root;
+	let hops = 0;
+	while (typeof node === "object" && node !== null && key in node) {
+		node = (node as Record<string, unknown>)[key];
+		hops += 1;
+	}
+	return { hops, end: node };
+}
+
+describe("redactLogHeaders depth cap", () => {
+	it("does not throw on a log nested 20,000 levels deep and marks the subtree at the cap", () => {
+		const log = { headers: { Authorization: "a" }, deep: nest(20_000, "leaf") };
+
+		const out = redactLogHeaders(log) as {
+			headers: Record<string, string>;
+			deep: unknown;
+		};
+
+		assert.deepEqual(out.headers, { Authorization: MASK });
+		const { hops, end } = descend(out.deep);
+		assert.equal(end, MASK);
+		assert.equal(hops, 63);
+	});
+
+	it("masks a subtree past the cap even when it holds a credential", () => {
+		const log = {
+			deep: nest(200, { headers: { Authorization: "SECRET-DEEP" } }),
+		};
+
+		const out = redactLogHeaders(log);
+
+		assert.ok(!JSON.stringify(out).includes("SECRET-DEEP"));
+		assert.equal(descend((out as { deep: unknown }).deep).end, MASK);
+	});
+
+	it("walks every level up to the cap", () => {
+		const log = nest(60, { headers: { Authorization: "a", Accept: "*/*" } });
+
+		const out = redactLogHeaders(log);
+
+		assert.deepEqual(descend(out).end, {
+			headers: { Authorization: MASK, Accept: "*/*" },
+		});
+	});
+
+	it("masks a 20,000-deep inline x-portkey-config without throwing", () => {
+		// Built by hand: JSON.stringify can't serialise this depth itself.
+		const config = `{"targets":${'{"n":'.repeat(20_000)}{"api_key":"SECRET-CFG-DEEP"}${"}".repeat(20_000)}}`;
+
+		const out = redactLogHeaders({
+			request: { headers: { "x-portkey-config": config } },
+		});
+
+		assert.ok(!JSON.stringify(out).includes("SECRET-CFG-DEEP"));
+	});
+});
+
+describe("redactLogHeaders on a header string that isn't JSON", () => {
+	it("masks a truncated request_headers or response_headers string whole", () => {
+		const log = {
+			request_headers: '{"Authorization":"Bearer SECRET-TRUNC","x":"',
+			response_headers: "Set-Cookie: sid=SECRET-TRUNC2 {",
+			nested: { headers: '{"cookie":"SECRET-TRUNC3' },
+		};
+
+		assert.deepEqual(redactLogHeaders(log), {
+			request_headers: MASK,
+			response_headers: MASK,
+			nested: { headers: MASK },
+		});
+	});
+
+	it("parses, masks and re-serialises a string that is valid JSON, as the audit path does", () => {
+		const raw = '{ "Authorization": "SECRET-OK", "Accept": "*/*" }';
+
+		const out = redactLogHeaders({ request_headers: raw }) as {
+			request_headers: string;
+		};
+
+		assert.equal(out.request_headers, redactAuditRequestHeaders(raw));
+		assert.equal(
+			out.request_headers,
+			'{"Authorization":"[REDACTED]","Accept":"*/*"}',
+		);
+	});
+
+	it("leaves an empty string and credential-free JSON as they were", () => {
+		const log = {
+			request_headers: "",
+			response_headers: '{ "Accept" : "*/*" }',
+			headers: "null",
+		};
+
+		assert.deepEqual(redactLogHeaders(log), log);
+	});
+});
+
+describe("custom_host userinfo", () => {
+	const SECRET_HOST = "https://user:secret@example.com/v1";
+	const MASKED_HOST = `https://${MASK}@example.com/v1`;
+
+	it("masks userinfo in custom_host and customHost, nested targets included", () => {
+		const config = {
+			custom_host: SECRET_HOST,
+			targets: [
+				{ customHost: SECRET_HOST, provider: "openai" },
+				{ targets: [{ custom_host: "http://u:p@internal:8080" }] },
+			],
+		};
+
+		assert.deepEqual(redactCredentials(config), {
+			custom_host: MASKED_HOST,
+			targets: [
+				{ customHost: MASKED_HOST, provider: "openai" },
+				{ targets: [{ custom_host: `http://${MASK}@internal:8080` }] },
+			],
+		});
+	});
+
+	it("masks it inside an inline x-portkey-config, as a string or an object", () => {
+		const config = { targets: [{ custom_host: SECRET_HOST }] };
+		const masked = { targets: [{ custom_host: MASKED_HOST }] };
+
+		const asString = redactCredentialHeaders({
+			"x-portkey-config": JSON.stringify(config),
+		}) as Record<string, string>;
+		const asObject = redactCredentialHeaders({
+			"X-Portkey-Config": config,
+		});
+
+		assert.deepEqual(
+			JSON.parse(asString["x-portkey-config"] as string),
+			masked,
+		);
+		assert.deepEqual(asObject, { "X-Portkey-Config": masked });
+		assert.ok(!JSON.stringify([asString, asObject]).includes("secret"));
+	});
+
+	it("masks it in a gateway log and in audit request_headers", () => {
+		const raw = JSON.stringify({
+			"x-portkey-config": JSON.stringify({ custom_host: SECRET_HOST }),
+		});
+
+		const log = redactLogHeaders({ request: { headers: JSON.parse(raw) } });
+		const audit = redactAuditRequestHeaders(raw) as string;
+
+		assert.ok(!JSON.stringify(log).includes("secret"));
+		assert.ok(!audit.includes("secret"));
+		assert.ok(audit.includes(MASK));
+	});
+
+	it("masks userinfo in any other URL-shaped header value", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({
+				"x-portkey-custom-host": SECRET_HOST,
+				Referer: "https://a:b@example.com/page?x=1#f",
+				"x-forwarded-url": ["http://u@h/", "http://h/"],
+			}),
+			{
+				"x-portkey-custom-host": MASKED_HOST,
+				Referer: `https://${MASK}@example.com/page?x=1#f`,
+				"x-forwarded-url": [`http://${MASK}@h/`, "http://h/"],
+			},
+		);
+	});
+
+	it("leaves a URL without userinfo, and an @ outside the authority, unchanged", () => {
+		const config = {
+			custom_host: "https://example.com/v1",
+			targets: [{ custom_host: "https://example.com/@user", customHost: "" }],
+		};
+		const headers = {
+			Referer: "https://example.com/a@b?c=d@e",
+			"x-note": "mail me@example.com",
+		};
+
+		assert.deepEqual(redactCredentials(config), config);
+		assert.deepEqual(redactCredentialHeaders(headers), headers);
+		const raw = JSON.stringify(config);
+		assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": raw }), {
+			"x-portkey-config": raw,
+		});
+	});
+
+	it("is idempotent", () => {
+		const once = redactCredentials({ custom_host: SECRET_HOST });
+		assert.deepEqual(redactCredentials(once), once);
 	});
 });

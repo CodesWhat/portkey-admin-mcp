@@ -2,6 +2,14 @@ import { diffJson, type JsonChange } from "./json-diff.js";
 
 export const REDACTED = "[REDACTED]";
 
+/**
+ * How deep the redaction walks go. An object or array this far down is
+ * replaced by the marker whole rather than walked, so a hostile or runaway log
+ * can't overflow the stack, and nothing past the cap comes back unscrubbed.
+ * Real logs and configs nest a few levels.
+ */
+const MAX_REDACTION_DEPTH = 64;
+
 const SENSITIVE_KEY =
 	/(?:secret|password|passwd|passphrase|credential|privatekey|apikey|accesskey|authorization|bearer|cookie|serviceaccountjson)/;
 // Words after `token` that make it a setting or locator, not a credential.
@@ -78,11 +86,18 @@ export function isRedactedKey(key: string): boolean {
 }
 
 /** Replaces every leaf of a value with the redaction marker, keeping shape. */
-function maskAllLeaves(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(maskAllLeaves);
+function maskAllLeaves(value: unknown, depth = 0): unknown {
+	if (Array.isArray(value)) {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return value.map((item) => maskAllLeaves(item, depth + 1));
+	}
 	if (value && typeof value === "object") {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 		return Object.fromEntries(
-			Object.entries(value).map(([key, inner]) => [key, maskAllLeaves(inner)]),
+			Object.entries(value).map(([key, inner]) => [
+				key,
+				maskAllLeaves(inner, depth + 1),
+			]),
 		);
 	}
 	return REDACTED;
@@ -159,6 +174,46 @@ export function assertNoRedactedMarkers(value: unknown): void {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** JSON text of a value, or undefined when it nests too deep to serialise. */
+function safeStringify(value: unknown): string | undefined {
+	try {
+		return JSON.stringify(value);
+	} catch (error) {
+		if (error instanceof RangeError) return undefined;
+		throw error;
+	}
+}
+
+// `scheme://user:pass@host`: the userinfo is everything between the `//` and
+// the last `@` before the first `/`, `?` or `#`.
+const URL_USERINFO = /^([a-z][a-z\d+.-]*:\/\/)[^/?#\s]*@/i;
+// A custom_host is a URL by contract, so a missing scheme (`user:pass@host`) or
+// a bare `//` still counts.
+const CUSTOM_HOST_USERINFO = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?[^/?#\s]*@/i;
+
+/**
+ * Masks the `user:pass@` part of a URL as `[REDACTED]@`. A string that isn't a
+ * URL, or a URL without userinfo, comes back as it was.
+ */
+function maskUrlUserinfo(value: string): string {
+	return value.replace(
+		URL_USERINFO,
+		(_match, prefix: string) => `${prefix}${REDACTED}@`,
+	);
+}
+
+function maskCustomHostUserinfo(value: string): string {
+	return value.replace(
+		CUSTOM_HOST_USERINFO,
+		(_match, prefix: string | undefined) => `${prefix ?? ""}${REDACTED}@`,
+	);
+}
+
+/** `custom_host` and `customHost`, the Portkey config field for a provider URL. */
+function isCustomHostKey(key: string): boolean {
+	return normalizeKey(key) === "customhost";
 }
 
 // Joined phrases that name a credential inside a header name, whatever the
@@ -261,14 +316,27 @@ function redactPortkeyConfigValue(value: unknown): unknown {
 		return value;
 	}
 	if (!isPlainObject(parsed) && !Array.isArray(parsed)) return value;
-	const redacted = JSON.stringify(redactCredentials(parsed));
-	return redacted === JSON.stringify(parsed) ? value : redacted;
+	// The redacted copy is capped in depth, so it always serialises. The original
+	// may be too deep to, and then the copy is the answer.
+	const redacted = safeStringify(redactCredentials(parsed));
+	if (redacted === undefined) return REDACTED;
+	return redacted === safeStringify(parsed) ? value : redacted;
 }
 
 /** The value of one header, masked when its name says it is a credential. */
 function redactHeaderValue(name: string, value: unknown): unknown {
 	if (isCredentialHeaderName(name)) return REDACTED;
 	if (isPortkeyConfigHeaderName(name)) return redactPortkeyConfigValue(value);
+	if (typeof value === "string") return maskUrlUserinfo(value);
+	if (Array.isArray(value)) {
+		// A repeated header arrives as an array of values.
+		const masked = value.map((item) =>
+			typeof item === "string" ? maskUrlUserinfo(item) : item,
+		);
+		return masked.every((item, index) => item === value[index])
+			? value
+			: masked;
+	}
 	return value;
 }
 
@@ -337,8 +405,11 @@ export function redactCredentialHeaders(headers: unknown): unknown {
 		return headers;
 	}
 	if (!Array.isArray(parsed) && !isPlainObject(parsed)) return headers;
-	const redacted = JSON.stringify(redactHeaderStructure(parsed));
-	return redacted === JSON.stringify(parsed) ? headers : redacted;
+	const redacted = safeStringify(redactHeaderStructure(parsed));
+	const original = safeStringify(parsed);
+	// Too deep to serialise, so too deep to vouch for.
+	if (redacted === undefined || original === undefined) return REDACTED;
+	return redacted === original ? headers : redacted;
 }
 
 const LOG_HEADER_MAP_KEYS = new Set([
@@ -357,24 +428,36 @@ function isLogHeaderMapKey(key: string): boolean {
  * Masks credential-named headers everywhere in a gateway log: `request`,
  * `response`, the debug snapshots, and any other `headers`, `portkeyHeaders`,
  * `request_headers` or `response_headers` value, whether it is a map, a JSON
- * string, or a list of pairs or name/value objects. Every `body` is left alone,
- * whatever it holds.
+ * string, or a list of pairs or name/value objects. A header string follows
+ * the audit rule: valid JSON is masked and re-serialised, and a non-empty
+ * string that isn't valid JSON (a truncated map, say) can't be searched, so it
+ * comes back as `[REDACTED]` whole. Every `body` is left alone, whatever it
+ * holds. The walk stops at `MAX_REDACTION_DEPTH`, and an object or array down
+ * there is replaced by `[REDACTED]`.
  */
 export function redactLogHeaders(log: unknown): unknown {
-	if (Array.isArray(log)) return log.map(redactLogHeaders);
-	if (!isPlainObject(log)) return log;
+	return redactLogNode(log, 0);
+}
+
+function redactLogNode(node: unknown, depth: number): unknown {
+	if (Array.isArray(node)) {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return node.map((item) => redactLogNode(item, depth + 1));
+	}
+	if (!isPlainObject(node)) return node;
+	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 	return Object.fromEntries(
-		Object.entries(log).map(([key, value]) => {
+		Object.entries(node).map(([key, value]) => {
 			if (key === "body") return [key, value];
-			if (
-				isLogHeaderMapKey(key) &&
-				(typeof value === "string" ||
-					Array.isArray(value) ||
-					isPlainObject(value))
-			) {
-				return [key, redactCredentialHeaders(value)];
+			if (isLogHeaderMapKey(key)) {
+				if (typeof value === "string") {
+					return [key, redactAuditRequestHeaders(value)];
+				}
+				if (Array.isArray(value) || isPlainObject(value)) {
+					return [key, redactCredentialHeaders(value)];
+				}
 			}
-			return [key, redactLogHeaders(value)];
+			return [key, redactLogNode(value, depth + 1)];
 		}),
 	);
 }
@@ -402,18 +485,31 @@ export function redactAuditRequestHeaders(raw: unknown): unknown {
 /**
  * Recursively masks credential-named values in objects and arrays. Values under
  * a header map (`custom_headers` or `headers`) are always masked, whatever
- * their shape, since they commonly carry auth headers.
+ * their shape, since they commonly carry auth headers. The `user:pass@` part of
+ * a `custom_host` URL is masked, and an object or array nested
+ * `MAX_REDACTION_DEPTH` levels deep is replaced by `[REDACTED]` whole.
  */
 export function redactCredentials(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(redactCredentials);
+	return redactCredentialsAt(value, 0);
+}
+
+function redactCredentialsAt(value: unknown, depth: number): unknown {
+	if (Array.isArray(value)) {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return value.map((item) => redactCredentialsAt(item, depth + 1));
+	}
 	if (value && typeof value === "object") {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 		return Object.fromEntries(
 			Object.entries(value).map(([key, inner]) => {
 				if (isHeaderMapKey(key)) {
-					return [key, inner == null ? inner : maskAllLeaves(inner)];
+					return [key, inner == null ? inner : maskAllLeaves(inner, depth + 1)];
 				}
 				if (isCredentialKey(key)) return [key, REDACTED];
-				return [key, redactCredentials(inner)];
+				if (isCustomHostKey(key) && typeof inner === "string") {
+					return [key, maskCustomHostUserinfo(inner)];
+				}
+				return [key, redactCredentialsAt(inner, depth + 1)];
 			}),
 		);
 	}
