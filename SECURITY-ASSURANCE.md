@@ -114,7 +114,9 @@ Evidence: [`docs/VERCEL_DEPLOYMENT.md`](docs/VERCEL_DEPLOYMENT.md),
 With `PORTKEY_CALLER_KEYS=true` (HTTP only, off by default), a request may send
 its own Portkey key in `x-portkey-api-key`. With `PORTKEY_CALLER_KEYS=required`
 it must: a request without the header gets a 401 even when `PORTKEY_API_KEY` is
-set, so no caller falls back to the operator key. The server builds a Portkey service
+set, so no caller falls back to the operator key. With `true` and an operator
+key set, a request without the header does fall back to the operator key, and
+startup logs a warning saying so. `required` is the isolating mode. The server builds a Portkey service
 for that key for that request alone: it is never cached, never stored in the
 shared-service memo, and no module-level cache holds a key or a per-key
 response (the tool schema caches are keyed by tool name, and the health probe
@@ -127,12 +129,21 @@ with a very short value, and sits above the 10 characters of `[REDACTED]` so a
 scrubbed result never grows. The key is masked in upstream error text before it
 reaches a log, an error, or a tool result, and again over the final tool
 result. That last pass runs before the response-size check, so the cap applies
-to what is returned. It scrubs the payload only: `structuredContent` values and
-property names (names that collide after masking get a `#2`, `#3` suffix, so no
-value is dropped), the text block rebuilt from them, and error message text.
-MCP envelope fields (`content[].type`, `isError`, `_meta`, and the `ok`, `data`
-and `error` fields) are left alone. Rate-limit buckets still key on client IP or
+to what is returned. It scrubs `structuredContent` values and property names
+(names that collide after masking get a `#2`, `#3` suffix, so no value is
+dropped), the text block rebuilt from them, error message text, and the string
+values in `_meta` and in other content blocks (embedded resource text, resource
+link URIs and descriptions, annotations). Base64 `data` and `blob` fields in
+content blocks are skipped. Field names in the MCP envelope (`content[].type`,
+`isError`, `_meta`, and the `ok`, `data` and `error` fields) stay as they are,
+so the envelope keeps its shape. Scrubbing stops at depth 64: a deeper subtree
+is replaced with `[REDACTED]`. Rate-limit buckets still key on client IP or
 auth identity, never on the Portkey key.
+
+The operator's own `PORTKEY_API_KEY` gets the same scrubbing whenever a request
+runs on it: stdio, HTTP without caller keys, and the `PORTKEY_CALLER_KEYS=true`
+fallback. An operator key shorter than 16 characters, or the missing-key
+placeholder, is skipped, because scrubbing a short value would mangle results.
 
 The caller key is the caller's Portkey credential. It doesn't replace MCP
 authentication: bearer or Clerk auth still runs first and gates the endpoint.

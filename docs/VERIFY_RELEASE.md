@@ -61,6 +61,27 @@ not the `.cdx.json`. The signed SBOM is carried inside that attestation, so the
 asset fails there. Releases published before the attestations were added have
 neither asset.
 
+## Rebuild the extension and compare
+
+The `.mcpb` is reproducible: two builds of the same commit give the same
+sha256, and CI checks that on every run. The build stamps staged files with
+`SOURCE_DATE_EPOCH` when it is set and otherwise with the commit time of the
+checked-out commit, and it pins `TZ=UTC` for packing. To check a release asset
+against the source, check out the tag, build, and compare:
+
+```bash
+git clone --branch v<version> https://github.com/CodesWhat/portkey-admin-mcp.git
+cd portkey-admin-mcp
+npm ci --ignore-scripts
+npm run build:mcpb
+shasum -a 256 dist-mcpb/portkey-admin-mcp-<version>.mcpb
+shasum -a 256 portkey-admin-mcp-<version>.mcpb
+```
+
+The two hashes should match. Run the build from a checkout of the tag, because
+the commit time comes from git. A different commit, or a different
+`SOURCE_DATE_EPOCH`, gives a different hash.
+
 ## Verify project metadata
 
 Confirm that the selected version agrees across these public records:

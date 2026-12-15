@@ -218,7 +218,7 @@ request, and the lists apply on top of it.
 
 Names are checked against the full catalog at startup. An unknown name, such as a typo,
 stops startup with an error that lists it, so the server never runs with a different set
-than you asked for. Startup also fails when the filters leave no tools. When either list
+than you asked for. Startup also fails when these name lists leave no tools. (A domain or read-only selection that leaves none only logs a warning.) When either list
 is set, the server instructions say only a subset of tools is enabled.
 
 ### Low-context mode
