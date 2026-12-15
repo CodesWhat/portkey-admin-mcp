@@ -162,6 +162,10 @@ async function exerciseServer(config, unpackDir, deadline) {
 	child.on("error", (error) => {
 		spawnError = error;
 	});
+	// A server that exits early makes the next write fail with EPIPE. The exit
+	// is what reports the failure, so the write error must not throw past the
+	// cleanup in `finally`.
+	child.stdin.on("error", () => {});
 	child.stdout.setEncoding("utf8");
 	child.stderr.setEncoding("utf8");
 	child.stderr.on("data", (chunk) => {

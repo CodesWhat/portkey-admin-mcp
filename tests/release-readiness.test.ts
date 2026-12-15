@@ -386,7 +386,7 @@ test("the CI checks job smoke-tests the MCPB bundle and audits production depend
 
 	assert.match(ciSource, /run: npm run build:mcpb/);
 	assert.match(ciSource, /run: npm run smoke:mcpb -- /);
-	assert.match(ciSource, /run: npm audit --omit=dev --audit-level=low/);
+	assert.match(ciSource, /if npm audit --omit=dev; then/);
 	assert.equal(scripts["smoke:mcpb"], "node scripts/smoke-mcpb.mjs");
 });
 

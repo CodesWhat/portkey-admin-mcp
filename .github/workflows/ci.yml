@@ -197,7 +197,17 @@ jobs:
         # Backs the time-boxed ignores in .qlty/configs/osv-scanner.toml: those
         # cover dev-only packages, so a finding in the production tree must
         # fail here instead of hiding behind them.
-        run: npm audit --omit=dev --audit-level=low
+        # npm audit also exits non-zero when the registry's audit endpoint is
+        # down, so it gets three tries; a real finding fails all three.
+        run: |
+          for attempt in 1 2 3; do
+            if npm audit --omit=dev; then
+              exit 0
+            fi
+            echo "::warning::npm audit attempt ${attempt} failed"
+            sleep 10
+          done
+          exit 1
 
       - name: Build MCPB bundle
         run: npm run build:mcpb
