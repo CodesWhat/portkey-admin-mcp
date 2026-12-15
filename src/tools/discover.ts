@@ -14,6 +14,7 @@
 import {
 	type CallToolResult,
 	type InputRequiredResult,
+	isInputRequiredResult,
 	McpServer,
 	ProtocolError,
 	ProtocolErrorCode,
@@ -38,6 +39,9 @@ export const DISCOVER_TOOL_NAMES = [
 	"describe_tool",
 	"call_tool",
 ] as const;
+
+/** What the SDK's tools/list advertises for a tool that has no input schema. */
+const EMPTY_OBJECT_SCHEMA = { type: "object", properties: {} };
 
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 50;
@@ -94,7 +98,11 @@ export interface ToolRegistry {
 	readonly tools: ReadonlyMap<string, DiscoverableTool>;
 	/** The JSON Schema full mode advertises for the tool's input, if it exists. */
 	inputSchemaJson(name: string): Record<string, unknown> | undefined;
-	/** Run a tool the way tools/call does. The tool must be in `tools`. */
+	/**
+	 * Run a tool the way tools/call does, except for the last step: projecting
+	 * the result through the wire codec, which the public server does. Throws
+	 * the SDK's "disabled" error for a disabled tool. The tool must be in `tools`.
+	 */
 	call(
 		tool: DiscoverableTool,
 		args: unknown,
@@ -140,6 +148,15 @@ export function createToolRegistry(
 		inputSchemaJson: (name) => server.toolInputSchemaJson(name),
 		call: async (discoverable, args, ctx) => {
 			const { tool, name } = discoverable;
+			// Same refusal as McpServer's tools/call handler, which checks this
+			// before its try block. call_tool's own handler turns the throw into
+			// an error result carrying the same message.
+			if (tool.enabled === false) {
+				throw new ProtocolError(
+					ProtocolErrorCode.InvalidParams,
+					`Tool ${name} disabled`,
+				);
+			}
 			// Mirrors McpServer's own tools/call handler: validate input, run the
 			// handler, validate output, and turn any throw into an error result.
 			try {
@@ -326,8 +343,8 @@ export function registerDiscoverTools(
 		},
 		async ({ name }) => {
 			const tool = registry.tools.get(name);
-			const inputSchema = tool ? registry.inputSchemaJson(name) : undefined;
-			if (!tool || !inputSchema) {
+			// tools/list leaves a disabled tool out, so it isn't described either.
+			if (!tool || tool.tool.enabled === false) {
 				return unknownToolResult(name);
 			}
 			return jsonResult({
@@ -335,7 +352,8 @@ export function registerDiscoverTools(
 				title: tool.title,
 				description: tool.description,
 				annotations: tool.annotations,
-				inputSchema,
+				// tools/list shows an empty object schema for a tool without one.
+				inputSchema: registry.inputSchemaJson(name) ?? EMPTY_OBJECT_SCHEMA,
 			});
 		},
 	);
@@ -373,7 +391,18 @@ export function registerDiscoverTools(
 			if (!tool) {
 				return unknownToolResult(name);
 			}
-			return registry.call(tool, args, ctx);
+			const result = await registry.call(tool, args, ctx);
+			if (isInputRequiredResult(result)) {
+				return result;
+			}
+			// The last step of the SDK's tools/call handler. It goes through this
+			// server's codec, the one the connection negotiated, so a non-object
+			// structuredContent is wrapped or given its text fallback exactly as a
+			// direct call would be, using the tool's own advertised output schema.
+			return server.server.projectCallToolResult(
+				result,
+				tool.tool.outputSchemaJson,
+			);
 		},
 	);
 }

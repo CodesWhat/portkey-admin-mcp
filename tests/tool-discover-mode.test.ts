@@ -15,6 +15,8 @@ import {
 	Client,
 	InMemoryTransport,
 } from "@modelcontextprotocol/client";
+import { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import { Logger } from "../src/lib/logger.js";
 import {
 	type CreateMcpServerOptions,
@@ -22,9 +24,12 @@ import {
 	logToolFilter,
 	parseToolMode,
 } from "../src/lib/mcp-server.js";
+import { getSharedPortkeyService } from "../src/services/index.js";
 import {
+	createToolRegistry,
 	DISCOVER_TOOL_NAMES,
 	type DiscoverableTool,
+	registerDiscoverTools,
 	searchTools,
 	summarizeDescription,
 	type ToolRegistry,
@@ -1371,6 +1376,178 @@ describe("startup log", () => {
 		} finally {
 			info.mock.restore();
 		}
+	});
+});
+
+describe("call_tool finishes a call the way the SDK's tools/call does", () => {
+	/**
+	 * A public server with the three discovery tools over a real registry, plus a
+	 * `direct_probe` tool registered straight on the server. The registry's
+	 * `get_config` is rewritten to behave exactly like `direct_probe`, so any
+	 * difference between the two answers comes from call_tool.
+	 */
+	async function connectProbe(
+		options: {
+			outputSchema?: z.ZodType;
+			value?: unknown;
+			disabled?: boolean;
+		} = {},
+	) {
+		const { outputSchema, value, disabled = false } = options;
+		const server = new McpServer(
+			{ name: "probe", version: "1" },
+			{ capabilities: { tools: { listChanged: false } } },
+		);
+		const registry = createToolRegistry(getSharedPortkeyService(), {
+			domains: ["configs"],
+		});
+		const entry = registry.tools.get("get_config");
+		assert.ok(entry, "get_config is not in the registry");
+		const callback = async () =>
+			({ content: [], structuredContent: value }) as unknown as CallToolResult;
+
+		entry.tool.update({
+			paramsSchema: z.object({}),
+			callback,
+			...(outputSchema ? { outputSchema } : {}),
+		});
+		if (!outputSchema) {
+			entry.tool.outputSchema = undefined;
+			entry.tool.outputSchemaJson = undefined;
+		}
+		const direct = server.registerTool(
+			"direct_probe",
+			{ inputSchema: z.object({}), ...(outputSchema ? { outputSchema } : {}) },
+			callback,
+		);
+		if (disabled) {
+			entry.tool.disable();
+			direct.disable();
+		}
+		registerDiscoverTools(server, registry, { readOnly: false });
+
+		const client = new Client({
+			name: "tool-discover-mode-test",
+			version: "1",
+		});
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		openConnections.push({
+			client,
+			close: async () => {
+				await Promise.allSettled([client.close(), server.close()]);
+			},
+		});
+		return client;
+	}
+
+	const CASES: Array<[string, z.ZodType | undefined, unknown]> = [
+		["an array with an array output schema", z.array(z.number()), [1, 2, 3]],
+		["an array with no output schema", undefined, [1, 2, 3]],
+		["a number with no output schema", undefined, 7],
+		[
+			"an object under an output schema whose root isn't an object",
+			z.union([z.object({ a: z.number() }), z.array(z.number())]),
+			{ a: 1 },
+		],
+	];
+
+	for (const [label, outputSchema, value] of CASES) {
+		it(`projects structuredContent like a direct call for ${label}`, async () => {
+			const client = await connectProbe({ outputSchema, value });
+			const direct = await callDirect(client, "direct_probe");
+			const dispatched = await callThrough(client, "get_config");
+
+			assert.notEqual(direct.isError, true, JSON.stringify(direct.content));
+			assert.notEqual(
+				dispatched.isError,
+				true,
+				JSON.stringify(dispatched.content),
+			);
+			assert.notEqual(direct.structuredContent, undefined);
+			assert.deepEqual(dispatched, direct);
+		});
+	}
+
+	it("refuses a disabled registry tool with the SDK's disabled error", async () => {
+		const client = await connectProbe({ value: { ok: true }, disabled: true });
+		await assert.rejects(
+			callDirect(client, "direct_probe"),
+			/Tool direct_probe disabled/,
+		);
+
+		const dispatched = await callThrough(client, "get_config");
+		assert.equal(dispatched.isError, true);
+		assert.equal(textOf(dispatched), "Tool get_config disabled");
+		assert.equal(fetchCalls.length, 0);
+
+		// tools/list leaves a disabled tool out, so describe_tool does too.
+		const described = await callDirect(client, "describe_tool", {
+			name: "get_config",
+		});
+		assert.equal(described.isError, true);
+		assert.equal(textOf(described), "Tool get_config not found");
+	});
+
+	it("still runs an enabled registry tool like a direct call", async () => {
+		const client = await connectProbe({ value: { ok: true } });
+		const direct = await callDirect(client, "direct_probe");
+		const dispatched = await callThrough(client, "get_config");
+		assert.notEqual(dispatched.isError, true, JSON.stringify(dispatched));
+		assert.deepEqual(dispatched, direct);
+	});
+
+	it("describes a registered tool whose schema JSON is unavailable with an empty object schema", async () => {
+		const tool: DiscoverableTool = {
+			name: "odd_tool",
+			domain: "configs",
+			title: "Odd tool",
+			description: "Has no schema JSON.",
+			annotations: { readOnlyHint: true },
+			readOnly: true,
+			tool: {} as DiscoverableTool["tool"],
+		};
+		const registry: ToolRegistry = {
+			tools: new Map([[tool.name, tool]]),
+			inputSchemaJson: () => undefined,
+			call: async () => {
+				throw new Error("not used");
+			},
+		};
+		const server = new McpServer(
+			{ name: "probe", version: "1" },
+			{ capabilities: { tools: { listChanged: false } } },
+		);
+		registerDiscoverTools(server, registry, { readOnly: true });
+		const client = new Client({
+			name: "tool-discover-mode-test",
+			version: "1",
+		});
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		openConnections.push({
+			client,
+			close: async () => {
+				await Promise.allSettled([client.close(), server.close()]);
+			},
+		});
+
+		const described = await callDirect(client, "describe_tool", {
+			name: "odd_tool",
+		});
+		assert.notEqual(described.isError, true, JSON.stringify(described));
+		assert.deepEqual(
+			(described.structuredContent as { inputSchema: unknown }).inputSchema,
+			{ type: "object", properties: {} },
+		);
+		const missing = await callDirect(client, "describe_tool", {
+			name: "no_such_tool",
+		});
+		assert.equal(textOf(missing), "Tool no_such_tool not found");
 	});
 });
 
