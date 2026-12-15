@@ -24,10 +24,13 @@ const TOKEN_NON_SECRET_NEXT = new Set([
 	"id",
 ]);
 
+// The acronym split uses a lookahead, not `([A-Z]+)([A-Z][a-z])`: that one
+// rescans the whole upper-case run from every position, which is quadratic in
+// a long name.
 function keyWords(key: string): string[] {
 	return key
 		.replace(/([a-z\d])([A-Z])/g, "$1 $2")
-		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+		.replace(/([A-Z])(?=[A-Z][a-z])/g, "$1 ")
 		.split(/[_\-.\s]+/)
 		.filter(Boolean)
 		.map((word) => word.toLowerCase());
@@ -128,10 +131,10 @@ const PLAIN_PATH_KEY = /^[A-Za-z_$][\w$-]*$/;
 function collectRedactedMarkers(
 	value: unknown,
 	path: string,
-	found: string[],
+	found: (path: string) => void,
 ): void {
 	if (value === REDACTED) {
-		found.push(path);
+		found(path);
 		return;
 	}
 	if (Array.isArray(value)) {
@@ -161,19 +164,40 @@ function collectRedactedMarkers(
  */
 export function findRedactedMarkers(value: unknown): string[] {
 	const found: string[] = [];
-	collectRedactedMarkers(value, "", found);
+	collectRedactedMarkers(value, "", (path) => {
+		found.push(path);
+	});
 	return found;
 }
 
+/** Paths `assertNoRedactedMarkers` names, and the characters it keeps of each. */
+const MAX_REPORTED_MARKER_PATHS = 20;
+const MAX_REPORTED_PATH_LENGTH = 200;
+
 /**
- * Throws, naming every path, when a write payload carries the redaction
- * marker. Call it before any network request, dry runs included.
+ * Throws, naming the first paths, when a write payload carries the redaction
+ * marker. Call it before any network request, dry runs included. Every path
+ * repeats its parent keys, so a payload with many markers under one long name
+ * would otherwise build a message far larger than the payload: the message
+ * names at most 20 paths of at most 200 characters, then counts the rest.
  */
 export function assertNoRedactedMarkers(value: unknown): void {
-	const paths = findRedactedMarkers(value);
-	if (paths.length === 0) return;
+	const shown: string[] = [];
+	let total = 0;
+	collectRedactedMarkers(value, "", (path) => {
+		total += 1;
+		if (shown.length < MAX_REPORTED_MARKER_PATHS) {
+			shown.push(
+				path.length > MAX_REPORTED_PATH_LENGTH
+					? `${path.slice(0, MAX_REPORTED_PATH_LENGTH)}...`
+					: path,
+			);
+		}
+	});
+	if (total === 0) return;
+	const more = total > shown.length ? `, +${total - shown.length} more` : "";
 	throw new Error(
-		`Refusing to send ${REDACTED} at ${paths.join(", ")}. ${REDACTED} is the mask read tools show in place of a stored credential, so writing it back would overwrite the real value. Send the real value, or omit the field to keep the stored one.`,
+		`Refusing to send ${REDACTED} at ${shown.join(", ")}${more}. ${REDACTED} is the mask read tools show in place of a stored credential, so writing it back would overwrite the real value. Send the real value, or omit the field to keep the stored one.`,
 	);
 }
 
@@ -391,10 +415,13 @@ const INLINE_CONFIG_START = /^\s*[{[]/;
  * other string, and an inline config that holds nothing to mask come back
  * exactly as they were.
  */
-function redactPortkeyConfigValue(value: unknown): unknown {
+function redactPortkeyConfigValue(value: unknown, depth: number): unknown {
 	if (isPlainObject(value)) return redactCredentials(value);
 	if (Array.isArray(value)) {
-		const redacted = value.map(redactPortkeyConfigValue);
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		const redacted = value.map((item) =>
+			redactPortkeyConfigValue(item, depth + 1),
+		);
 		return redacted.every((item, index) => item === value[index])
 			? value
 			: redacted;
@@ -428,7 +455,9 @@ function redactHeaderValue(
 	depth: number,
 ): unknown {
 	if (isCredentialHeaderName(name)) return REDACTED;
-	if (isPortkeyConfigHeaderName(name)) return redactPortkeyConfigValue(value);
+	if (isPortkeyConfigHeaderName(name)) {
+		return redactPortkeyConfigValue(value, depth);
+	}
 	if (typeof value === "string") return maskUrlUserinfo(value);
 	if (Array.isArray(value)) {
 		// A repeated header arrives as an array of values. An item that isn't a
