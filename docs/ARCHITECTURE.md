@@ -26,7 +26,7 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 ## Request flow
 
 1. An MCP client connects through dual-era `serveStdio` or `createMcpHandler` via the Node HTTP adapter.
-2. `createMcpServer()` registers all 22 tool domains, or the subset allowed by
+2. `createMcpServer()` registers all 23 tool domains, or the subset allowed by
    `PORTKEY_TOOL_DOMAINS`. `PORTKEY_TOOLS` (allowlist) and `PORTKEY_TOOLS_EXCLUDE`
    (denylist, wins) then filter by exact tool name, and with `PORTKEY_READ_ONLY=true`
    only the tools whose resolved `readOnlyHint` annotation is `true` remain. Names are
