@@ -49,8 +49,10 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 6. The tool adapter returns a compact MCP result instead of forwarding the raw
    Admin API response. The shared tool wrapper measures the serialized result
    (text block after JSON escaping, plus `structuredContent`) and replaces one
-   over 4 MiB (`PORTKEY_MAX_TOOL_RESULT_BYTES`) with an explicit error. Neither
-   limit truncates anything. A malformed value for either stops startup.
+   over 4 MiB (`PORTKEY_MAX_TOOL_RESULT_BYTES`). A list result is cut to the
+   largest prefix of items that fits, with a notice and a continuation hint;
+   anything else becomes an explicit error. The upstream body limit never
+   truncates. A malformed value for either stops startup.
 
 The Portkey API key is used only by the service layer. Tool results, logs, MCP
 request metadata, and service-cache identifiers do not expose the raw key.
