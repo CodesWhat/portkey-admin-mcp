@@ -1041,6 +1041,80 @@ describe("validateUrl override flags and hints", () => {
 	});
 });
 
+// MT31 (Stryker run 49460719673 on dev/0.16) left 20 survivors in
+// src/services/base.service.ts. The tests in "BaseService API key redaction"
+// kill the ones at 317, 327, 329, 330, 332, 333 and 335. The rest cannot change
+// behaviour. Line numbers are those of that run.
+//
+// - 98 `halves[0] ?? ""` to a sentinel string (never covered): `split("::")`
+//   always returns at least one element, so `halves[0]` is never undefined and
+//   the fallback never runs. The `halves[1] ?? ""` on the next line is a
+//   different case and is covered.
+// - 140 (four mutants) and 143 (seven mutants), the `::` and `::1` early
+//   returns and every mutation of their conditions: a host that skips them
+//   falls through to the IPv4-compatible check at the end. `::` and `::1`, and
+//   every other address whose first seven groups are zero, have a zero sixth
+//   group, so the embedded address is 0.x.y.z and isPrivateIpv4 is true for
+//   any first octet of 0. The early returns and the fall-through give the same
+//   answer for every input, so `ipv6[7] === 1` flipped to true or to `!== 1`
+//   cannot differ either. A scratch differential over every 8-group vector
+//   from `0 1 ffff 100 fc00 fe80` confirmed it for all eleven mutants.
+describe("BaseService API key redaction", () => {
+	const KEY = "sk-live-mt31-secret";
+
+	it("redacts the API key from the message, slug, code and type of an upstream error", async () => {
+		const service = new TestBaseService(KEY, BASE_URL);
+		enqueue(
+			{
+				error: {
+					message: `Invalid key ${KEY}`,
+					slug: `slug-${KEY}`,
+					code: `code-${KEY}`,
+					type: `type-${KEY}`,
+				},
+			},
+			401,
+		);
+
+		await assert.rejects(service.read("/resources"), (error: unknown) => {
+			const fetchError = error as {
+				message: string;
+				response: {
+					message: string;
+					slug?: string;
+					code?: string;
+					type?: string;
+				};
+			};
+			assert.equal(fetchError.message, "Invalid key [REDACTED]");
+			assert.equal(fetchError.response.message, "Invalid key [REDACTED]");
+			assert.equal(fetchError.response.slug, "slug-[REDACTED]");
+			assert.equal(fetchError.response.code, "code-[REDACTED]");
+			assert.equal(fetchError.response.type, "type-[REDACTED]");
+			return true;
+		});
+	});
+
+	it("leaves the missing-credential placeholder as it is in an unauthenticated error", async () => {
+		const service = new TestBaseService(MISSING_API_KEY_PLACEHOLDER, BASE_URL);
+		enqueue(
+			{ error: { message: `not found: ${MISSING_API_KEY_PLACEHOLDER}` } },
+			404,
+		);
+
+		await assert.rejects(
+			service.readPublic("/model-configs/pricing/openai/gpt-5"),
+			(error: unknown) => {
+				assert.equal(
+					(error as Error).message,
+					`not found: ${MISSING_API_KEY_PLACEHOLDER}`,
+				);
+				return true;
+			},
+		);
+	});
+});
+
 describe("isPrivateOrLocalHost host parsing", () => {
 	it("anchors the dotted-quad match to the whole host", () => {
 		assert.equal(isPrivateOrLocalHost("10.0.0.1.nip.io"), false);
