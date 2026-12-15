@@ -190,6 +190,29 @@ describe("BaseService construction", () => {
 		);
 	});
 
+	it("treats an empty or whitespace-only PORTKEY_BASE_URL as unset", () => {
+		process.env.PORTKEY_API_KEY = "environment-key";
+		for (const blank of ["", " ", "\t \n"]) {
+			process.env.PORTKEY_BASE_URL = blank;
+			const service = new TestBaseService();
+			assert.equal(service.exposedBaseUrl, "https://api.portkey.ai/v1");
+		}
+	});
+
+	it("keeps a set PORTKEY_BASE_URL as-is and lets an explicit override win", () => {
+		process.env.PORTKEY_API_KEY = "environment-key";
+		process.env.PORTKEY_BASE_URL = "https://gateway.example.com/v1";
+		assert.equal(
+			new TestBaseService().exposedBaseUrl,
+			"https://gateway.example.com/v1",
+		);
+		assert.equal(
+			new TestBaseService(undefined, "https://override.example.com/v1")
+				.exposedBaseUrl,
+			"https://override.example.com/v1",
+		);
+	});
+
 	it("accepts explicit private HTTP gateways only with both opt-ins", () => {
 		delete process.env.PORTKEY_ALLOW_PRIVATE_BASE_URL;
 		delete process.env.PORTKEY_ALLOW_INSECURE_HTTP;
@@ -452,6 +475,18 @@ describe("PortkeyService lifecycle", () => {
 		assert.equal(service.health instanceof HealthService, true);
 	});
 
+	it("constructs with an empty or whitespace-only PORTKEY_BASE_URL and shares the default-URL cache entry", () => {
+		process.env.PORTKEY_API_KEY = "container-key";
+		delete process.env.PORTKEY_BASE_URL;
+		const unset = getSharedPortkeyService("blank-url-key");
+
+		for (const blank of ["", "   "]) {
+			process.env.PORTKEY_BASE_URL = blank;
+			assert.doesNotThrow(() => new PortkeyService());
+			assert.equal(getSharedPortkeyService("blank-url-key"), unset);
+		}
+	});
+
 	it("rejects an unsafe environment base URL before constructing clients", () => {
 		process.env.PORTKEY_API_KEY = "container-key";
 		process.env.PORTKEY_BASE_URL = "http://169.254.169.254/latest/meta-data";
@@ -472,12 +507,12 @@ describe("PortkeyService lifecycle", () => {
 		assert.notEqual(otherBaseUrl, first);
 	});
 
-	it("rejects an empty base URL even after a default client is cached", () => {
+	it("rejects a malformed base URL even after a default client is cached", () => {
 		delete process.env.PORTKEY_BASE_URL;
 		const cached = getSharedPortkeyService("shared-key-empty-url");
 		assert.equal(getSharedPortkeyService("shared-key-empty-url"), cached);
 
-		process.env.PORTKEY_BASE_URL = "";
+		process.env.PORTKEY_BASE_URL = "not a URL";
 		assert.throws(
 			() => getSharedPortkeyService("shared-key-empty-url"),
 			/Invalid base URL/,

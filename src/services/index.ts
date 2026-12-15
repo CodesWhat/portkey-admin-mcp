@@ -50,6 +50,7 @@ export type * from "./workspaces.service.js";
 export { WorkspacesService } from "./workspaces.service.js";
 
 import { createHmac, randomBytes } from "node:crypto";
+import { resolveBaseUrlEnv } from "../lib/base-url.js";
 import { AccessPoliciesService } from "./access-policies.service.js";
 import { AnalyticsService } from "./analytics.service.js";
 import { AuditService } from "./audit.service.js";
@@ -105,7 +106,7 @@ function getSharedServiceCacheKey(apiKey: string): string {
 		.digest("hex");
 	return JSON.stringify({
 		apiKey: keyDigest,
-		baseUrl: process.env.PORTKEY_BASE_URL ?? DEFAULT_BASE_URL,
+		baseUrl: resolveBaseUrlEnv() ?? DEFAULT_BASE_URL,
 	});
 }
 
@@ -142,7 +143,7 @@ export class PortkeyService {
 
 	constructor(apiKey?: string) {
 		const resolvedApiKey = resolvePortkeyApiKey(apiKey);
-		const resolvedBaseUrl = process.env.PORTKEY_BASE_URL ?? DEFAULT_BASE_URL;
+		const resolvedBaseUrl = resolveBaseUrlEnv() ?? DEFAULT_BASE_URL;
 		this.accessPolicies = new AccessPoliciesService(
 			resolvedApiKey,
 			resolvedBaseUrl,

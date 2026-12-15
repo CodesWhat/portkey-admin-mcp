@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { resolveBaseUrlEnv } from "../lib/base-url.js";
 import {
 	buildQueryString,
 	FetchError,
@@ -242,8 +243,7 @@ export class BaseService {
 		}
 		this.apiKey = apiKey;
 
-		const baseUrl =
-			baseUrlOverride ?? process.env.PORTKEY_BASE_URL ?? DEFAULT_BASE_URL;
+		const baseUrl = baseUrlOverride ?? resolveBaseUrlEnv() ?? DEFAULT_BASE_URL;
 		validateUrl(baseUrl);
 		this.baseUrl = baseUrl.replace(/\/+$/, "");
 		this.v2BaseUrl = toV2BaseUrl(this.baseUrl);
