@@ -497,6 +497,31 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			);
 		});
 
+		it("scrubs the operator key from results when true falls back to it", async () => {
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					upstream.mode = "echo-200";
+					const echoed = await callTool();
+					assert.equal(echoed.status, 200, echoed.text);
+					assert.match(resultText(echoed), /ws-\[REDACTED\]/);
+					assert.ok(
+						!echoed.text.includes(ENV_KEY),
+						"the result leaked the key",
+					);
+
+					upstream.mode = "echo-401";
+					const rejected = await callTool();
+					assert.equal(rejected.body.result?.isError, true, rejected.text);
+					assert.match(resultText(rejected), /\[REDACTED\]/);
+					assert.ok(
+						!rejected.text.includes(ENV_KEY),
+						"the error leaked the key",
+					);
+				},
+			);
+		});
+
 		for (const flag of ["required", "REQUIRED", " Required "]) {
 			it(`refuses a request without the header when the flag is ${JSON.stringify(flag)}, even with PORTKEY_API_KEY set`, async () => {
 				await withApp(
@@ -1039,6 +1064,45 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 						/PORTKEY_API_KEY is not configured/,
 					);
 					assert.equal(upstream.calls.length, 0);
+				} finally {
+					await Promise.allSettled([client.close(), server.close()]);
+				}
+			} finally {
+				restore();
+				await upstream.close();
+			}
+		});
+
+		it("scrubs the operator key from results when the server runs on PORTKEY_API_KEY", async () => {
+			const upstream = await startUpstream();
+			const restore = applyEnvironment({
+				MCP_TRANSPORT: "stdio",
+				PORTKEY_API_KEY: ENV_KEY,
+				PORTKEY_BASE_URL: upstream.baseUrl,
+			});
+			try {
+				const { server } = createMcpServer();
+				const client = new Client({
+					name: "stdio-operator-key",
+					version: "1.0.0",
+				});
+				const [clientTransport, serverTransport] =
+					InMemoryTransport.createLinkedPair();
+				try {
+					await server.connect(serverTransport);
+					await client.connect(clientTransport);
+					for (const mode of ["echo-200", "echo-401"] as const) {
+						upstream.mode = mode;
+						const result = await client.callTool({
+							name: "list_workspaces",
+							arguments: {},
+						});
+						const text = JSON.stringify(result);
+						assert.equal(result.isError === true, mode === "echo-401", text);
+						assert.match(text, /\[REDACTED\]/, mode);
+						assert.ok(!text.includes(ENV_KEY), `${mode} leaked the key`);
+					}
+					assert.equal(upstream.calls.length, 2);
 				} finally {
 					await Promise.allSettled([client.close(), server.close()]);
 				}
