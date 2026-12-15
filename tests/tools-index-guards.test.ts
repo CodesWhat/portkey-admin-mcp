@@ -35,10 +35,13 @@
  * src/tools/index.ts without a test because no input reaches them. Line numbers
  * are those of that run. The two already described above (268-269 and 319-320)
  * stay unreachable for the reasons given there.
- * - 877 and 878, the walk after the binary search in truncateListResult. Item
- *   bytes only grow with the count, so the search ends on the exact largest
- *   count that fits: the walk up finds nothing and the walk down starts from a
- *   count the search already measured as fitting.
+ * - 877 and 878, the walk after the binary search in truncateListResult. Size
+ *   isn't monotonic in the count (the small-page note comes and goes), but
+ *   fits() is deterministic. The search ends with count equal to high, which is
+ *   either available - 1 or one below a count that just failed, so the walk up
+ *   stops at once. Every count the search sets already passed fits(), so the
+ *   walk down never starts. The full argument is in the MT35b header of
+ *   tests/tools-page-size-cache.test.ts.
  * - 1013, 1059, 1063, 1092, 1169 and 1176 in the registration wrapper and its
  *   schema helpers. They guard a registrar that passes a schema with no
  *   ~standard, a converter or a JSON Schema `properties` map, an input or
