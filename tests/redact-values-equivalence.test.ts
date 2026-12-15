@@ -35,6 +35,23 @@ import {
 // - 279 `result.structuredContent === undefined` to false: scrubEnvelope on
 //   undefined falls through to scrubNode, which returns a non-container as it
 //   is, so `structured` is undefined either way.
+//
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left the same 5
+// survivors in this file, still equivalent in the current code (now lines 64,
+// 87, 123, 136 and 292). That run predates #377, which added the lowercase-hex
+// spelling and rebuilt scrubEnvelope on scrubRecord, so none of that code was
+// mutated in it. The Stryker-style mutants of those lines were applied by hand
+// (the conditions, the `-1` depths, the Set contents, the regex and the
+// optional chain). 5 survived (`error`'s depth, its name test, its isRecord
+// and Array.isArray checks, and the `&&` to `||` between them) and are killed
+// in the "MT37 envelope walk" block. These 2 cannot change observable
+// behaviour:
+//
+// - 46 `lowerHex !== encoded` to true: a lowercase spelling equal to the
+//   uppercase one is pushed a second time. The first pass has already removed
+//   it, and the marker has no `%`, so the second finds nothing.
+// - 207 `-1` to `+1` as the depth of scrubEnvelope's scrubRecord call: the depth
+//   is only read when no `scrubChild` is given, and this call always gives one.
 
 const SEED = 0x7ed4c7;
 const NUM_RUNS = 1000;
@@ -778,6 +795,106 @@ describe("redaction edge cases against the unprepared algorithm", () => {
 		assert.deepStrictEqual(
 			redactResultValues(result, [key]),
 			refRedactResult(result, [key]),
+		);
+	});
+});
+
+describe("redact-values.ts MT37 envelope walk", () => {
+	// "ess" sits inside "message" and "stress", so a name that is scrubbed shows.
+	const KEY = "ess";
+
+	function envelope(structured: Record<string, unknown>): CallToolResult {
+		return {
+			content: [{ type: "text", text: JSON.stringify(structured) }],
+			structuredContent: structured,
+		};
+	}
+
+	function structuredOf(result: CallToolResult): Record<string, unknown> {
+		return result.structuredContent as Record<string, unknown>;
+	}
+
+	/** Object hops down `n` properties, and what sits where the chain stops. */
+	function descendN(root: unknown): { hops: number; end: unknown } {
+		let node = root;
+		let hops = 0;
+		while (typeof node === "object" && node !== null && "n" in node) {
+			node = (node as { n: unknown }).n;
+			hops += 1;
+		}
+		return { hops, end: node };
+	}
+
+	function chainN(levels: number, leaf: unknown): unknown {
+		let node = leaf;
+		for (let level = 0; level < levels; level += 1) node = { n: node };
+		return node;
+	}
+
+	it("scrubs an error that isn't an object as the kind of value it is", () => {
+		const cases: Array<[unknown, unknown]> = [
+			[`failed ${KEY}`, "failed [REDACTED]"],
+			[null, null],
+			[42, 42],
+			[
+				[`a ${KEY}`, "b"],
+				["a [REDACTED]", "b"],
+			],
+		];
+		for (const [error, expected] of cases) {
+			const out = redactResultValues(envelope({ ok: false, error }), [KEY]);
+
+			assert.deepStrictEqual(
+				structuredOf(out),
+				{ ok: false, error: expected },
+				JSON.stringify(error),
+			);
+			assert.deepStrictEqual(out.content, [
+				{ type: "text", text: JSON.stringify({ ok: false, error: expected }) },
+			]);
+		}
+	});
+
+	it("scrubs the property names of a record under data and keeps those of error", () => {
+		const out = redactResultValues(
+			envelope({
+				ok: false,
+				data: { message: "m", details: "d", stress: "s" },
+				error: { message: `has ${KEY}`, details: `and ${KEY}`, stress: "s" },
+			}),
+			[KEY],
+		);
+
+		assert.deepStrictEqual(structuredOf(out), {
+			ok: false,
+			data: { "m[REDACTED]age": "m", details: "d", "str[REDACTED]": "s" },
+			error: {
+				message: "has [REDACTED]",
+				details: "and [REDACTED]",
+				"str[REDACTED]": "s",
+			},
+		});
+	});
+
+	it("walks the values under data and the fields of error from depth 0", () => {
+		const out = structuredOf(
+			redactResultValues(
+				envelope({
+					ok: false,
+					data: chainN(100, "leaf"),
+					error: { message: "m", details: chainN(100, "leaf") },
+				}),
+				[KEY],
+			),
+		);
+
+		assert.deepStrictEqual(descendN(out.data), {
+			hops: 64,
+			end: REDACTED_VALUE,
+		});
+		assert.deepStrictEqual(
+			descendN((out.error as { details: unknown }).details),
+			{ hops: 64, end: REDACTED_VALUE },
 		);
 	});
 });

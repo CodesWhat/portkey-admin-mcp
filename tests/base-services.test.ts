@@ -1059,6 +1059,14 @@ describe("validateUrl override flags and hints", () => {
 //   answer for every input, so `ipv6[7] === 1` flipped to true or to `!== 1`
 //   cannot differ either. A scratch differential over every 8-group vector
 //   from `0 1 ffff 100 fc00 fe80` confirmed it for all eleven mutants.
+//
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left the same 12
+// survivors in this file, still equivalent (now one line further down, after
+// the import #377 added). That run predates #377's change to redactApiKey, which
+// now calls redactStringValues. Its mutants were applied by hand: an empty value
+// list, a sentinel value, returning the text as it is, and the placeholder
+// guard forced either way. The tests in "BaseService API key redaction" kill
+// all five.
 describe("BaseService API key redaction", () => {
 	const KEY = "sk-live-mt31-secret";
 

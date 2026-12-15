@@ -4,6 +4,26 @@
  * parser, a bare "Bearer" header, and a mismatched credential whose rejection
  * the older test only checked from inside next() (where the throw is swallowed
  * by the middleware's own try/catch).
+ *
+ * MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 52
+ * survivors in src/lib/auth.ts. 45 are in Clerk-only code (parseCsv, the Clerk
+ * environment and configuration checks, decodeClerkV2Permissions,
+ * authorizeClerkClaims and verifyClerkToken). Clerk is removed on or after
+ * 2027-01-31, so they are skipped, as MT32 did. These 7 are outside Clerk and
+ * cannot change observable behaviour, so they have no test. Line numbers are
+ * those of that run.
+ *
+ * - 31, 207, 208 and 470 the `"utf8"` argument of a hash update to "":
+ *   getPrincipalOwnerKey, both digests in timingSafeEqual and the bearer
+ *   principal id. An empty input encoding falls back to utf8, and a scratch
+ *   comparison on ASCII and non-ASCII strings gave equal digests.
+ * - 196 `scheme?.toLowerCase` to `scheme.toLowerCase` in extractBearerToken:
+ *   `"".split(/\s+/)` is `[""]`, so the split of a trimmed header always has a
+ *   first element and `scheme` is never undefined.
+ * - 197 `token?.trim()` to `token` and 202 `token.trim()` to `token`: the header
+ *   was trimmed and split on `\s+`, which is the whitespace `trim()` strips, so
+ *   `token` is either undefined or a run with no whitespace in it. Trimming it
+ *   again changes nothing, and `!token` and `!token?.trim()` agree.
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";

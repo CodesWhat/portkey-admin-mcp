@@ -10,6 +10,41 @@ import {
 	redactLogHeaders,
 } from "../src/lib/credential-redaction.js";
 
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 39
+// survivors in src/lib/credential-redaction.ts. 4 (285, 423, 477 and 557, the
+// depth cap and `depth + 1` mutants) were already killed by the CV35 tests
+// that landed after that run. 25 are killed in the "MT37" blocks at the bottom
+// of this file. These 10 cannot change observable behaviour, so they have no
+// test. Line numbers are those of that run.
+//
+// - 31 `/[_\-.\s]+/` to `/[_\-.\s]/` in keyWords: the split then yields empty
+//   words between adjacent separators, and the `.filter(Boolean)` on the next
+//   line drops them.
+// - 44 `word.length > 5` to true: a word of 5 or fewer characters that ends in
+//   "token" is "token", which the first operand of the `&&` already handles.
+// - 51 `next === undefined` to false: `TOKEN_NON_SECRET_NEXT.has(undefined)` is
+//   false, so `!has(next)` is true for a missing next word anyway.
+// - 230 `end < value.length` to `<=`: charAt(length) is "", which matches no
+//   authority terminator, so `end` steps once past the string. The slice that
+//   follows clamps it, and `end` isn't read again.
+// - 243 `copied === 0` to false: `out` is only appended to together with
+//   `copied` moving off 0, so at 0 `out + value.slice(0)` is `value`.
+// - 429 `value && typeof value === "object"` to true: the values left at that
+//   point (numbers, booleans, null, undefined) come back unchanged from
+//   maskHeaderObject too.
+// - 504 the `catch` body in redactCredentialHeadersAt to `{}`: `parsed` stays
+//   undefined and the check on the next line returns `headers` as well.
+// - 507 `!Array.isArray(parsed) && !isPlainObject(parsed)` to false: a JSON
+//   scalar then goes through redactHeaderStructure, which hands it back, and
+//   its serialisation equals itself, so `headers` is returned.
+// - 553 `typeof value === "string"` to true, in redactLogNode: a non-string
+//   header map reaches redactAuditHeadersAt, which skips the JSON check for a
+//   non-string and calls the same redactCredentialHeadersAt at the same depth
+//   as the branch below it. A scalar comes back as it is from both.
+// - 556 `Array.isArray(value) || isPlainObject(value)` to true: a scalar goes
+//   to redactCredentialHeadersAt, which returns it as it is, the same value
+//   redactLogNode returns for it.
+
 const MASK = "[REDACTED]";
 
 describe("isCredentialHeaderName", () => {
@@ -1391,5 +1426,216 @@ describe("depth cap and non-string values in header redaction", () => {
 			assert.notEqual(out, raw);
 			if (out !== MASK) assert.ok((out as string).includes(MASK));
 		}
+	});
+});
+
+/**
+ * Runs `fn` with JSON.stringify throwing `error` on its `nth` call (1-based) and
+ * behaving normally otherwise. The real stack-overflow inputs depend on the
+ * engine's stack size, so this reaches the "too deep to serialise" branches on
+ * any node.
+ */
+function withStringifyFailing(
+	nth: number,
+	error: Error,
+	fn: () => unknown,
+): unknown {
+	const real = JSON.stringify;
+	let calls = 0;
+	JSON.stringify = ((...args: unknown[]) => {
+		calls += 1;
+		if (calls === nth) throw error;
+		return Reflect.apply(real, JSON, args);
+	}) as typeof JSON.stringify;
+	try {
+		return fn();
+	} finally {
+		JSON.stringify = real;
+	}
+}
+
+describe("MT37 serialisation failures in header redaction", () => {
+	const raw = '{"x-trace":"https://u:p@h/x"}';
+
+	it("masks a header string whole when the redacted copy can't be serialised", () => {
+		const overflow = new RangeError("Maximum call stack size exceeded");
+
+		assert.equal(
+			withStringifyFailing(1, overflow, () => redactCredentialHeaders(raw)),
+			MASK,
+		);
+		assert.equal(
+			withStringifyFailing(1, overflow, () => redactAuditRequestHeaders(raw)),
+			MASK,
+		);
+	});
+
+	it("masks a header string whole when only the original can't be serialised", () => {
+		const overflow = new RangeError("Maximum call stack size exceeded");
+
+		assert.equal(
+			withStringifyFailing(2, overflow, () => redactCredentialHeaders(raw)),
+			MASK,
+		);
+		assert.equal(
+			withStringifyFailing(2, overflow, () => redactAuditRequestHeaders(raw)),
+			MASK,
+		);
+	});
+
+	it("lets an error that isn't a RangeError through", () => {
+		for (const nth of [1, 2]) {
+			assert.throws(
+				() =>
+					withStringifyFailing(nth, new TypeError("not serialisable"), () =>
+						redactCredentialHeaders(raw),
+					),
+				TypeError,
+			);
+		}
+	});
+
+	it("still masks the userinfo when nothing fails", () => {
+		assert.equal(
+			withStringifyFailing(0, new RangeError("never"), () =>
+				redactCredentialHeaders(raw),
+			),
+			`{"x-trace":"https://${MASK}@h/x"}`,
+		);
+	});
+});
+
+describe("MT37 scheme walk in URL userinfo masking", () => {
+	const urlOf = (value: string): string =>
+		(redactCredentials({ server_url: value }) as { server_url: string })
+			.server_url;
+
+	it("reads a scheme of 32 characters and no more", () => {
+		const longest = `a${"1".repeat(31)}://u:p@h`;
+		const tooLong = `a${"1".repeat(32)}://u:p@h`;
+
+		assert.equal(urlOf(longest), `a${"1".repeat(31)}://${MASK}@h`);
+		assert.equal(urlOf(tooLong), tooLong);
+	});
+
+	it("leaves a :// alone when no letter starts a scheme in front of it", () => {
+		for (const value of [
+			"://user:pass@host/x",
+			" ://user:pass@host/x",
+			"1://user:pass@host/x",
+			"12345://user:pass@host/x",
+			"-.+://user:pass@host/x",
+		]) {
+			assert.equal(urlOf(value), value, value);
+		}
+	});
+
+	it("still masks a scheme that starts with a letter and holds digits, plus, dot and dash", () => {
+		assert.equal(
+			urlOf("a1+b.c-d://user:pass@host/x"),
+			`a1+b.c-d://${MASK}@host/x`,
+		);
+		assert.equal(urlOf("2https://user:pass@host/x"), `2https://${MASK}@host/x`);
+	});
+});
+
+describe("MT37 repeated header values keep their own array", () => {
+	it("returns the array it was given when no item holds userinfo", () => {
+		const repeated = ["text/html", "application/json", 3];
+
+		const out = redactCredentialHeaders({ "x-multi": repeated }) as Record<
+			string,
+			unknown
+		>;
+
+		assert.strictEqual(out["x-multi"], repeated);
+	});
+
+	it("returns a new array when an item holds userinfo", () => {
+		const repeated = ["https://u:p@h/x", "plain"];
+
+		const out = redactCredentialHeaders({ "x-multi": repeated }) as Record<
+			string,
+			unknown
+		>;
+
+		assert.notStrictEqual(out["x-multi"], repeated);
+		assert.deepEqual(out["x-multi"], [`https://${MASK}@h/x`, "plain"]);
+		assert.deepEqual(repeated, ["https://u:p@h/x", "plain"]);
+	});
+});
+
+describe("MT37 depth of header values in lists and strings of a deep log", () => {
+	// A log object holding `headers` at depth L hands the header collection to
+	// the redactor at L + 1. A list entry adds one more and its value one more
+	// again, so a repeated value in a list collapses at L = 61 (depth 64). A
+	// header string is parsed at L + 1 and its value sits one level down, so it
+	// collapses at L = 62.
+	const url = "https://u:p@h";
+	const kept = [`https://${MASK}@h`];
+
+	function endOf(log: unknown): unknown {
+		return descend(log).end;
+	}
+
+	it("collapses a repeated value in a pair list at the cap and not before", () => {
+		const at = redactLogHeaders(nest(61, { headers: [["x-multi", [url]]] }));
+		const below = redactLogHeaders(nest(60, { headers: [["x-multi", [url]]] }));
+
+		assert.deepEqual(endOf(at), { headers: [["x-multi", MASK]] });
+		assert.deepEqual(endOf(below), { headers: [["x-multi", kept]] });
+	});
+
+	it("collapses a repeated value in a name/value list at the cap and not before", () => {
+		const at = redactLogHeaders(
+			nest(61, { headers: [{ name: "x-multi", value: [url] }] }),
+		);
+		const below = redactLogHeaders(
+			nest(60, { headers: [{ name: "x-multi", value: [url] }] }),
+		);
+
+		assert.deepEqual(endOf(at), {
+			headers: [{ name: "x-multi", value: MASK }],
+		});
+		assert.deepEqual(endOf(below), {
+			headers: [{ name: "x-multi", value: kept }],
+		});
+	});
+
+	it("collapses a repeated value in a header string at the cap and not before", () => {
+		const headers = JSON.stringify({ "x-multi": [url] });
+		const at = redactLogHeaders(nest(62, { headers }));
+		const below = redactLogHeaders(nest(61, { headers }));
+
+		assert.deepEqual(endOf(at), {
+			headers: JSON.stringify({ "x-multi": MASK }),
+		});
+		assert.deepEqual(endOf(below), {
+			headers: JSON.stringify({ "x-multi": kept }),
+		});
+	});
+});
+
+describe("MT37 depth cap in redactCredentials", () => {
+	it("collapses arrays and objects at the cap", () => {
+		assert.deepEqual(descendArray(redactCredentials(nestArray(200, "leaf"))), {
+			hops: 64,
+			end: MASK,
+		});
+		assert.deepEqual(descend(redactCredentials(nest(200, "leaf"))), {
+			hops: 64,
+			end: MASK,
+		});
+	});
+
+	it("keeps the shape of arrays and objects below the cap", () => {
+		assert.deepEqual(descendArray(redactCredentials(nestArray(63, "leaf"))), {
+			hops: 63,
+			end: "leaf",
+		});
+		assert.deepEqual(descend(redactCredentials(nest(63, "leaf"))), {
+			hops: 63,
+			end: "leaf",
+		});
 	});
 });

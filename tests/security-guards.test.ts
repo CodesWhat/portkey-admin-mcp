@@ -21,7 +21,8 @@ import { Logger } from "../src/lib/logger.js";
 //   null. Both callers only test the result for truthiness.
 // - 44 `value.trim()` to `value`: normalizeHostWithoutPort only sees allow-list
 //   entries, and parseOrigins already trimmed those. Only a caller that pushes
-//   into the array getAllowedOrigins() returns could tell.
+//   into the array getAllowedOrigins() returns could tell, and MT37 does that
+//   in "trims an entry pushed onto the live allow-list", so it is killed.
 // - 47 (three mutants, one never covered): with no closing bracket, falling
 //   through gives a remainder equal to the whole entry, which starts with `[`,
 //   so it matches neither remainder test and returns `normalized` anyway.
@@ -47,6 +48,20 @@ import { Logger } from "../src/lib/logger.js";
 // - 705 the catch body in closeRateLimitStore: the `.catch` on the create
 //   promise already cleared it before the rejection reaches this await, and
 //   `!rateLimitRedisClient` returns right after.
+//
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 23
+// survivors in src/lib/security.ts. 20 are the MT30 ones above, still
+// equivalent, and 44 is now killed. These 2 are new, so they are recorded here.
+//
+// - 702 (two mutants) `!rateLimitRedisClient && rateLimitRedisCreatePromise`
+//   to true, and `&&` to `||`, in closeRateLimitStore: the client and the
+//   create promise are set together by getRateLimitRedisClient (promise first,
+//   client after it resolves), cleared together at the end of this function,
+//   and the `.catch` clears only the promise while the client is still unset.
+//   So the states are both unset, promise only, or both set. With both unset the
+//   mutant awaits undefined and writes undefined over undefined. With both set
+//   it awaits the promise the client came from and writes the same client back.
+//   Only a client set with no promise would differ, and nothing produces that.
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
@@ -320,6 +335,13 @@ describe("Host header guards", () => {
 
 		await configure({ ALLOWED_ORIGINS: "[FE80::1]:9" });
 		assert.equal(security.isAllowedHost("[fe80::1]"), true);
+	});
+
+	it("trims an entry pushed onto the live allow-list after it was parsed (MT37)", async () => {
+		await configure({ ALLOWED_ORIGINS: "http://corp.example" });
+		security.getAllowedOrigins().push(" [FE80::1]:8080 ");
+		assert.equal(security.isAllowedHost("[fe80::1]"), true);
+		assert.equal(security.isAllowedHost("[fe80::2]"), false);
 	});
 });
 

@@ -346,6 +346,18 @@ function postWithHost(
 // - 959 and 966 `!sigintHandler` and `!sigtermHandler` to true: both handlers
 //   are cleared in the same place `server` is, so they are always unset once
 //   startHttpServer gets past its `if (server)` check.
+//
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 17
+// survivors in src/lib/http-app.ts. 16 are the MT30 ones above, still
+// equivalent: all five at 119, 158 and 160, 187, 189, 196 and 579, 665, 702,
+// 803, 965 and 972. #377 moved `getServerConfig("http")` into
+// createHttpAppRuntime after that run, so its mutants were applied by hand
+// (the argument emptied, dropped or set to "stdio"), and the suite kills all
+// three. This 1 is new:
+//
+// - 123 `host.trim()` to `host` in normalizeAdvertisedHost: the only caller
+//   passes config.host, and getServerConfig has already trimmed MCP_HOST (and
+//   rejects a blank one), so trimming it again is a no-op.
 
 describe("http-app guard behavior", { concurrency: false }, () => {
 	it("treats a zero hop count as a numeric trust proxy setting", async () => {
