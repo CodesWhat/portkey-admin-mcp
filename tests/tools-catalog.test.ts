@@ -1464,6 +1464,43 @@ describe("integrations tools — get_integration provider configuration fields",
 			assert.ok(!text.includes(leaked), `${leaked} leaked`);
 		}
 	});
+
+	it("returns no configurations when the integration has none", async () => {
+		const callbacks = registerToolCallbacks((server) => {
+			registerIntegrationsTools(
+				server as never,
+				{
+					integrations: {
+						getIntegration: async (_slug: string) => ({
+							id: "int_3",
+							name: "Bare",
+							slug: "bare",
+							ai_provider_id: "openai",
+							status: "active" as const,
+							description: null,
+							organisation_id: "org_1",
+							created_at: "2026-01-01T00:00:00.000Z",
+							last_updated_at: null,
+							object: "integration" as const,
+						}),
+					},
+				} as never,
+			);
+		});
+
+		const cb = callbacks.get("get_integration");
+		assert.ok(cb);
+		const result = (await cb({ slug: "bare" })) as {
+			content: Array<{ text: string }>;
+		};
+		const payload = JSON.parse(result.content[0]?.text ?? "{}") as Record<
+			string,
+			unknown
+		>;
+
+		assert.equal(payload.id, "int_3");
+		assert.equal("configurations" in payload, false);
+	});
 });
 
 describe("integrations tools — path encoding", () => {

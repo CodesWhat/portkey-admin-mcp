@@ -1926,6 +1926,29 @@ describe("MT26 http-app response and startup guards", {
 		});
 	});
 
+	it("answers a /mcp POST with no content-type header with the same 415", async () => {
+		await withListeningApp({}, async ({ baseUrl }) => {
+			// A string body would make fetch add a text/plain content-type, so send
+			// bytes and leave the header out.
+			const { authorization, accept } = mcpHeaders();
+			const response = await fetch(`${baseUrl}/mcp`, {
+				method: "POST",
+				headers: { authorization, accept },
+				body: Buffer.from(INITIALIZE_BODY),
+			});
+			await assertJsonRpcError(response, {
+				status: 415,
+				code: -32000,
+				message: "Content-Type must be application/json",
+			});
+		});
+	});
+
+	// CV35: the "Hostname is required" throw for MCP_PUBLIC_BASE_URL has no test
+	// because no input reaches it. The check above it limits the scheme to http
+	// and https, and the WHATWG URL parser rejects an http(s) URL with an empty
+	// host (new URL("http://") and new URL("https:///") throw, and "http:///x"
+	// takes x as the host), so a parsed URL here always has a hostname.
 	it("rejects requests beyond MCP_MAX_SESSIONS with a 503 JSON-RPC error", async () => {
 		await withListeningApp({ MCP_MAX_SESSIONS: "1" }, async ({ baseUrl }) => {
 			let release: (() => void) | undefined;

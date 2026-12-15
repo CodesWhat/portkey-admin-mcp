@@ -24,6 +24,7 @@ import {
 	resetHttpAuthStateForTest,
 	warnIfDeprecatedAuthMode,
 } from "../src/lib/auth.js";
+import { Logger } from "../src/lib/logger.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -321,6 +322,43 @@ describe("getHttpAuthConfig under clerk mode", () => {
 			(err: unknown) => {
 				assert.ok(err instanceof Error);
 				assert.match(err.message, /invalid https URL: CLERK_ISSUER/);
+				return true;
+			},
+		);
+	});
+
+	it("throws for CLERK_ISSUER and CLERK_JWKS_URL values that don't parse as URLs", async () => {
+		process.env.MCP_AUTH_MODE = "clerk";
+		allowTestClerkSubject();
+		process.env.CLERK_ISSUER = "not a url";
+		process.env.CLERK_AUDIENCE = "my-audience";
+		process.env.CLERK_JWKS_URL = "::::";
+
+		assert.throws(
+			() => resetHttpAuthStateForTest(),
+			(err: unknown) => {
+				assert.ok(err instanceof Error);
+				assert.match(
+					err.message,
+					/invalid https URL: CLERK_ISSUER, CLERK_JWKS_URL/,
+				);
+				return true;
+			},
+		);
+	});
+
+	it("treats a comma-only list as unset, so clerk mode reports it missing", async () => {
+		process.env.MCP_AUTH_MODE = "clerk";
+		allowTestClerkSubject();
+		process.env.CLERK_ISSUER = "https://clerk.example.com";
+		process.env.CLERK_AUDIENCE = " , ,";
+		delete process.env.CLERK_JWKS_URL;
+
+		assert.throws(
+			() => resetHttpAuthStateForTest(),
+			(err: unknown) => {
+				assert.ok(err instanceof Error);
+				assert.match(err.message, /missing: CLERK_AUDIENCE/);
 				return true;
 			},
 		);
@@ -1199,6 +1237,90 @@ describe("clerk auth mode deprecation warning", () => {
 		warnIfDeprecatedAuthMode(baseConfig("bearer"));
 		warnIfDeprecatedAuthMode(baseConfig("none"));
 		assert.equal(lines.length, 0);
+	});
+});
+
+// verifyClerkToken re-checks the JWKS URL, issuer and audience before it builds
+// a verifier. Env parsing already refuses a clerk config without them, so only
+// a config object altered after load reaches these checks. getHttpAuthConfig
+// hands out the live object, which is how a test gets one there.
+describe("clerk verification with an incomplete config", () => {
+	afterEach(() => {
+		mock.restoreAll();
+		resetEnv();
+		resetHttpAuthStateForTest();
+	});
+
+	async function rejectionReason(
+		strip: (config: ReturnType<typeof getHttpAuthConfig>) => void,
+	): Promise<{ status?: number; body?: unknown; reason?: unknown }> {
+		process.env.MCP_AUTH_MODE = "clerk";
+		allowTestClerkSubject();
+		process.env.CLERK_ISSUER = "https://clerk.example.com";
+		process.env.CLERK_AUDIENCE = "test-audience";
+		delete process.env.CLERK_JWKS_URL;
+		resetHttpAuthStateForTest();
+		strip(getHttpAuthConfig());
+
+		const warnings: Array<{ metadata?: { reason?: unknown } }> = [];
+		mock.method(Logger, "warn", (_message: string, extra?: object) => {
+			warnings.push(extra as { metadata?: { reason?: unknown } });
+		});
+
+		const { response, state } = createMockResponse();
+		let nextCalled = false;
+		await mcpAuthMiddleware(
+			createMockRequest({
+				authorization:
+					"Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEyMyJ9.sig",
+			}) as never,
+			response as never,
+			() => {
+				nextCalled = true;
+			},
+		);
+
+		assert.equal(nextCalled, false);
+		assert.equal(warnings.length, 1);
+		return {
+			status: state.statusCode,
+			body: state.body,
+			reason: warnings[0]?.metadata?.reason,
+		};
+	}
+
+	it("answers 401 when the JWKS URL is missing", async () => {
+		const outcome = await rejectionReason((config) => {
+			config.jwksUrl = undefined;
+		});
+		assert.equal(outcome.status, 401);
+		assert.deepEqual(outcome.body, {
+			error: "Unauthorized: Token validation failed",
+		});
+		assert.equal(outcome.reason, "Missing Clerk JWKS URL configuration");
+	});
+
+	it("answers 401 when the issuer is missing", async () => {
+		const outcome = await rejectionReason((config) => {
+			config.issuer = undefined;
+		});
+		assert.equal(outcome.status, 401);
+		assert.equal(outcome.reason, "Missing Clerk issuer configuration");
+	});
+
+	it("answers 401 when the audience is missing or empty", async () => {
+		const missing = await rejectionReason((config) => {
+			config.audience = undefined;
+		});
+		assert.equal(missing.status, 401);
+		assert.equal(missing.reason, "Missing Clerk audience configuration");
+
+		mock.restoreAll();
+		const empty = await rejectionReason((config) => {
+			config.audience = [];
+		});
+		assert.equal(empty.status, 401);
+		assert.equal(empty.reason, "Missing Clerk audience configuration");
 	});
 });
 

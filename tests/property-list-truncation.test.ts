@@ -373,6 +373,11 @@ describe("takeListItems", () => {
 	});
 });
 
+// CV35: the closing `return undefined` of nextPageFor (after its loop) has no
+// test because it can't run. The guard above the loop admits only safe integers
+// of at least 1, so the loop always starts at a size of at least 1 and size 1
+// divides every offset. Every input the function can't page is already refused
+// by that guard and covered below.
 describe("nextPageFor over the whole safe-integer range", () => {
 	function largestDivisorAtMost(offset: number, limit: number): number {
 		for (let size = Math.min(limit, offset); size >= 1; size -= 1) {

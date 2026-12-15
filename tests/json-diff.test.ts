@@ -47,6 +47,11 @@ describe("diffJson", () => {
 		]);
 	});
 
+	// CV35: compareKeys never returns its final 0 (equal keys), so that branch has
+	// no test. It only sorts Object.keys() output and a Set of those keys, and
+	// neither holds the same key twice. The line that declares diffJson also
+	// shows as uncovered in node's report. That is a source-map artifact of the
+	// function header, not code that doesn't run.
 	it("orders object changes by key regardless of insertion order", () => {
 		const a = diffJson({ z: 1, a: 1 }, { a: 2, z: 2 });
 		const b = diffJson({ a: 1, z: 1 }, { z: 2, a: 2 });
