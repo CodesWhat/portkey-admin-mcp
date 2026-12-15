@@ -399,6 +399,66 @@ describe("read-only tool registration", () => {
 			info.mock.restore();
 		}
 	});
+
+	it("warns once when the domain and read-only selection leaves no tools", () => {
+		clearFilters();
+		const info = mock.method(Logger, "info", () => {});
+		const warn = mock.method(Logger, "warn", () => {});
+		try {
+			process.env.PORTKEY_TOOL_DOMAINS = "tracing";
+			process.env.PORTKEY_READ_ONLY = "true";
+			logToolFilter();
+			assert.equal(warn.mock.callCount(), 1);
+			const [message, extra] = warn.mock.calls[0]?.arguments ?? [];
+			assert.match(String(message), /exposes no tools/);
+			assert.match(String(message), /PORTKEY_TOOL_DOMAINS=tracing/);
+			assert.match(String(message), /PORTKEY_READ_ONLY=true/);
+			assert.deepEqual(extra, {
+				metadata: {
+					toolCount: 0,
+					selection: ["PORTKEY_TOOL_DOMAINS=tracing", "PORTKEY_READ_ONLY=true"],
+				},
+			});
+			assert.equal(info.mock.callCount(), 0);
+
+			// Discover mode counts the registry behind call_tool, so it is zero too.
+			warn.mock.resetCalls();
+			process.env.PORTKEY_TOOL_MODE = "discover";
+			logToolFilter();
+			assert.equal(warn.mock.callCount(), 1);
+			assert.match(
+				String(warn.mock.calls[0]?.arguments[0]),
+				/PORTKEY_TOOL_MODE=discover/,
+			);
+			delete process.env.PORTKEY_TOOL_MODE;
+
+			// A selection that still has tools stays quiet.
+			warn.mock.resetCalls();
+			for (const [domains, readOnly] of [
+				[undefined, undefined],
+				["prompts", "true"],
+				["tracing", undefined],
+			] as const) {
+				clearFilters();
+				if (domains) process.env.PORTKEY_TOOL_DOMAINS = domains;
+				if (readOnly) process.env.PORTKEY_READ_ONLY = readOnly;
+				logToolFilter();
+			}
+			assert.equal(warn.mock.callCount(), 0);
+
+			// A name list that empties the set still throws instead of warning.
+			clearFilters();
+			process.env.PORTKEY_TOOL_DOMAINS = "tracing";
+			process.env.PORTKEY_READ_ONLY = "true";
+			process.env.PORTKEY_TOOLS = "list_prompts";
+			assert.throws(() => logToolFilter(), /leave no tools registered/);
+			assert.equal(warn.mock.callCount(), 0);
+		} finally {
+			delete process.env.PORTKEY_TOOL_MODE;
+			info.mock.restore();
+			warn.mock.restore();
+		}
+	});
 });
 
 describe("PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE", () => {

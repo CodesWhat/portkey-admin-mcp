@@ -369,12 +369,29 @@ export function logToolFilter(): void {
 		return;
 	}
 
+	const domains = resolveToolDomains();
 	const toolCount = registerAllTools(
 		{ registerTool: () => undefined } as unknown as McpServer,
 		{} as PortkeyService,
-		{ domains: resolveToolDomains(), readOnly, ...nameFilter },
+		{ domains, readOnly, ...nameFilter },
 	);
 	assertToolsRegistered(toolCount, readOnly, nameFilter);
+
+	if (toolCount === 0) {
+		// assertToolsRegistered already threw when a name list is active, so this
+		// is the domain and read-only selection alone. In discover mode the count
+		// is the registry behind call_tool, so zero still leaves nothing to call.
+		const selection = [
+			...(domains ? [`PORTKEY_TOOL_DOMAINS=${domains.join(",")}`] : []),
+			...(readOnly ? ["PORTKEY_READ_ONLY=true"] : []),
+			...(toolMode === "discover" ? ["PORTKEY_TOOL_MODE=discover"] : []),
+		];
+		Logger.warn(
+			`The server exposes no tools: the active selection (${selection.join(", ")}) leaves nothing registered. Widen PORTKEY_TOOL_DOMAINS or turn off PORTKEY_READ_ONLY`,
+			{ metadata: { toolCount, selection } },
+		);
+		return;
+	}
 
 	const discoverNote =
 		toolMode === "discover"

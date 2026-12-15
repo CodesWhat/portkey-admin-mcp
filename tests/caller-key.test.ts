@@ -53,6 +53,7 @@ const MANAGED_ENV_KEYS = [
 	"PORTKEY_API_KEY",
 	"PORTKEY_BASE_URL",
 	"PORTKEY_CALLER_KEYS",
+	"PORTKEY_READ_ONLY",
 	"PORTKEY_TOOL_DOMAINS",
 	"PORTKEY_TOOL_MODE",
 	"RATE_LIMIT_ENABLED",
@@ -1015,6 +1016,29 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 					for (const call of warn.mock.calls) {
 						assert.ok(!String(call.arguments[0]).includes(ENV_KEY));
 					}
+				} finally {
+					warn.mock.restore();
+					await runtime.closeHttpApp();
+					restore();
+				}
+			}
+		});
+
+		it("warns once at HTTP startup when the selection leaves no tools", async () => {
+			for (const [env, expected] of [
+				[{ PORTKEY_TOOL_DOMAINS: "tracing", PORTKEY_READ_ONLY: "true" }, 1],
+				[{ PORTKEY_TOOL_DOMAINS: "prompts", PORTKEY_READ_ONLY: "true" }, 0],
+				[{ PORTKEY_TOOL_DOMAINS: "tracing" }, 0],
+				[{}, 0],
+			] as const) {
+				const restore = applyEnvironment({ ...env });
+				const warn = mock.method(Logger, "warn", () => {});
+				const runtime = createHttpAppRuntime();
+				try {
+					const noTools = warn.mock.calls.filter((call) =>
+						String(call.arguments[0]).includes("exposes no tools"),
+					);
+					assert.equal(noTools.length, expected, JSON.stringify(env));
 				} finally {
 					warn.mock.restore();
 					await runtime.closeHttpApp();
