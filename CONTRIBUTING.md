@@ -114,7 +114,9 @@ child in a test, pass `...process.env` to it so the mutant stays active.
 Jazzer.js runs coverage-guided fuzz targets from `fuzz/`, one file per target:
 the request-path classifiers, the Host and Origin allow-list, the private-host
 guard, credential redaction, header redaction for logs and audit records,
-`buildQueryString` and `diffJson`. Each target
+`buildQueryString`, `diffJson`, the caller-key header check, exact-value
+scrubbing of tool results, the `time_range` grammar and the path segment
+guard. Each target
 throws when an invariant breaks and judges the code against the oracles the
 seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
 replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a

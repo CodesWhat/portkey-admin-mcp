@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { FuzzedDataProvider } from "@jazzer.js/core";
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import {
+	redactResultValues,
+	redactStringValues,
+	scrubPayload,
+} from "../src/lib/redact-values.js";
+
+// Coverage-guided fuzz target for the exact-value scrubbing in
+// src/lib/redact-values.ts: redactStringValues, scrubPayload and
+// redactResultValues. The per-caller Portkey key is the value being scrubbed,
+// so the key is at least 16 characters (the floor parseCallerKeyHeader
+// enforces). The fuzz input plants it, raw and in its encodeURIComponent form,
+// in random text, and in every place a tool result carries a string: the
+// envelope's data, property names, nested arrays and objects, the text block,
+// `_meta`, and the fields of non-text content blocks. Base64 `data` and
+// `blob` fields hold random bytes with no key in them and have to come back as
+// they went in.
+//
+// The key is built from characters that include a quote and a backslash (so
+// its JSON-escaped spelling differs from the raw one) and `%`, `+` and `/`
+// (so its percent-encoded spelling differs too), and no `[` or `]`, so a
+// replacement can't join with its neighbours into a new copy of the key.
+//
+// Invariants:
+//   - The output never holds the raw key, its encoded form or its JSON-escaped
+//     form, in any string value or property name, at any depth.
+//   - Nothing throws on arbitrary nested objects, arrays and primitives.
+//   - A binary `data` or `blob` field on a content block is unchanged, and so
+//     is the block's `type`.
+//   - Text with no key in it comes back unchanged, and scrubbing is
+//     idempotent.
+//   - The result is JSON-serialisable and the inputs are not modified.
+
+const KEY_CHARS = [
+	..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+	..."-_.~!*'()%+/=@:\"\\ &?#é日",
+];
+const FILLER = [...'abcdefghijklmnopqrstuvwxyz 0123456789-_.:/\n\t"\\{}[],%'];
+const MAX_DEPTH = 30;
+const BLOCK_TYPES = ["text", "image", "audio", "resource", "resource_link"];
+
+function consumeKey(input: FuzzedDataProvider): string {
+	const length = input.consumeIntegralInRange(16, 30);
+	let key = "";
+	for (let i = 0; i < length; i++) {
+		key += KEY_CHARS[input.consumeIntegralInRange(0, KEY_CHARS.length - 1)];
+	}
+	return key;
+}
+
+function filler(input: FuzzedDataProvider): string {
+	const length = input.consumeIntegralInRange(0, 12);
+	let out = "";
+	for (let i = 0; i < length; i++) {
+		out += FILLER[input.consumeIntegralInRange(0, FILLER.length - 1)];
+	}
+	return out;
+}
+
+/** Random text with the key planted in some of its spellings. */
+function planted(input: FuzzedDataProvider, key: string): string {
+	const parts: string[] = [filler(input)];
+	const count = input.consumeIntegralInRange(0, 3);
+	for (let i = 0; i < count; i++) {
+		const form = input.consumeIntegralInRange(0, 2);
+		parts.push(
+			form === 0
+				? key
+				: form === 1
+					? encodeURIComponent(key)
+					: JSON.stringify(key).slice(1, -1),
+			filler(input),
+		);
+	}
+	return parts.join("");
+}
+
+// Under a content block (outside its own `_meta`) a string called `data` or
+// `blob` is binary and is left alone, so `plain` keeps those names out there.
+function nested(
+	input: FuzzedDataProvider,
+	key: string,
+	depth: number,
+	plain = false,
+): unknown {
+	const pick = input.consumeIntegralInRange(0, depth >= MAX_DEPTH ? 3 : 7);
+	switch (pick) {
+		case 0:
+			return planted(input, key);
+		case 1:
+			return input.consumeIntegralInRange(-5, 5);
+		case 2:
+			return input.consumeBoolean() ? null : input.consumeBoolean();
+		case 3:
+			return input.consumeBoolean() ? undefined : filler(input);
+		case 4:
+		case 5: {
+			const length = input.consumeIntegralInRange(0, 3);
+			return Array.from({ length }, () => nested(input, key, depth + 1, plain));
+		}
+		default: {
+			const record: Record<string, unknown> = {};
+			const length = input.consumeIntegralInRange(0, 4);
+			for (let i = 0; i < length; i++) {
+				// Names collide on purpose: two names that scrub to the same text
+				// must not merge, and "__proto__" must stay an ordinary name.
+				const name = input.consumeBoolean()
+					? planted(input, key)
+					: ((plain
+							? ["error", "ok", "_meta", "__proto__", "x", "y"]
+							: ["data", "blob", "error", "ok", "_meta", "__proto__"])[
+							input.consumeIntegralInRange(0, 5)
+						] ?? "x");
+				Object.defineProperty(record, name, {
+					value: nested(input, key, depth + 1, plain),
+					enumerable: true,
+					writable: true,
+					configurable: true,
+				});
+			}
+			return record;
+		}
+	}
+}
+
+function binary(input: FuzzedDataProvider): string {
+	const length = input.consumeIntegralInRange(0, 24);
+	let out = "";
+	const alphabet =
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
+	for (let i = 0; i < length; i++) {
+		out += alphabet[input.consumeIntegralInRange(0, alphabet.length - 1)];
+	}
+	return out;
+}
+
+function block(
+	input: FuzzedDataProvider,
+	key: string,
+): Record<string, unknown> & { type: string } {
+	const type =
+		BLOCK_TYPES[input.consumeIntegralInRange(0, BLOCK_TYPES.length - 1)] ??
+		"text";
+	const out: Record<string, unknown> & { type: string } = { type };
+	if (type === "text") {
+		out.text = planted(input, key);
+	} else if (type === "image" || type === "audio") {
+		out.data = binary(input);
+		out.mimeType = planted(input, key);
+	} else if (type === "resource") {
+		out.resource = {
+			uri: planted(input, key),
+			blob: binary(input),
+			text: planted(input, key),
+		};
+	} else {
+		out.uri = planted(input, key);
+		out.description = planted(input, key);
+	}
+	if (input.consumeBoolean()) out.annotations = nested(input, key, 0, true);
+	if (input.consumeBoolean()) out._meta = nested(input, key, 0);
+	return out;
+}
+
+/** Every string value, and property name when asked, under a node. */
+function strings(node: unknown, names: boolean, out: string[] = []): string[] {
+	if (typeof node === "string") {
+		out.push(node);
+	} else if (Array.isArray(node)) {
+		for (const item of node) strings(item, names, out);
+	} else if (node !== null && typeof node === "object") {
+		for (const [name, inner] of Object.entries(node)) {
+			if (names) out.push(name);
+			strings(inner, names, out);
+		}
+	}
+	return out;
+}
+
+// Property names are scrubbed in the envelope's payload only. In a content
+// block and in `_meta` they are protocol names, so only values are checked
+// there (`names` false) and the serialised form, which holds the names, is
+// left out.
+function assertClean(
+	label: string,
+	node: unknown,
+	key: string,
+	names = true,
+): void {
+	if (node === undefined) return;
+	const forms = [
+		key,
+		encodeURIComponent(key),
+		JSON.stringify(key).slice(1, -1),
+	];
+	for (const text of strings(node, names)) {
+		for (const form of forms) {
+			assert.ok(
+				!text.includes(form),
+				`${label}: ${form} survived in ${text} (output ${JSON.stringify(node)})`,
+			);
+		}
+	}
+	if (!names) return;
+	// The serialised output is what the client sees.
+	const serialised = JSON.stringify(node);
+	assert.equal(typeof serialised, "string");
+	for (const form of forms) {
+		assert.ok(!serialised.includes(form), `${label}: ${form} in serialised`);
+	}
+}
+
+function checkText(input: FuzzedDataProvider, key: string): void {
+	const text = planted(input, key);
+	const out = redactStringValues(text, [key]);
+	assertClean("string", out, key);
+	assert.equal(redactStringValues(out, [key]), out, "string not idempotent");
+	const clean = filler(input);
+	if (!clean.includes(key)) {
+		assert.equal(redactStringValues(clean, [key]), clean);
+	}
+	assert.equal(redactStringValues(text, []), text);
+}
+
+function checkPayload(input: FuzzedDataProvider, key: string): void {
+	const payload = nested(input, key, 0);
+	const before = JSON.stringify(payload);
+	const out = scrubPayload(payload, [key]);
+	assert.equal(JSON.stringify(payload), before, "scrubPayload changed input");
+	assertClean("payload", out, key);
+}
+
+function checkResult(input: FuzzedDataProvider, key: string): void {
+	const blocks = Array.from(
+		{ length: input.consumeIntegralInRange(0, 3) },
+		() => block(input, key),
+	);
+	const result: Record<string, unknown> = { content: blocks };
+	if (input.consumeBoolean()) {
+		result.structuredContent = {
+			ok: input.consumeBoolean(),
+			data: nested(input, key, 0),
+			// The names inside `error` are protocol names and stay as they are, so
+			// the planted key goes in their values.
+			...(input.consumeBoolean()
+				? {
+						error: {
+							code: nested(input, key, 0),
+							message: nested(input, key, 0),
+						},
+					}
+				: {}),
+		};
+	}
+	if (input.consumeBoolean()) result._meta = nested(input, key, 0);
+	if (input.consumeBoolean()) result.isError = input.consumeBoolean();
+
+	const before = JSON.stringify(result);
+	const out = redactResultValues(result as unknown as CallToolResult, [key]);
+	assert.equal(JSON.stringify(result), before, "result changed input");
+
+	// Binary fields are exempt from the key check (they hold none) and have to
+	// match the input. Check the key everywhere else on a copy without them.
+	assert.equal(out.content.length, blocks.length);
+	const stripped = out.content.map((item, index) => {
+		const original = blocks[index];
+		assert.equal(item.type, original?.type, "block type changed");
+		const copy: Record<string, unknown> = { ...item };
+		for (const field of ["data", "blob"] as const) {
+			if (typeof original?.[field] === "string") {
+				assert.equal(copy[field], original[field], `${field} changed`);
+				delete copy[field];
+			}
+		}
+		const resource = original?.resource as { blob?: string } | undefined;
+		if (resource !== undefined) {
+			const scrubbed = copy.resource as { blob?: string };
+			assert.equal(scrubbed.blob, resource.blob, "resource blob changed");
+			copy.resource = { ...scrubbed, blob: undefined };
+		}
+		return copy;
+	});
+	assertClean("content", stripped, key, false);
+	assertClean("structuredContent", out.structuredContent, key);
+	assertClean("_meta", out._meta, key, false);
+	assert.equal(out.isError, result.isError);
+	assert.equal(
+		JSON.stringify(redactResultValues(out, [key])),
+		JSON.stringify(out),
+		"result not idempotent",
+	);
+	assert.deepEqual(
+		redactResultValues(result as unknown as CallToolResult, []),
+		result,
+	);
+}
+
+export function fuzz(data: Buffer): void {
+	const input = new FuzzedDataProvider(data);
+	const mode = input.consumeIntegralInRange(0, 2);
+	const key = consumeKey(input);
+	if (mode === 0) {
+		checkText(input, key);
+	} else if (mode === 1) {
+		checkPayload(input, key);
+	} else {
+		checkResult(input, key);
+	}
+}
