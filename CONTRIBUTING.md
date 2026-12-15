@@ -115,6 +115,8 @@ child in a test, pass `...process.env` to it so the mutant stays active.
 Jazzer.js runs coverage-guided fuzz targets from `fuzz/`, one file per target:
 the request-path classifiers, the Host and Origin allow-list, the private-host
 guard, credential redaction, header redaction for logs and audit records,
+the word splitting behind key-name matching (`key-words`), the walk that
+refuses a write payload carrying the redaction marker (`marker-walk`),
 `buildQueryString`, `diffJson`, the caller-key header check, exact-value
 scrubbing of tool results, the `time_range` grammar, the path segment guard,
 the bounded body readers (`readBoundedText` and `readBoundedJson`), upstream

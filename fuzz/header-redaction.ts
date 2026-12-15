@@ -19,20 +19,35 @@ import {
 // and a `custom_host` with or without `user:pass@` userinfo. The collections
 // also sit inside a gateway log, next to bodies that look like credentials and
 // must stay as they were, and next to truncated header strings that aren't
-// valid JSON, which a log masks whole.
+// valid JSON, which a log masks whole. The config header also takes malformed
+// inline values (cut off mid-config, a valid config behind a zero-width or
+// other prefix JSON.parse rejects, trailing junk, each after any run of
+// whitespace and zero-width characters) and values that only look like one (a
+// brace after a prefix character the check doesn't skip, slugs, valid JSON with
+// nothing to mask).
 //
 // Invariants:
 //   - No planted secret survives JSON.stringify of any output.
 //   - The output is the expected one: every non-credential name and value is
 //     unchanged, in order and spelling, and every credential value is masked.
 //     A JSON string with nothing to mask comes back as the same string.
+//   - A malformed inline config holding a planted secret comes back as the
+//     marker, in a header map, a repeated header, a pair list, a name/value
+//     list and a log, while a config id, slug or non-inline string passes
+//     unchanged, and the output is the same on a second run.
 //   - Redaction is idempotent and leaves its input alone (inputs are frozen).
 //   - isCredentialHeaderName agrees with a reference predicate written out
 //     from scratch (the one tests/property-header-redaction.test.ts uses), and
 //     with the planted names of each kind.
 
 type Base = "map" | "pairs" | "nameValue" | "keyValue";
-type Kind = "credential" | "plain" | "configInline" | "configId";
+type Kind =
+	| "credential"
+	| "plain"
+	| "configInline"
+	| "configId"
+	| "configMalformed"
+	| "configOpaque";
 
 const CREDENTIAL_NAMES: ReadonlyArray<readonly string[]> = [
 	["authorization"],
@@ -101,6 +116,8 @@ const KINDS: readonly Kind[] = [
 	"plain",
 	"configInline",
 	"configId",
+	"configMalformed",
+	"configOpaque",
 ];
 const PROVIDERS = ["openai", "anthropic", "azure-openai"] as const;
 const CARRIERS = [
@@ -121,6 +138,53 @@ const PORTKEY_HEADERS_KEYS = [
 	"requestHeaders",
 	"response_headers",
 	"RESPONSEHEADERS",
+] as const;
+
+// What may sit in front of the opening brace of an inline x-portkey-config:
+// JavaScript whitespace and the zero-width characters (zero-width space,
+// non-joiner, joiner, word joiner and the BOM), written as escapes.
+const INLINE_PREFIX_CHARS = [
+	" ",
+	"\t",
+	"\n",
+	"\r",
+	"\v",
+	"\f",
+	"\u{00a0}",
+	"\u{1680}",
+	"\u{2000}",
+	"\u{200a}",
+	"\u{2028}",
+	"\u{2029}",
+	"\u{202f}",
+	"\u{205f}",
+	"\u{3000}",
+	"\u{200b}",
+	"\u{200c}",
+	"\u{200d}",
+	"\u{2060}",
+	"\u{feff}",
+] as const;
+// The only characters JSON.parse skips, so any other prefix makes a config
+// that opens with a brace invalid JSON.
+const JSON_SPACE = [" ", "\t", "\n", "\r"] as const;
+// Characters just outside that set, which never count as a prefix: a value
+// that opens with one of them is not an inline config and is left as it is.
+const NOT_PREFIX_CHARS = [
+	"x",
+	"0",
+	'"',
+	"'",
+	"\u0000",
+	"\u0001",
+	"\u0085",
+	"\u{00ad}",
+	"\u{180e}",
+	"\u{200e}",
+	"\u{200f}",
+	"\u{2061}",
+	"\u{2063}",
+	"\u{fffe}",
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -345,6 +409,11 @@ class Builder {
 			.join("");
 	}
 
+	/** The config header's name in random case and separators. */
+	configName(): string {
+		return this.spell(CONFIG_NAME);
+	}
+
 	/** A generated name and the words behind it, for the classifier oracle. */
 	generatedName(): string {
 		const count = this.int(1, 5);
@@ -461,6 +530,81 @@ class Builder {
 		}
 	}
 
+	/** Up to four characters drawn from a set. */
+	private prefix(chars: readonly string[]): string {
+		let out = "";
+		const length = this.int(0, 4);
+		for (let i = 0; i < length; i++) out += this.pick(chars);
+		return out;
+	}
+
+	/**
+	 * A value that opens like an inline config, after any whitespace or
+	 * zero-width prefix, but isn't valid JSON: cut off mid-config, a valid config
+	 * behind a prefix character JSON.parse doesn't skip (a zero-width space, say),
+	 * or one with trailing junk. It holds a planted secret, can't be searched, and
+	 * so is masked whole.
+	 */
+	malformedConfig(): string {
+		const secret = this.secret();
+		const config = `{"strategy":{"mode":"single"},"targets":[{"provider":"openai","api_key":"${secret}"}]}`;
+		switch (this.int(0, 3)) {
+			case 0:
+				return `${this.prefix(INLINE_PREFIX_CHARS)}${this.pick(["{", "["])}"api_key":"${secret}`;
+			case 1:
+				return `${this.prefix(INLINE_PREFIX_CHARS)}${this.pick(["{", "["])}"api_key":"${secret}"${this.pick(["", " ", ","])}`;
+			case 2: {
+				const odd = this.pick(
+					INLINE_PREFIX_CHARS.filter(
+						(char) => !(JSON_SPACE as readonly string[]).includes(char),
+					),
+				);
+				return `${this.prefix(JSON_SPACE)}${odd}${this.prefix(INLINE_PREFIX_CHARS)}${config}`;
+			}
+			default:
+				return `${this.prefix(INLINE_PREFIX_CHARS)}${config}${this.pick(["}", "]]", ",", "x"])}`;
+		}
+	}
+
+	/**
+	 * A value that is not an inline config, however much it looks like one: a
+	 * config id or slug, text whose first character past the prefix isn't a brace
+	 * or a bracket (a prefix character the check doesn't skip, then a brace), and
+	 * valid JSON with nothing to mask. It comes back exactly as it was.
+	 */
+	opaqueConfig(): string {
+		switch (this.int(0, 6)) {
+			case 0:
+				return `pc-${this.text(8)}`;
+			case 1:
+				return this.pick([
+					"pc-abc123",
+					"my-config",
+					"prod_fallback",
+					"",
+					"null",
+					"true",
+					"123",
+					'"{"',
+					"x{",
+					"x[",
+					"config[1]",
+					"{}",
+					"[]",
+				]);
+			case 2:
+				return `${this.prefix(INLINE_PREFIX_CHARS)}${this.pick(NOT_PREFIX_CHARS)}${this.prefix(INLINE_PREFIX_CHARS)}{"tag":"${this.text(6)}"`;
+			case 3:
+				return `${this.pick(NOT_PREFIX_CHARS)}[${this.text(6)}`;
+			case 4:
+				return `${this.prefix(JSON_SPACE)}{"strategy":{"mode":"single"},"targets":[{"provider":"openai"}]}`;
+			case 5:
+				return `${this.prefix(JSON_SPACE)}[]${this.prefix(JSON_SPACE)}`;
+			default:
+				return this.prefix(INLINE_PREFIX_CHARS);
+		}
+	}
+
 	private header(base: Base, kind: Kind): Header {
 		const count = base === "pairs" ? this.int(1, 3) : 1;
 		const values: unknown[] = [];
@@ -501,6 +645,23 @@ class Builder {
 				}
 				return { kind, name, values, expected };
 			}
+			case "configMalformed": {
+				const name = this.spell(CONFIG_NAME);
+				for (let i = 0; i < count; i++) {
+					values.push(this.malformedConfig());
+					expected.push(REDACTED);
+				}
+				return { kind, name, values, expected };
+			}
+			case "configOpaque": {
+				const name = this.spell(CONFIG_NAME);
+				for (let i = 0; i < count; i++) {
+					const value = this.opaqueConfig();
+					values.push(value);
+					expected.push(value);
+				}
+				return { kind, name, values, expected };
+			}
 		}
 	}
 
@@ -520,7 +681,9 @@ class Builder {
 		}
 		const changed = entries.some(
 			(header) =>
-				header.kind === "credential" || header.kind === "configInline",
+				header.kind === "credential" ||
+				header.kind === "configInline" ||
+				header.kind === "configMalformed",
 		);
 		const raw = structureOf(base, entries, (header) => header.values);
 		const masked = structureOf(base, entries, (header) => header.expected);
@@ -655,9 +818,72 @@ function withoutSlots(
 	return copy;
 }
 
+/**
+ * x-portkey-config values on their own, in every header shape and in a log. A
+ * malformed inline config (one that opens with a brace after any whitespace or
+ * zero-width prefix and isn't valid JSON) holding a planted secret comes back as
+ * the marker. A config id, a slug and any string that doesn't open like a config
+ * come back unchanged, and the same input gives the same output twice.
+ */
+function checkConfigValues(builder: Builder): void {
+	const mark = builder.secrets.length;
+	const name = builder.configName();
+	const malformed = builder.malformedConfig();
+	const opaque = builder.opaqueConfig();
+	const secrets = builder.secrets.slice(mark);
+	const shapes: ReadonlyArray<readonly [string, unknown, unknown]> = [
+		["map", { [name]: malformed }, { [name]: REDACTED }],
+		["map, opaque", { [name]: opaque }, { [name]: opaque }],
+		[
+			"repeated header",
+			{ [name]: [malformed, opaque] },
+			{ [name]: [REDACTED, opaque] },
+		],
+		[
+			"pairs",
+			[
+				[name, malformed],
+				[name, opaque],
+			],
+			[
+				[name, REDACTED],
+				[name, opaque],
+			],
+		],
+		[
+			"name and value",
+			[
+				{ name, value: opaque },
+				{ key: name, value: malformed },
+			],
+			[
+				{ name, value: opaque },
+				{ key: name, value: REDACTED },
+			],
+		],
+	];
+	for (const [label, headers, expected] of shapes) {
+		deepFreeze(headers);
+		const out = redactCredentialHeaders(headers);
+		assert.deepStrictEqual(out, expected, `${label}: ${JSON.stringify(out)}`);
+		assertNoSecrets(JSON.stringify(out), secrets, label);
+		assert.deepStrictEqual(redactCredentialHeaders(headers), out, label);
+		const log = redactLogHeaders({ request: { headers } });
+		assert.deepStrictEqual(
+			log,
+			{ request: { headers: expected } },
+			`log, ${label}: ${JSON.stringify(log)}`,
+		);
+		assertNoSecrets(JSON.stringify(log), secrets, `log, ${label}`);
+		assert.deepStrictEqual(redactLogHeaders({ request: { headers } }), log);
+	}
+}
+
 export function fuzz(data: Buffer): void {
 	const input = new FuzzedDataProvider(data);
 	const builder = new Builder(input);
+
+	checkConfigValues(builder);
 
 	const name = builder.generatedName();
 	assert.equal(
