@@ -52,8 +52,7 @@ const WORDS = [
 	"requir",
 	"discovery",
 	"fulls",
-	"falſe",
-	"K",
+	`fal${String.fromCharCode(0x17f)}e`,
 	...chars(0x17f, 0x212a, 0xff11),
 	"",
 ];

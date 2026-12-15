@@ -49,9 +49,11 @@ const JUNK = [
 	"prompt",
 	"analytics\n",
 	"ANALYTICS",
-	"Ｐrompts",
-	"K" /* Kelvin sign, lower-cases to k */,
-	"keys\u0000",
+	// Fullwidth P, which does not fold to ASCII.
+	`${String.fromCharCode(0xff30)}rompts`,
+	// Kelvin sign, lower-cases to k.
+	String.fromCharCode(0x212a),
+	`keys${String.fromCharCode(0)}`,
 ];
 
 // Characters that are safe to put in an environment variable value.

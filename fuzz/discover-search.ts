@@ -30,9 +30,23 @@ import type { ToolDomain } from "../src/tools/index.js";
 //     insertion order changes nothing.
 //   - A summary is at most 160 code points, has no line break, no padding and
 //     no doubled whitespace, and is a prefix of the whitespace-collapsed
-//     description, plus a single "…" when it was cut.
+//     description, plus a single ellipsis when it was cut. A summary with no
+//     ellipsis is a whole sentence: nothing follows it, or a space does.
+//
+// Non-ASCII text is built from code points, so the source stays plain ASCII.
 
 const MAX_SUMMARY_LENGTH = 160;
+const ELLIPSIS = String.fromCodePoint(0x2026);
+
+function u(...codes: number[]): string {
+	return String.fromCodePoint(...codes);
+}
+
+const UNICODE_NAME = `${u(0xdc)}n${u(0xef)}code_t${u(0xf8, 0xf8)}l`;
+const JAPANESE = u(0x65e5, 0x672c, 0x8a9e);
+const JAPANESE_TITLE = `${JAPANESE} ${u(0x306e, 0x30c4, 0x30fc, 0x30eb)}`;
+const GRINNING = u(0x1f600);
+const DZ_TITLECASE = u(0x1c5);
 
 interface Fixture {
 	name: string;
@@ -103,10 +117,10 @@ const FIXTURES: readonly Fixture[] = [
 		enabled: true,
 	},
 	{
-		name: "Ünïcode_tøøl",
+		name: UNICODE_NAME,
 		domain: "audit",
-		title: "日本語 のツール",
-		description: "Unicode 😀 text with digits 12345 and ǅ letters.",
+		title: JAPANESE_TITLE,
+		description: `Unicode ${GRINNING} text with digits 12345 and ${DZ_TITLECASE} letters.`,
 		readOnly: true,
 		enabled: true,
 	},
@@ -137,20 +151,20 @@ const WORDS = [
 	"hidden",
 	"disabled",
 	"unicode",
-	"ünï",
-	"ÜNÏ",
-	"日本語",
+	`${u(0xfc)}n${u(0xef)}`,
+	`${u(0xdc)}N${u(0xcf)}`,
+	JAPANESE,
 	"12345",
 	"workspace",
 	"_",
 	"reset_usage",
-	"İ",
-	"ǅ",
-	"ß",
+	u(0x130),
+	DZ_TITLECASE,
+	u(0xdf),
 	"SS",
 	"a",
-	"é",
-	"😀",
+	u(0xe9),
+	GRINNING,
 ];
 const SEPARATORS = [
 	" ",
@@ -165,8 +179,8 @@ const SEPARATORS = [
 	"%",
 	"'",
 	'"',
-	" ",
-	" ",
+	String.fromCharCode(0xa0),
+	String.fromCharCode(0x2028),
 	"",
 ];
 
@@ -189,10 +203,10 @@ const SENTENCE_PIECES = [
 	"   ",
 	"x".repeat(170),
 	"word ".repeat(40),
-	"日本語",
-	"😀",
-	"\ud800",
-	"é",
+	JAPANESE,
+	GRINNING,
+	String.fromCharCode(0xd800),
+	u(0xe9),
 	". ",
 	"? ",
 	"(",
@@ -255,6 +269,8 @@ function tokens(text: string): string[] {
 	return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+// The 8/4/2/1 weights are the same ones searchTools uses, on purpose. This
+// oracle catches a regression in the scoring code, not a bad design choice.
 function oracleScore(fixture: Fixture, queryTokens: string[]): number {
 	let total = 0;
 	for (const token of queryTokens) {
@@ -338,18 +354,27 @@ function assertSummary(source: string, summary: string): void {
 			"summary has a separator",
 		);
 	}
-	/*  */
 	assert.equal(summary, summary.trim(), "summary is padded");
 	assert.ok(!/\s{2}/.test(summary), "summary has doubled whitespace");
+
 	const collapsed = source.replace(/\s+/g, " ").trim();
-	const body =
-		summary.endsWith("…") && !collapsed.startsWith(summary)
-			? summary.slice(0, -1)
-			: summary;
-	assert.ok(
-		collapsed.startsWith(body),
-		`summary is not a prefix of the description: ${JSON.stringify(summary)}`,
-	);
+	if (summary.endsWith(ELLIPSIS)) {
+		const head = summary.slice(0, -1).trimEnd();
+		assert.ok(
+			collapsed.startsWith(head),
+			`cut summary is not a prefix of the description: ${JSON.stringify(summary)}`,
+		);
+	} else {
+		assert.ok(
+			collapsed.startsWith(summary),
+			`summary is not a prefix of the description: ${JSON.stringify(summary)}`,
+		);
+		const rest = collapsed.slice(summary.length);
+		assert.ok(
+			rest === "" || rest.startsWith(" "),
+			`summary stops mid-word: ${JSON.stringify(summary)}`,
+		);
+	}
 }
 
 function checkSummary(text: string): void {
@@ -366,7 +391,7 @@ const KNOWN_GOOD: readonly [string, string][] = [
 	["rate limit", "list_rate_limits"],
 	["Config-GET", "get_config"],
 	["cost/analytics", "get_cost_analytics"],
-	["日本語", "Ünïcode_tøøl"],
+	[JAPANESE, UNICODE_NAME],
 ];
 
 export function fuzz(data: Buffer): void {
