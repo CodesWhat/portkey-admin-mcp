@@ -263,6 +263,13 @@ describe("runbook prompts", () => {
 			assert.match(errors, /time_of_generation_max/);
 			assert.match(errors, /ISO 8601/);
 			assert.doesNotMatch(errors, /^(Workspace|Provider|Model):/m);
+			// The group analytics tools reject a call with no workspace scope.
+			assert.match(errors, /include_all_workspaces true/);
+			const scoped = await renderText(client, "investigate_errors_runbook", {
+				workspace_id: "prod",
+			});
+			assert.doesNotMatch(scoped, /include_all_workspaces/);
+			assert.match(scoped, /with the same workspace_slug/);
 		});
 	});
 

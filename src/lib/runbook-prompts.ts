@@ -226,7 +226,11 @@ function renderInvestigateErrorsRunbook(
 	].filter((tool): tool is string => tool !== undefined);
 	const localises = groupTools.length > 0;
 	const localiseStep = localises
-		? `Localise the problem with ${groupTools.join(" and ")} over the same range. Compare each ${
+		? `Localise the problem with ${groupTools.join(" and ")} over the same range, ${
+				workspace_id
+					? "with the same workspace_slug"
+					: "with include_all_workspaces true, since group analytics need a workspace scope"
+			}. Compare each ${
 				groupTools.length === 2
 					? "provider and model's"
 					: has("get_analytics_group_providers")
