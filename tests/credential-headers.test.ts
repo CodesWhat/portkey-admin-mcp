@@ -1374,11 +1374,22 @@ describe("depth cap and non-string values in header redaction", () => {
 		}
 	});
 
-	it("masks a header string whose parsed form is too deep to serialise", () => {
-		// Built by hand: JSON.stringify can't serialise this depth itself.
+	it("never returns the secret from a header string nested 20,000 deep", () => {
+		// Built by hand, since JSON.stringify can't always produce this depth.
+		// Whether it can serialise the parsed form depends on the engine's stack:
+		// node 24 throws RangeError, so the whole value is masked, while node 26
+		// manages it, so the depth-capped copy comes back instead. Either way the
+		// secret below the cap never appears.
 		const raw = `{"x-trace":${'{"n":'.repeat(20_000)}"SECRET-RAW"${"}".repeat(20_000)}}`;
 
-		assert.equal(redactCredentialHeaders(raw), MASK);
-		assert.equal(redactAuditRequestHeaders(raw), MASK);
+		for (const out of [
+			redactCredentialHeaders(raw),
+			redactAuditRequestHeaders(raw),
+		]) {
+			assert.equal(typeof out, "string");
+			assert.ok(!(out as string).includes("SECRET-RAW"));
+			assert.notEqual(out, raw);
+			if (out !== MASK) assert.ok((out as string).includes(MASK));
+		}
 	});
 });
