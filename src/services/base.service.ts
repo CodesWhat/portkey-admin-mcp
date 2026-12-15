@@ -42,6 +42,17 @@ function toV2BaseUrl(baseUrl: string): string {
  */
 export const MISSING_API_KEY_PLACEHOLDER = "__PORTKEY_API_KEY_NOT_CONFIGURED__";
 
+/**
+ * The operator's PORTKEY_API_KEY with leading and trailing whitespace removed,
+ * or undefined when it is unset or blank. fetch strips that whitespace from a
+ * header value, so upstream sees and echoes the bare key; every read for
+ * sending or scrubbing goes through here so both hold the same string.
+ */
+export function readOperatorApiKey(): string | undefined {
+	const key = process.env.PORTKEY_API_KEY?.trim();
+	return key ? key : undefined;
+}
+
 const PRIVATE_BASE_URL_OVERRIDE_HINT =
 	"Set PORTKEY_ALLOW_PRIVATE_BASE_URL=true to allow self-hosted gateways on loopback or private networks.";
 const INSECURE_HTTP_OVERRIDE_HINT =
@@ -239,7 +250,7 @@ export class BaseService {
 
 	constructor(apiKeyOverride?: string, baseUrlOverride?: string) {
 		// Use provided API key or fall back to environment variable
-		const apiKey = apiKeyOverride ?? process.env.PORTKEY_API_KEY;
+		const apiKey = apiKeyOverride ?? readOperatorApiKey();
 		if (!apiKey) {
 			throw new Error("PORTKEY_API_KEY environment variable is not set");
 		}
