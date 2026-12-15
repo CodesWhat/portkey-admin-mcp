@@ -5,9 +5,12 @@ import fc from "fast-check";
 import {
 	findListPayload,
 	nextPageFor,
+	prefixTextSizer,
+	replaceListItems,
 	takeListItems,
 } from "../src/lib/list-truncation.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
+import { measureToolResultBytes } from "../src/tools/index.js";
 
 // Property-based tests for the paged list previews. The unit tests in
 // result-previews.test.ts walk one fixed 500-item list and sweep the page
@@ -369,6 +372,166 @@ describe("takeListItems", () => {
 					);
 				},
 			),
+		);
+	});
+});
+
+// PF1: prefixTextSizer replaced a serialise-and-measure per candidate in the
+// truncation search. The oracle is the old way: serialise the real prefix with
+// takeListItems and measure it with the cap's own measureToolResultBytes.
+describe("prefixTextSizer against serialising each prefix", () => {
+	const TRICKY: string[] = [
+		'"',
+		"\\",
+		"\\u0041",
+		"\n\r\t",
+		String.fromCharCode(0),
+		String.fromCharCode(0x1f),
+		String.fromCharCode(0x7f),
+		String.fromCharCode(0xe9),
+		String.fromCharCode(0x2028, 0x2029),
+		String.fromCharCode(0xd83d, 0xde00),
+		// A lone high surrogate, then a lone low one.
+		String.fromCharCode(0xd83d),
+		String.fromCharCode(0xde00),
+		// A high surrogate at the end of one string and a low at the start of the
+		// next would pair if the pieces were joined as raw text.
+		`a${String.fromCharCode(0xd83d)}`,
+		`${String.fromCharCode(0xde00)}b`,
+		`"${String.fromCharCode(0x4e2d, 0x6587)}\\"`,
+	];
+	const hardString = fc.oneof(
+		fc.string({ unit: "binary", maxLength: 8 }),
+		fc.constantFrom(...TRICKY),
+	);
+	const hardLeaf = fc.oneof(
+		hardString,
+		fc.integer(),
+		fc.double(),
+		fc.boolean(),
+		fc.constant(null),
+	);
+	const hardObject = fc
+		.uniqueArray(
+			fc.tuple(
+				hardString,
+				fc.oneof(
+					hardLeaf,
+					fc.constant(undefined),
+					fc.array(hardLeaf, { maxLength: 3 }),
+				),
+			),
+			{ selector: (entry) => entry[0], maxLength: 3 },
+		)
+		.map((entries) => record(entries));
+	// undefined is not a list item, but the sizer takes whatever it is given and
+	// serialises it as `null`, the way an array does.
+	const hardItems = fc.array(
+		fc.oneof(hardLeaf, hardObject, fc.constant(undefined)),
+		{ maxLength: 8 },
+	);
+	const shape = fc.oneof(
+		fc.constant<{ field: string | undefined; others: Fields }>({
+			field: undefined,
+			others: [],
+		}),
+		fc.record({
+			field: hardString,
+			others: fc.array(fc.tuple(hardString, hardLeaf), { maxLength: 3 }),
+		}),
+	);
+
+	function textBlock(text: string) {
+		return { content: [{ type: "text" as const, text }] };
+	}
+
+	it("gives the measured size of every prefix, whatever the text holds", () => {
+		fc.assert(
+			fc.property(
+				hardItems,
+				shape,
+				hardString,
+				(items, { field, others }, note) => {
+					const rest = others.filter(([name]) => name !== field);
+					const payload =
+						field === undefined
+							? items
+							: record([["note", note], ...rest, [field, items]]);
+					const list = { field, items, total: undefined };
+					const render = (listValue: unknown) => ({
+						ok: true,
+						data: replaceListItems(payload, list, listValue),
+						tail: note,
+					});
+
+					const sizeOf = prefixTextSizer(items, render);
+					assert.ok(sizeOf);
+					for (let count = 0; count <= items.length; count += 1) {
+						const text = JSON.stringify({
+							ok: true,
+							data: takeListItems(payload, list, count),
+							tail: note,
+						});
+						assert.equal(
+							sizeOf(count),
+							measureToolResultBytes(textBlock(text)),
+							`count ${count} of ${items.length}`,
+						);
+					}
+				},
+			),
+		);
+	});
+
+	it("sizes a fixed list of awkward items the same as serialising it", () => {
+		const items = [
+			{
+				id: 1,
+				text: 'say "hi" \\ bye',
+				emoji: String.fromCharCode(0xd83d, 0xde00),
+			},
+			null,
+			String.fromCharCode(0xd83d),
+			{ nested: { deep: [1, 2, { a: "\n" }] }, gone: undefined },
+			42,
+		];
+		const payload = { total: 5, servers: items, page: { current_page: 0 } };
+		const list = { field: "servers", items, total: 5 };
+		const render = (listValue: unknown) => ({
+			ok: true,
+			data: replaceListItems(payload, list, listValue),
+		});
+		const sizeOf = prefixTextSizer(items, render);
+		assert.ok(sizeOf);
+		const expected = [0, 1, 2, 3, 4, 5].map((count) =>
+			measureToolResultBytes(
+				textBlock(
+					JSON.stringify({
+						ok: true,
+						data: takeListItems(payload, list, count),
+					}),
+				),
+			),
+		);
+		assert.deepEqual(
+			[0, 1, 2, 3, 4, 5].map((count) => sizeOf(count)),
+			expected,
+		);
+	});
+
+	it("gives up when the list can't be found exactly once in the text", () => {
+		const items = [{ a: 1 }, { a: 2 }];
+		assert.equal(
+			prefixTextSizer(items, () => ({ ok: true })),
+			undefined,
+		);
+		assert.equal(
+			prefixTextSizer(items, (listValue) => [listValue, listValue]),
+			undefined,
+		);
+		assert.equal(
+			prefixTextSizer(items, () => undefined),
+			undefined,
 		);
 	});
 });

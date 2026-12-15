@@ -12,6 +12,8 @@ import {
 import {
 	findListPayload,
 	nextPageFor,
+	prefixTextSizer,
+	replaceListItems,
 	takeListItems,
 } from "../lib/list-truncation.js";
 import { Logger } from "../lib/logger.js";
@@ -863,19 +865,20 @@ function truncateListResult(
 	if (!list) return undefined;
 	const available = list.items.length;
 
+	const noticeFor = (count: number) => ({
+		truncated: true,
+		returned: count,
+		available,
+		...(list.total === undefined ? {} : { total: list.total }),
+		reason: `result exceeded the ${limit}-byte limit`,
+		continuation: buildContinuation(paging, input, count),
+	});
 	const build = (count: number): CallToolResult => {
 		const kept: StandardToolSuccessEnvelope = {
 			...envelope,
 			data: takeListItems(envelope.data, list, count),
 		};
-		const notice = {
-			truncated: true,
-			returned: count,
-			available,
-			...(list.total === undefined ? {} : { total: list.total }),
-			reason: `result exceeded the ${limit}-byte limit`,
-			continuation: buildContinuation(paging, input, count),
-		};
+		const notice = noticeFor(count);
 		return {
 			...result,
 			content: [
@@ -891,25 +894,62 @@ function truncateListResult(
 		measureToolResultBytes(candidate) +
 		Buffer.byteLength(JSON.stringify(candidate.content[1])) +
 		Buffer.byteLength(JSON.stringify(candidate._meta));
-	const fits = (count: number): boolean => sizeOf(build(count)) <= limit;
+	const exactSize = (count: number): number => sizeOf(build(count));
+	// The same number without serialising a candidate per probe: the text block
+	// of each prefix is sized from per-item running totals, and the notice and
+	// _meta, which are small, are measured as they are.
+	const textBytes = prefixTextSizer(list.items, (items) => ({
+		...envelope,
+		data: replaceListItems(envelope.data, list, items),
+	}));
+	const fastSize =
+		textBytes &&
+		((count: number): number => {
+			const notice = noticeFor(count);
+			return (
+				textBytes(count) +
+				Buffer.byteLength(
+					JSON.stringify({ type: "text", text: JSON.stringify(notice) }),
+				) +
+				Buffer.byteLength(
+					JSON.stringify({ ...result._meta, [TRUNCATION_META_KEY]: notice }),
+				)
+			);
+		});
 
 	// Size grows with the item count, but the notice's own digits don't, so
 	// binary search finds the neighbourhood and a short walk settles the edge.
-	let count = 0;
-	let high = available - 1;
-	while (count < high) {
-		const mid = Math.ceil((count + high) / 2);
-		if (fits(mid)) count = mid;
-		else high = mid - 1;
+	const largestFitting = (sizeAt: (count: number) => number): number => {
+		const fits = (count: number): boolean => sizeAt(count) <= limit;
+		let count = 0;
+		let high = available - 1;
+		while (count < high) {
+			const mid = Math.ceil((count + high) / 2);
+			if (fits(mid)) count = mid;
+			else high = mid - 1;
+		}
+		while (count + 1 < available && fits(count + 1)) count += 1;
+		while (count > 0 && !fits(count)) count -= 1;
+		return count;
+	};
+	let count = largestFitting(fastSize ?? exactSize);
+	let truncated = count > 0 ? build(count) : undefined;
+	// The running totals are checked against a real measurement of the text
+	// block of the prefix they picked. A disagreement, or nothing fitting, is
+	// settled by measuring every candidate.
+	if (
+		textBytes &&
+		(!truncated || measureToolResultBytes(truncated) !== textBytes(count))
+	) {
+		count = largestFitting(exactSize);
+		truncated = count > 0 ? build(count) : undefined;
 	}
-	while (count + 1 < available && fits(count + 1)) count += 1;
-	while (count > 0 && !fits(count)) count -= 1;
-	if (count === 0) return undefined;
+	if (!truncated) return undefined;
 
 	Logger.warn("Tool result truncated to fit the size limit", {
 		metadata: { toolName, returned: count, available, limit },
 	});
-	return build(count);
+	return truncated;
 }
 
 /**
