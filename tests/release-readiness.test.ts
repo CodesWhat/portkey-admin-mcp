@@ -687,3 +687,26 @@ test("workflow jobs that hold id-token: write run no dependency or repository co
 	}
 	assert.ok(checked >= 3, "expected to inspect the OIDC-bearing jobs");
 });
+
+test("the fuzz workflow derives its matrix from fuzz/*.ts and takes a targets input", () => {
+	const workflow = readFileSync(`${root}.github/workflows/fuzz.yml`, "utf8");
+	assert.match(workflow, /^ {6}targets:$/m, "missing the targets input");
+	assert.match(workflow, /^ {2}plan:$/m, "missing the plan job");
+	assert.match(workflow, /for file in fuzz\/\*\.ts; do/);
+	assert.match(workflow, /^ {4}needs: plan$/m);
+	assert.match(
+		workflow,
+		/target: \$\{\{ fromJSON\(needs\.plan\.outputs\.targets\) \}\}/,
+	);
+	assert.doesNotMatch(
+		workflow,
+		/^ {10}- [a-z-]+$/m,
+		"the matrix must not hard-code target names",
+	);
+	// The input reaches the shell through env, never through the script text.
+	assert.match(workflow, /TARGETS: \$\{\{ inputs\.targets \}\}/);
+	const runLines = workflow
+		.split("\n")
+		.filter((line) => /\$\{\{ inputs\.targets \}\}/.test(line));
+	assert.equal(runLines.length, 1, "inputs.targets is read only through env");
+});
