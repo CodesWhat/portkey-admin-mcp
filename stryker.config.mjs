@@ -19,7 +19,10 @@
 // (the core group alone is about 90 minutes, mcp-server.ts about 40 and
 // tools/index.ts about 90), so mutation.yml reads this object to build its
 // matrix. Order inside a group is kept; a plain `npm run test:mutation` still
-// mutates every shard's files.
+// mutates every shard's files. The services shard holds the 24 service files
+// other than base.service.ts, which stays in core. Scoped runs took about 12
+// minutes for 23 files and 2 minutes for analytics, so it should run in about
+// 14 minutes.
 export const mutationShards = {
 	core: [
 		"src/lib/auth.ts",
@@ -37,6 +40,32 @@ export const mutationShards = {
 	],
 	server: ["src/lib/mcp-server.ts"],
 	tools: ["src/tools/index.ts"],
+	services: [
+		"src/services/access-policies.service.ts",
+		"src/services/analytics.service.ts",
+		"src/services/audit.service.ts",
+		"src/services/collections.service.ts",
+		"src/services/configs.service.ts",
+		"src/services/deployments.service.ts",
+		"src/services/egress-allowlist.service.ts",
+		"src/services/guardrails.service.ts",
+		"src/services/health.service.ts",
+		"src/services/integrations.service.ts",
+		"src/services/keys.service.ts",
+		"src/services/labels.service.ts",
+		"src/services/limits.service.ts",
+		"src/services/logging.service.ts",
+		"src/services/mcp-integrations.service.ts",
+		"src/services/mcp-servers.service.ts",
+		"src/services/organisation.service.ts",
+		"src/services/partials.service.ts",
+		"src/services/prompts.service.ts",
+		"src/services/providers.service.ts",
+		"src/services/secret-references.service.ts",
+		"src/services/tracing.service.ts",
+		"src/services/users.service.ts",
+		"src/services/workspaces.service.ts",
+	],
 };
 
 export default {
