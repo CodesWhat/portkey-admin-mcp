@@ -45,6 +45,10 @@ export default {
 		"src/lib/request-path.ts",
 		"src/lib/path-segment.ts",
 		"src/services/base.service.ts",
+		"src/lib/redact-values.ts",
+		"src/lib/caller-key.ts",
+		"src/lib/base-url.ts",
+		"src/tools/discover.ts",
 	],
 	// tests/http-server.test.ts runs src/server.ts in a child process. The child
 	// inherits the active mutant through the environment, so it can kill mutants.

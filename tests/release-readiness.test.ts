@@ -722,3 +722,36 @@ test("the fuzz workflow derives its matrix from fuzz/*.ts and takes a targets in
 		.filter((line) => /\$\{\{ inputs\.targets \}\}/.test(line));
 	assert.equal(runLines.length, 1, "inputs.targets is read only through env");
 });
+
+test("the mutation workflow takes a validated mutate input and the config covers the MT33 files", () => {
+	const workflow = readFileSync(
+		`${root}.github/workflows/mutation.yml`,
+		"utf8",
+	);
+	assert.match(workflow, /^ {6}mutate:$/m, "missing the mutate input");
+	// The input reaches the shell through env, never through the script text.
+	assert.match(workflow, /MUTATE: \$\{\{ inputs\.mutate \}\}/);
+	const exprLines = workflow
+		.split("\n")
+		.filter((line) => /\$\{\{ inputs\.mutate \}\}/.test(line));
+	assert.equal(exprLines.length, 1, "inputs.mutate is read only through env");
+	// Each entry is checked against the path regex and for existence.
+	assert.ok(
+		workflow.includes("^src/[A-Za-z0-9/._-]+\\.ts$"),
+		"missing the mutate path regex",
+	);
+	assert.match(workflow, /\[ ! -f "\$entry" \]/);
+	assert.match(workflow, /::error::/);
+	assert.match(workflow, /npm run test:mutation -- --mutate "\$list"/);
+	assert.match(workflow, /timeout-minutes: 150/);
+
+	const config = readFileSync(`${root}stryker.config.mjs`, "utf8");
+	for (const file of [
+		"src/lib/redact-values.ts",
+		"src/lib/caller-key.ts",
+		"src/lib/base-url.ts",
+		"src/tools/discover.ts",
+	]) {
+		assert.ok(config.includes(`"${file}"`), `${file} missing from mutate`);
+	}
+});

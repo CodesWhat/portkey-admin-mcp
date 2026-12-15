@@ -4,13 +4,22 @@ name: Mutation
 # list lives in stryker.config.mjs). Deliberately not on pull_request: a full run
 # takes a long time and the CodesWhat repos share one Actions runner pool. The
 # run fails when the score drops below the break threshold in stryker.config.mjs
-# (85%; the first full run scored 88.82%). Read the score from the job summary
-# or the artifact.
+# (85%; the first full run scored 88.82%, before the caller-key, redaction,
+# base-URL and discover files joined the list, so the full run's timeout is 150
+# minutes). Read the score from the job summary or the artifact. The `mutate`
+# dispatch input narrows a run to some src files (empty runs the configured
+# list), so a new file can be scored without the full run.
 
 on:
   schedule:
     - cron: "0 3 * * 0"
   workflow_dispatch:
+    inputs:
+      mutate:
+        description: Comma-separated src paths to mutate; empty runs the configured list
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
@@ -21,7 +30,7 @@ concurrency:
 jobs:
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
@@ -40,7 +49,39 @@ jobs:
         run: npm ci
 
       - name: Mutation tests
-        run: npm run test:mutation
+        env:
+          MUTATE: ${{ inputs.mutate }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MUTATE//[[:space:]]/}" ]; then
+            npm run test:mutation
+            exit 0
+          fi
+          # Same style as the fuzz targets input: check every entry before use.
+          paths=()
+          IFS=',' read -r -a requested <<< "$MUTATE"
+          for raw in "${requested[@]}"; do
+            entry="${raw//[[:space:]]/}"
+            if [ -z "$entry" ]; then
+              continue
+            fi
+            if ! [[ "$entry" =~ ^src/[A-Za-z0-9/._-]+\.ts$ ]]; then
+              echo "::error::Invalid mutate path '$entry'. Use src/... .ts paths."
+              exit 2
+            fi
+            if [ ! -f "$entry" ]; then
+              echo "::error::mutate path '$entry' is not a file in this checkout."
+              exit 2
+            fi
+            paths+=("$entry")
+          done
+          if [ "${#paths[@]}" -eq 0 ]; then
+            echo "::error::mutate named no src path."
+            exit 2
+          fi
+          list="$(IFS=','; echo "${paths[*]}")"
+          echo "Mutating: $list"
+          npm run test:mutation -- --mutate "$list"
 
       - name: Mutation score summary
         if: always()
