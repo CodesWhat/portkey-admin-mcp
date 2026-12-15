@@ -167,7 +167,7 @@ async function withListeningApp(
 	});
 }
 
-async function getFreePort(): Promise<number> {
+async function probeFreePort(): Promise<number> {
 	const server = net.createServer();
 	await new Promise<void>((resolveListen, reject) => {
 		server.once("error", reject);
@@ -180,6 +180,35 @@ async function getFreePort(): Promise<number> {
 		server.close((error) => (error ? reject(error) : resolveClose()));
 	});
 	return port;
+}
+
+/**
+ * The runtime reads PORT before it listens and config rejects PORT=0, so these
+ * tests cannot bind port 0 and read the port back. Instead the candidate is
+ * bound a second time right before it is handed out, and a port that was
+ * taken in between (EADDRINUSE) is replaced by a fresh one.
+ */
+async function getFreePort(): Promise<number> {
+	for (let attempt = 0; attempt < 10; attempt++) {
+		const port = await probeFreePort();
+		const confirm = net.createServer();
+		try {
+			await new Promise<void>((resolveListen, reject) => {
+				confirm.once("error", reject);
+				confirm.listen(port, "127.0.0.1", resolveListen);
+			});
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
+				continue;
+			}
+			throw error;
+		}
+		await new Promise<void>((resolveClose, reject) => {
+			confirm.close((error) => (error ? reject(error) : resolveClose()));
+		});
+		return port;
+	}
+	assert.fail("no free port found after 10 attempts");
 }
 
 async function waitUntilListening(server: HttpServer): Promise<void> {
@@ -212,9 +241,14 @@ function mcpHeaders(
 async function waitFor(
 	condition: () => boolean,
 	description: string,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const deadline = Date.now() + 3_000;
 	while (!condition()) {
+		// An aborted wait stops polling so no timer outlives its test.
+		if (signal?.aborted) {
+			return;
+		}
 		if (Date.now() > deadline) {
 			assert.fail(`timed out waiting for ${description}`);
 		}
@@ -346,27 +380,44 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 	});
 
 	it("writes no JSON-RPC client error once the response headers are already sent", async () => {
-		await withInterceptedApp(
-			(req, res, app) => {
-				Object.defineProperty(res, "headersSent", { value: true });
-				app(req, res);
-				// Allow is set immediately before the 405 would be written, so once it
-				// is visible the guard has already decided.
-				void waitFor(
-					() => res.getHeader("allow") === "POST",
-					"the 405 branch to run",
-				).then(() => res.end());
-			},
-			async (baseUrl) => {
-				const response = await fetch(`${baseUrl}/mcp`, {
-					method: "GET",
-					headers: mcpHeaders(),
-				});
-				assert.equal(response.status, 200, "the status was never set to 405");
-				assert.equal(response.headers.get("allow"), "POST");
-				assert.equal(await response.text(), "", "no JSON-RPC body was written");
-			},
-		);
+		const abort = new AbortController();
+		let guardDecided: Promise<void> | undefined;
+		try {
+			await withInterceptedApp(
+				(req, res, app) => {
+					Object.defineProperty(res, "headersSent", { value: true });
+					app(req, res);
+					// Allow is set immediately before the 405 would be written, so once it
+					// is visible the guard has already decided.
+					guardDecided = waitFor(
+						() => res.getHeader("allow") === "POST",
+						"the 405 branch to run",
+						abort.signal,
+					).then(() => {
+						if (!abort.signal.aborted) {
+							res.end();
+						}
+					});
+				},
+				async (baseUrl) => {
+					const response = await fetch(`${baseUrl}/mcp`, {
+						method: "GET",
+						headers: mcpHeaders(),
+					});
+					assert.equal(response.status, 200, "the status was never set to 405");
+					assert.equal(response.headers.get("allow"), "POST");
+					assert.equal(
+						await response.text(),
+						"",
+						"no JSON-RPC body was written",
+					);
+				},
+			);
+		} finally {
+			// Stop the poll and wait for it, so no timer outlives the test.
+			abort.abort();
+			await guardDecided;
+		}
 	});
 
 	it("logs and answers 500 when the MCP adapter cannot build the web request", async () => {
@@ -2045,27 +2096,31 @@ describe("MT26 http-app response and startup guards", {
 
 	it("writes no JSON-RPC internal error once the response headers are already sent", async () => {
 		const errors = mock.method(Logger, "error", () => {});
+		const abort = new AbortController();
+		let handlerRan: Promise<void> | undefined;
 		try {
 			await withInterceptedApp(
 				(req, res, app) => {
 					Object.defineProperty(res, "headersSent", { value: true });
 					throwFromSecurityHeaders(res, "boom");
 					app(req, res);
-					void waitFor(
+					// The handler logs and then checks headersSent in the same synchronous
+					// run, so the poll can only observe the log after that check has
+					// finished. A write it should have skipped is already on the response.
+					handlerRan = waitFor(
 						() =>
 							errors.mock.calls.some(
 								(call) =>
 									call.arguments[0] === "MCP transport request handling failed",
 							),
 						"the error handler to run",
-					)
-						.then(
-							() => new Promise((resolveWait) => setTimeout(resolveWait, 50)),
-						)
-						.then(() => {
+						abort.signal,
+					).then(() => {
+						if (!abort.signal.aborted) {
 							res.statusCode = 418;
 							res.end("ended by the test");
-						});
+						}
+					});
 				},
 				async (baseUrl) => {
 					const response = await postInitialize(baseUrl);
@@ -2074,6 +2129,8 @@ describe("MT26 http-app response and startup guards", {
 				},
 			);
 		} finally {
+			abort.abort();
+			await handlerRan;
 			errors.mock.restore();
 		}
 	});
@@ -2096,15 +2153,23 @@ describe("MT26 http-app response and startup guards", {
 						),
 					"the adapter failure to be logged",
 				);
-				await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+				// The request leaves the active set only once its close has finished,
+				// which is the last thing the handler does. Wait for that instead of
+				// sleeping, then assert nothing else was logged on the way.
+				const deadline = Date.now() + 3_000;
+				let activeRequests = -1;
+				while (activeRequests !== 0) {
+					const ready = await fetch(`${baseUrl}/ready`);
+					activeRequests = ((await ready.json()) as { activeRequests: number })
+						.activeRequests;
+					if (activeRequests !== 0) {
+						assert.ok(Date.now() < deadline, "the request never closed");
+						await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+					}
+				}
 				assert.deepEqual(
 					errors.mock.calls.map((call) => call.arguments[0]),
 					["MCP HTTP adapter failed"],
-				);
-				const ready = await fetch(`${baseUrl}/ready`);
-				assert.equal(
-					((await ready.json()) as { activeRequests: number }).activeRequests,
-					0,
 				);
 			} finally {
 				errors.mock.restore();
@@ -2387,7 +2452,10 @@ describe("MT26 http-app server lifecycle", { concurrency: false }, () => {
 				try {
 					process.emit("SIGTERM", "SIGTERM");
 					assert.equal(await exited, 0);
-					// Past the 60ms deadline: a timer that was not cleared would fire now.
+					// A timer that was not cleared has no completion event, since the
+					// thing under test is that nothing fires. The wait is safe because
+					// timers run in expiry order: an uncleared 60ms timer, created
+					// earlier, always fires before this 200ms one resolves.
 					await new Promise((resolveWait) => realSetTimeout(resolveWait, 200));
 					assert.deepEqual(
 						log.mock.calls.map((call) => call.arguments),
@@ -2425,7 +2493,10 @@ describe("MT26 http-app server lifecycle", { concurrency: false }, () => {
 			try {
 				process.emit("SIGINT", "SIGINT");
 				assert.equal(await exited, 1);
-				// Past the 50ms deadline: a timer that was not cleared would fire now.
+				// A timer that was not cleared has no completion event, since the
+				// thing under test is that nothing fires. The wait is safe because
+				// timers run in expiry order: an uncleared 50ms timer, created
+				// earlier, always fires before this 200ms one resolves.
 				await new Promise((resolveWait) => setTimeout(resolveWait, 200));
 				assert.deepEqual(
 					log.mock.calls.map((call) => call.arguments),
