@@ -15,7 +15,7 @@ import {
 // two disagree on is a behavior change, not an optimization.
 
 const SEED = 0x7ed4c7;
-const NUM_RUNS = 300;
+const NUM_RUNS = 1000;
 
 // ---------------------------------------------------------------------------
 // Reference: the algorithm before the spellings were prepared once
@@ -219,7 +219,47 @@ const keyValue = fc
 	.array(keyChar, { minLength: 3, maxLength: 12 })
 	.map((chars) => chars.join(""));
 
-const keyValues = fc.uniqueArray(keyValue, { minLength: 1, maxLength: 3 });
+const independentKeys = fc.uniqueArray(keyValue, {
+	minLength: 1,
+	maxLength: 3,
+});
+
+const affix = fc
+	.array(keyChar, { maxLength: 4 })
+	.map((chars) => chars.join(""));
+
+/**
+ * A base key a and b = prefix + a + suffix, so b's value contains a's. The
+ * pair comes in both orders, and b sometimes carries a's escaped or encoded
+ * spelling in place of the plain one.
+ */
+const nestedKeys = fc
+	.tuple(
+		keyValue,
+		affix,
+		affix,
+		fc.constantFrom(0, 1, 2),
+		fc.boolean(),
+		fc.option(keyValue, { nil: undefined }),
+	)
+	.map(([base, prefix, suffix, form, outerFirst, extra]) => {
+		const inner =
+			form === 0
+				? base
+				: form === 1
+					? JSON.stringify(base).slice(1, -1)
+					: encodeURIComponent(base);
+		const outer = `${prefix}${inner}${suffix}`;
+		const pair = outerFirst ? [outer, base] : [base, outer];
+		return extra === undefined ? pair : [...pair, extra];
+	})
+	.map((keys) => [...new Set(keys)])
+	.filter((keys) => keys.length >= 2);
+
+const keyValues = fc.oneof(
+	{ weight: 1, arbitrary: independentKeys },
+	{ weight: 1, arbitrary: nestedKeys },
+);
 
 /** Filler text, including the marker and a suffix that look like scrub output. */
 const filler = fc.constantFrom(
@@ -254,8 +294,38 @@ function textAround(keys: readonly string[]): fc.Arbitrary<string> {
 		.map((parts) => parts.join(""));
 }
 
+/**
+ * Property names: the usual key-bearing text, plus names that are special to
+ * objects (`__proto__`, `constructor`) or look like scrub output.
+ */
+function propertyName(keys: readonly string[]): fc.Arbitrary<string> {
+	return fc.oneof(
+		{ weight: 4, arbitrary: textAround(keys) },
+		{
+			weight: 1,
+			arbitrary: fc.constantFrom(
+				"__proto__",
+				"constructor",
+				"[REDACTED]",
+				"[REDACTED]#2",
+				"toString",
+			),
+		},
+		{
+			weight: 1,
+			arbitrary: fc
+				.tuple(
+					fc.constantFrom("__proto__", "constructor", "[REDACTED]"),
+					textAround(keys),
+				)
+				.map(([name, text]) => `${name}${text}`),
+		},
+	);
+}
+
 function payloadFor(keys: readonly string[]): fc.Arbitrary<unknown> {
 	const text = textAround(keys);
+	const names = propertyName(keys);
 	const { tree } = fc.letrec((tie) => ({
 		tree: fc.oneof(
 			{ depthSize: "small", maxDepth: 5 },
@@ -264,7 +334,7 @@ function payloadFor(keys: readonly string[]): fc.Arbitrary<unknown> {
 			fc.boolean(),
 			fc.constant(null),
 			fc.array(tie("tree"), { maxLength: 4 }),
-			fc.dictionary(text, tie("tree"), { maxKeys: 5 }),
+			fc.dictionary(names, tie("tree"), { maxKeys: 5 }),
 		),
 	}));
 	return tree;
@@ -273,7 +343,7 @@ function payloadFor(keys: readonly string[]): fc.Arbitrary<unknown> {
 function resultFor(keys: readonly string[]): fc.Arbitrary<CallToolResult> {
 	const text = textAround(keys);
 	const payload = payloadFor(keys);
-	const record = fc.dictionary(text, payload, { maxKeys: 4 });
+	const record = fc.dictionary(propertyName(keys), payload, { maxKeys: 4 });
 	const block = fc.oneof(
 		text.map((value) => ({ type: "text" as const, text: value })),
 		fc
@@ -363,7 +433,9 @@ describe("redaction matches the unprepared algorithm", () => {
 				keyValues.chain((keys) =>
 					fc.tuple(
 						fc.constant(keys),
-						fc.dictionary(textAround(keys), payloadFor(keys), { maxKeys: 4 }),
+						fc.dictionary(propertyName(keys), payloadFor(keys), {
+							maxKeys: 4,
+						}),
 					),
 				),
 				([keys, structuredContent]) => {
