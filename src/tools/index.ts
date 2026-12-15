@@ -587,13 +587,17 @@ function getSuccessData(result: CallToolResult): unknown {
 	return parsed !== undefined ? parsed : { message: text };
 }
 
+const DEFAULT_ERROR_MESSAGE = "Tool execution failed";
+
 function getErrorDetails(result: CallToolResult): {
 	message: string;
 	details?: unknown;
 } {
 	const text = getFirstTextContent(result);
-	if (text === undefined) {
-		return { message: "Tool execution failed" };
+	// An empty text block carries no message either, and an error envelope's
+	// message is never empty.
+	if (text === undefined || text === "") {
+		return { message: DEFAULT_ERROR_MESSAGE };
 	}
 
 	const parsed = tryParseJson(text);
@@ -601,11 +605,31 @@ function getErrorDetails(result: CallToolResult): {
 		return { message: text };
 	}
 
-	if (isRecord(parsed) && typeof parsed.message === "string") {
+	if (
+		isRecord(parsed) &&
+		typeof parsed.message === "string" &&
+		parsed.message !== ""
+	) {
 		return { message: parsed.message, details: parsed };
 	}
 
 	return { message: text, details: parsed };
+}
+
+/**
+ * A callback's own error envelope can carry an empty message. Give it the
+ * default one, so every error envelope says something.
+ */
+function withErrorMessage(
+	envelope: StandardToolEnvelope,
+): StandardToolEnvelope {
+	if (envelope.ok || envelope.error.message !== "") {
+		return envelope;
+	}
+	return {
+		...envelope,
+		error: { ...envelope.error, message: DEFAULT_ERROR_MESSAGE },
+	};
 }
 
 function formatToolEnvelope(envelope: StandardToolEnvelope): string {
@@ -623,21 +647,25 @@ export function normalizeToolResult(result: CallToolResult): CallToolResult {
 	// round trip changes nothing observable. isStandardToolEnvelope is
 	// checked first so a callback that already returns a full {ok, data}
 	// envelope (or {ok, error}) via structuredContent is passed through as-is
-	// rather than double-wrapped.
-	const envelope = isStandardToolEnvelope(result.structuredContent)
-		? result.structuredContent
-		: result.isError
-			? ({
-					ok: false,
-					error: getErrorDetails(result),
-				} satisfies StandardToolErrorEnvelope)
-			: ({
-					ok: true,
-					data:
-						result.structuredContent !== undefined
-							? result.structuredContent
-							: getSuccessData(result),
-				} satisfies StandardToolSuccessEnvelope);
+	// rather than double-wrapped. An envelope that says ok while isError is set
+	// contradicts itself, and the failure wins: the error is built from the
+	// text instead, so a failed call never reads as a success.
+	const envelope =
+		isStandardToolEnvelope(result.structuredContent) &&
+		!(result.isError && result.structuredContent.ok)
+			? withErrorMessage(result.structuredContent)
+			: result.isError
+				? ({
+						ok: false,
+						error: getErrorDetails(result),
+					} satisfies StandardToolErrorEnvelope)
+				: ({
+						ok: true,
+						data:
+							result.structuredContent !== undefined
+								? result.structuredContent
+								: getSuccessData(result),
+					} satisfies StandardToolSuccessEnvelope);
 
 	return {
 		...result,
