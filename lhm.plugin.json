@@ -71,7 +71,7 @@
 			"arguments": [
 				{
 					"name": "time_range",
-					"description": "Optional time range. Accepted forms: 'last N minutes|hours|days|weeks' or 'past N ...' (N from 1 to 9999), 'last hour|day|week', 'today', 'yesterday', 'this week', a short form such as '24h', '7d' or '30m' (units m, h, d, w), an ISO 8601 date or date-time such as 2026-01-31 or 2026-01-31T00:00:00Z, or two of those joined by '/', ' to ', ' - ' or '..'. Defaults to the last 24 hours",
+					"description": "Optional time range. Accepted forms: 'last N minutes|hours|days|weeks' or 'past N ...' (N from 1 to 9999), 'last hour|day|week' or 'past hour|day|week', 'today', 'yesterday', 'this week', a short form such as '24h', '7d' or '30m' (units m, h, d, w), an ISO 8601 date or date-time such as 2026-01-31 or 2026-01-31T00:00:00Z, or two of those joined by '/', ' to ', ' - ' or '..'. Defaults to the last 24 hours",
 					"required": false
 				},
 				{

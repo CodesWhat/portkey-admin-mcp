@@ -329,7 +329,8 @@ function isReferenceRelative(words: string[]): boolean {
 		return (
 			(first === "this" && second === "week") ||
 			((first === "last" || first === "past") && isShortDuration(second)) ||
-			(first === "last" && REFERENCE_SINGULAR_UNITS.has(second))
+			((first === "last" || first === "past") &&
+				REFERENCE_SINGULAR_UNITS.has(second))
 		);
 	}
 	return (
@@ -776,6 +777,13 @@ interface ArgCase {
 	input: fc.Arbitrary<string>;
 }
 
+// An optional argument also accepts "", which some clients send for a blank
+// field; it renders like an absent value.
+const orBlank =
+	(accepts: (value: string) => boolean) =>
+	(value: string): boolean =>
+		value === "" || accepts(value);
+
 const ARG_CASES: readonly ArgCase[] = [
 	{
 		label: "rotate api_key_id",
@@ -788,7 +796,7 @@ const ARG_CASES: readonly ArgCase[] = [
 		label: "rotate workspace_id",
 		runbook: "rotate_api_key_runbook",
 		arg: "workspace_id",
-		accepts: referenceAcceptsId,
+		accepts: orBlank(referenceAcceptsId),
 		input: idInput,
 	},
 	{
@@ -802,28 +810,28 @@ const ARG_CASES: readonly ArgCase[] = [
 		label: "investigate time_range",
 		runbook: "investigate_errors_runbook",
 		arg: "time_range",
-		accepts: referenceAcceptsTimeRange,
+		accepts: orBlank(referenceAcceptsTimeRange),
 		input: timeRangeInput,
 	},
 	{
 		label: "investigate workspace_id",
 		runbook: "investigate_errors_runbook",
 		arg: "workspace_id",
-		accepts: referenceAcceptsId,
+		accepts: orBlank(referenceAcceptsId),
 		input: idInput,
 	},
 	{
 		label: "investigate provider",
 		runbook: "investigate_errors_runbook",
 		arg: "provider",
-		accepts: referenceAcceptsFilter,
+		accepts: orBlank(referenceAcceptsFilter),
 		input: filterInput,
 	},
 	{
 		label: "investigate model",
 		runbook: "investigate_errors_runbook",
 		arg: "model",
-		accepts: referenceAcceptsFilter,
+		accepts: orBlank(referenceAcceptsFilter),
 		input: filterInput,
 	},
 ];

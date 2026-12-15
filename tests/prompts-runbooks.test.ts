@@ -331,6 +331,27 @@ describe("runbook prompts", () => {
 		});
 	});
 
+	it("treats a blank optional argument as absent", async () => {
+		await withConnectedServer(async (client) => {
+			const blank = await renderText(client, "investigate_errors_runbook", {
+				time_range: "",
+				workspace_id: "",
+				provider: "",
+				model: "gpt-4o",
+			});
+			const absent = await renderText(client, "investigate_errors_runbook", {
+				model: "gpt-4o",
+			});
+			assert.equal(blank, absent);
+			assert.match(blank, /last 24 hours \(default\)/);
+			const rotate = await renderText(client, "rotate_api_key_runbook", {
+				api_key_id: API_KEY_ID,
+				workspace_id: "",
+			});
+			assert.doesNotMatch(rotate, /^Workspace:/m);
+		});
+	});
+
 	it("renders every accepted time_range form", async () => {
 		const forms = [
 			"last 1 minute",
@@ -345,6 +366,9 @@ describe("runbook prompts", () => {
 			"last hour",
 			"last day",
 			"last week",
+			"past hour",
+			"past day",
+			"past week",
 			"today",
 			"yesterday",
 			"this week",
@@ -409,7 +433,6 @@ describe("runbook prompts", () => {
 			["short unit year", "1y"],
 			["double space", "last  6 hours"],
 			["non-breaking space", "last 6 hours"],
-			["empty", ""],
 			["only spaces", "   "],
 			["month 13", "2026-13-01"],
 			["month 0", "2026-00-10"],
