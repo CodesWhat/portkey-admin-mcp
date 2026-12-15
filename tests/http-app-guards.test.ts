@@ -2290,6 +2290,7 @@ describe("MT26 http-app server lifecycle", { concurrency: false }, () => {
 						rateLimitEnabled: false,
 						maxSessions: 100,
 						publicBaseUrl: advertised,
+						callerKeys: false,
 					},
 				});
 			} finally {
