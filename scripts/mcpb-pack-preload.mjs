@@ -12,7 +12,15 @@ const epoch = process.env.SOURCE_DATE_EPOCH;
 if (!/^\d+$/.test(epoch ?? "")) {
 	throw new Error("SOURCE_DATE_EPOCH must be set to whole seconds");
 }
-const pinned = Number(epoch) * 1000;
+// A zip entry stores 1980-01-01 through 2107-12-31, which also keeps the value
+// under year 9999 and Number.MAX_SAFE_INTEGER / 1000.
+const seconds = Number(epoch);
+if (seconds < 315_532_800 || seconds > 4_354_819_199) {
+	throw new Error(
+		`SOURCE_DATE_EPOCH must fall between 1980-01-01 and 2107-12-31, got "${epoch}"`,
+	);
+}
+const pinned = seconds * 1000;
 
 const RealDate = Date;
 class PinnedDate extends RealDate {

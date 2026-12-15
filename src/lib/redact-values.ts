@@ -75,7 +75,8 @@ function scrubRecord(
 }
 
 /**
- * How deep a payload is walked before a subtree is replaced outright. It
+ * How deep a payload, `_meta` or a content block is walked before a subtree
+ * is replaced outright. It
  * matches the 64 levels credential redaction allows, which is well past any
  * real tool result and far short of the stack.
  */
@@ -129,9 +130,6 @@ function scrubEnvelope(envelope: unknown, values: readonly string[]): unknown {
 	);
 }
 
-/** How deep `_meta` and a content block are walked before a subtree is dropped. */
-const MAX_SCRUB_DEPTH = 16;
-
 /** Fields that hold base64 or raw bytes: image and audio `data`, resource `blob`. */
 const BINARY_FIELDS: ReadonlySet<string> = new Set(["data", "blob"]);
 
@@ -139,7 +137,7 @@ const BINARY_FIELDS: ReadonlySet<string> = new Set(["data", "blob"]);
  * Scrub every string value under a node, leaving property names alone. Used for
  * `_meta` and for the fields of a content block, where the names are protocol
  * and the values are free text. With `skipBinary`, a string under `data` or
- * `blob` is left as it is. Past MAX_SCRUB_DEPTH the subtree is replaced
+ * `blob` is left as it is. Past MAX_PAYLOAD_DEPTH the subtree is replaced
  * outright, so a deep structure can't carry a value past the walk.
  */
 function scrubStrings(
@@ -154,7 +152,7 @@ function scrubStrings(
 	if (!Array.isArray(node) && !isRecord(node)) {
 		return node;
 	}
-	if (depth >= MAX_SCRUB_DEPTH) {
+	if (depth >= MAX_PAYLOAD_DEPTH) {
 		return REDACTED_VALUE;
 	}
 	if (Array.isArray(node)) {
