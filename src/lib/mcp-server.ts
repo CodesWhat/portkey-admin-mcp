@@ -573,7 +573,7 @@ export function createMcpServer(
 	if (!options.toolDomains) {
 		assertToolsRegistered(toolCount, readOnly, nameFilter);
 	}
-	registerRunbookPrompts(server, registeredTools);
+	registerRunbookPrompts(server, registeredTools, toolMode);
 
 	return {
 		server,
