@@ -116,7 +116,11 @@ its own Portkey key in `x-portkey-api-key`. With `PORTKEY_CALLER_KEYS=required`
 it must: a request without the header gets a 401 even when `PORTKEY_API_KEY` is
 set, so no caller falls back to the operator key. With `true` and an operator
 key set, a request without the header does fall back to the operator key, and
-startup logs a warning saying so. `required` is the isolating mode. The server builds a Portkey service
+startup logs a warning saying so. `required` is the isolating mode. The HTTP
+server honors the setting however it's started (the `portkey-admin-mcp-http`
+bin, `npm run start:http`, Docker or the Vercel handler), whether or not
+`MCP_TRANSPORT` is set; the stdio server ignores it and logs a warning when it's
+set. The server builds a Portkey service
 for that key for that request alone: it is never cached, never stored in the
 shared-service memo, and no module-level cache holds a key or a per-key
 response (the tool schema caches are keyed by tool name, and the health probe
@@ -169,20 +173,36 @@ and passes that exact artifact to an OIDC-enabled npm publish job with provenanc
 The MCP Registry publish also uses GitHub OIDC.
 
 The request parsers and the redaction code also get coverage-guided fuzzing
-with Jazzer.js. Targets in `fuzz/` cover the request-path classifiers, the Host
-and Origin allow-list, the private-host guard, `redactCredentials` and
-`diffRedacted`, `buildQueryString` and `diffJson`. Each throws when an
-invariant breaks: an accepted path carries no dot segment, no host or origin
-the WHATWG URL parser rejects is accepted, the private-host guard agrees with a
-`net.BlockList` of the documented ranges, no planted secret survives
-redaction, and a diff replays to its target. The weekly `Fuzz` workflow runs
+with Jazzer.js. The 19 targets in `fuzz/` cover the request-path and path
+segment guards, the Host and Origin allow-list, the private-host guard and
+`PORTKEY_BASE_URL` parsing, the caller-key header parser, credential and header
+redaction, exact-value scrubbing of tool results, log body omission,
+`buildQueryString`, `diffJson`, the time-range check, the strict env flag
+parsers, tool-domain selection, discover-mode search, list truncation, bounded
+response reading, and every registered tool's handling of malformed arguments.
+Each throws when an invariant breaks: an accepted path carries no dot segment,
+no host or origin the WHATWG URL parser rejects is accepted, the private-host
+guard agrees with a `net.BlockList` of the documented ranges, no planted secret
+or key survives redaction in any spelling, a diff replays to its target, an
+oversized body is rejected without being buffered, and a tool given bad input
+returns an error result instead of throwing. The weekly `Fuzz` workflow runs
 each target for 10 minutes, keeps the corpus in the Actions cache and uploads
 any crash input. Fuzzing finds bugs but doesn't prove their absence, so it
 sits next to the seeded differential and property tests and the mutation run.
 
+The weekly `Mutation` workflow runs Stryker over the security and core files
+(auth, the HTTP app and its guards, credential and value redaction, caller
+keys, base-URL handling, the base service and discover mode), the MCP server
+setup, the tool wrapper, and every service module. It's split into four shards
+that run two at a time, and each shard fails below an 85% mutation score.
+Surviving mutants are either killed with a new test or recorded, with the
+reason they can't change behavior, next to the tests for that file.
+
 Evidence: [`.github/workflows/ci.yml`](.github/workflows/ci.yml),
 [`.github/workflows/fuzz.yml`](.github/workflows/fuzz.yml),
 [`fuzz/`](fuzz/), [`scripts/fuzz.mjs`](scripts/fuzz.mjs),
+[`.github/workflows/mutation.yml`](.github/workflows/mutation.yml),
+[`stryker.config.mjs`](stryker.config.mjs),
 [`.github/workflows/release.yml`](.github/workflows/release.yml),
 [`docs/RELEASE.md`](docs/RELEASE.md), and the public
 [release history](https://github.com/CodesWhat/portkey-admin-mcp/releases).
