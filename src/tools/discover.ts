@@ -264,6 +264,8 @@ export function searchTools(
 		tokens.length === 0
 			? []
 			: [...registry.tools.values()]
+					// A disabled tool is hidden from tools/list, so search hides it too.
+					.filter((tool) => tool.tool.enabled !== false)
 					.map((tool) => ({ tool, score: scoreTool(tool, tokens) }))
 					.filter(({ score }) => score > 0)
 					.sort(

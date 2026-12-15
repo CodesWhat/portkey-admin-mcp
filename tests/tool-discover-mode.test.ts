@@ -1489,6 +1489,16 @@ describe("call_tool finishes a call the way the SDK's tools/call does", () => {
 		});
 		assert.equal(described.isError, true);
 		assert.equal(textOf(described), "Tool get_config not found");
+
+		// search_tools hides it as well, so search never offers a tool that
+		// describe_tool then says doesn't exist.
+		const searched = await callDirect(client, "search_tools", {
+			query: "get_config",
+		});
+		const found = (
+			searched.structuredContent as { tools: Array<{ name: string }> }
+		).tools.map((tool) => tool.name);
+		assert.ok(!found.includes("get_config"), JSON.stringify(found));
 	});
 
 	it("still runs an enabled registry tool like a direct call", async () => {
