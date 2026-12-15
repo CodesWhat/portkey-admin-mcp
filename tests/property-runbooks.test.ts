@@ -135,7 +135,8 @@ const REQUIRED_ARGS: Record<string, readonly string[]> = {
 const NEUTRAL: Record<string, string> = {
 	api_key_id: "00000000-0000-4000-8000-0000000000aa",
 	workspace_id: "WSNEUTRAL",
-	time_range: "TRNEUTRAL",
+	// A valid time_range that the template never contains.
+	time_range: "1999-12-31",
 	provider: "PROVNEUTRAL",
 	model: "MODELNEUTRAL",
 };
@@ -168,16 +169,6 @@ function accepts(schema: z.core.$ZodType, value: unknown): boolean {
 // Reference predicates
 // ---------------------------------------------------------------------------
 
-function isForbiddenInFreeText(codePoint: number, char: string): boolean {
-	return (
-		codePoint <= 0x1f || // C0 controls, including CR, LF, VT, FF and tab
-		(codePoint >= 0x7f && codePoint <= 0x9f) || // DEL and C1, including NEL
-		codePoint === 0x2028 || // LINE SEPARATOR
-		codePoint === 0x2029 || // PARAGRAPH SEPARATOR
-		/^\p{Cf}$/u.test(char) // bidi controls, zero-width and tag characters
-	);
-}
-
 // The cap counts code points: an astral character is one, a lone surrogate is
 // one.
 function codePointLength(value: string): number {
@@ -188,18 +179,186 @@ function codePointLength(value: string): number {
 	return length;
 }
 
-function referenceAcceptsTimeRange(value: string): boolean {
-	const length = codePointLength(value);
-	if (length < 1 || length > TIME_RANGE_CAP) {
+// The time_range grammar, written as a word-by-word check that shares nothing
+// with the regular expressions in the code under test. Words are lower case.
+const REFERENCE_LONG_UNITS = new Set([
+	"minute",
+	"minutes",
+	"hour",
+	"hours",
+	"day",
+	"days",
+	"week",
+	"weeks",
+]);
+const REFERENCE_SINGULAR_UNITS = new Set(["hour", "day", "week"]);
+const REFERENCE_SHORT_UNITS = ["m", "h", "d", "w"];
+const REFERENCE_RANGE_SEPARATORS = ["/", " to ", " - ", ".."];
+
+// Every letter run the grammar can contain, once lower-cased: the words above,
+// "last", "past", "today", "yesterday", "this", "to", the short units and the
+// T and Z of an ISO 8601 date-time.
+const GRAMMAR_WORDS = new Set([
+	"last",
+	"past",
+	"today",
+	"yesterday",
+	"this",
+	"to",
+	"t",
+	"z",
+	...REFERENCE_LONG_UNITS,
+	...REFERENCE_SHORT_UNITS,
+]);
+
+function isAllDigits(text: string): boolean {
+	return (
+		text.length > 0 && [...text].every((char) => char >= "0" && char <= "9")
+	);
+}
+
+// 1 to 9999 with no leading zero.
+function isDurationCount(text: string): boolean {
+	return isAllDigits(text) && text.length <= 4 && !text.startsWith("0");
+}
+
+function isShortDuration(word: string): boolean {
+	return (
+		REFERENCE_SHORT_UNITS.includes(word.slice(-1)) &&
+		isDurationCount(word.slice(0, -1))
+	);
+}
+
+function isLeapYear(year: number): boolean {
+	return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+function monthLength(year: number, month: number): number {
+	if (month === 2) {
+		return isLeapYear(year) ? 29 : 28;
+	}
+	return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+// Exactly `width` digits whose value is at most `max`.
+function isFixedNumber(text: string, width: number, max: number): boolean {
+	return isAllDigits(text) && text.length === width && Number(text) <= max;
+}
+
+// hh:mm, then optionally :ss and a fraction of 1 to 9 digits.
+function isReferenceClock(text: string): boolean {
+	const [hour, minute, second, ...extra] = text.split(":");
+	if (
+		extra.length > 0 ||
+		hour === undefined ||
+		minute === undefined ||
+		!isFixedNumber(hour, 2, 23) ||
+		!isFixedNumber(minute, 2, 59)
+	) {
 		return false;
 	}
-	for (const char of value) {
-		const codePoint = char.codePointAt(0);
-		if (codePoint === undefined || isForbiddenInFreeText(codePoint, char)) {
-			return false;
+	if (second === undefined) {
+		return true;
+	}
+	const [whole, fraction, ...more] = second.split(".");
+	return (
+		more.length === 0 &&
+		whole !== undefined &&
+		isFixedNumber(whole, 2, 59) &&
+		(fraction === undefined || (isAllDigits(fraction) && fraction.length <= 9))
+	);
+}
+
+// text is lower case
+function isReferenceInstant(text: string): boolean {
+	const [year, month, day, ...extraDate] = text.slice(0, 10).split("-");
+	if (
+		extraDate.length > 0 ||
+		year === undefined ||
+		month === undefined ||
+		day === undefined ||
+		!isFixedNumber(year, 4, 9999) ||
+		!isFixedNumber(month, 2, 12) ||
+		Number(month) < 1 ||
+		!isFixedNumber(day, 2, 31) ||
+		Number(day) < 1 ||
+		Number(day) > monthLength(Number(year), Number(month))
+	) {
+		return false;
+	}
+	const rest = text.slice(10);
+	if (rest === "") {
+		return true;
+	}
+	if (!rest.startsWith("t")) {
+		return false;
+	}
+	let clock = rest.slice(1);
+	if (clock.endsWith("z")) {
+		clock = clock.slice(0, -1);
+	} else {
+		const sign = Math.max(clock.lastIndexOf("+"), clock.lastIndexOf("-"));
+		if (sign >= 0) {
+			const [offsetHour, offsetMinute, ...extraOffset] = clock
+				.slice(sign + 1)
+				.split(":");
+			if (
+				extraOffset.length > 0 ||
+				offsetHour === undefined ||
+				offsetMinute === undefined ||
+				!isFixedNumber(offsetHour, 2, 23) ||
+				!isFixedNumber(offsetMinute, 2, 59)
+			) {
+				return false;
+			}
+			clock = clock.slice(0, sign);
 		}
 	}
-	return true;
+	return isReferenceClock(clock);
+}
+
+function isReferenceRelative(words: string[]): boolean {
+	const [first, second, third, ...extra] = words;
+	if (first === undefined || extra.length > 0) {
+		return false;
+	}
+	if (second === undefined) {
+		return first === "today" || first === "yesterday" || isShortDuration(first);
+	}
+	if (third === undefined) {
+		return (
+			(first === "this" && second === "week") ||
+			((first === "last" || first === "past") && isShortDuration(second)) ||
+			(first === "last" && REFERENCE_SINGULAR_UNITS.has(second))
+		);
+	}
+	return (
+		(first === "last" || first === "past") &&
+		isDurationCount(second) &&
+		REFERENCE_LONG_UNITS.has(third)
+	);
+}
+
+function referenceAcceptsTimeRange(value: string): boolean {
+	if (value.length < 1 || value.length > TIME_RANGE_CAP) {
+		return false;
+	}
+	// The grammar is printable ASCII, so lower-casing can't move an index, and
+	// the long s and the Kelvin sign can't pass as ASCII letters.
+	if ([...value].some((char) => char < " " || char > "~")) {
+		return false;
+	}
+	const text = value.replace(/^ +/, "").replace(/ +$/, "").toLowerCase();
+	if (isReferenceRelative(text.split(" "))) {
+		return true;
+	}
+	if (isReferenceInstant(text)) {
+		return true;
+	}
+	return REFERENCE_RANGE_SEPARATORS.some((separator) => {
+		const ends = text.split(separator);
+		return ends.length === 2 && ends.every(isReferenceInstant);
+	});
 }
 
 function isAsciiAlnum(code: number): boolean {
@@ -333,24 +492,16 @@ const badUnit = fc.oneof(
 	controlUnit,
 );
 
-// Exactly `length` code points of plain text, ending in an astral character
-// (two UTF-16 units) when `astral` is set.
-function plainOfLength(length: number, astral: boolean): string {
-	return astral && length >= 1
-		? `${"a".repeat(length - 1)}${String.fromCodePoint(0x1f600)}`
-		: "a".repeat(length);
-}
-
-// Plain text of 76..84 code points, so some strings sit on each side of the
-// cap, with one bad character inserted at a random spot about half the time.
+// A valid duration padded with spaces to 76..84 characters, so some strings sit
+// on each side of the cap, with one bad character inserted at a random spot
+// about half the time.
 const aroundTimeRangeCap = fc
 	.tuple(
 		fc.integer({ min: 76, max: 84 }),
-		fc.boolean(),
 		fc.option(fc.tuple(fc.nat(), badUnit), { nil: undefined }),
 	)
-	.map(([length, astral, bad]) => {
-		const text = plainOfLength(length, astral);
+	.map(([length, bad]) => {
+		const text = "last 6 hours".padEnd(length);
 		if (!bad) {
 			return text;
 		}
@@ -359,9 +510,141 @@ const aroundTimeRangeCap = fc
 		return text.slice(0, at) + char + text.slice(at);
 	});
 
+// Strings built from the grammar, so they are accepted by construction. The
+// examples cover every form the grammar has, in any letter case, with spaces
+// around them.
+const twoDigits = (value: number): string => String(value).padStart(2, "0");
+
+const durationCount = fc.integer({ min: 1, max: 9999 }).map(String);
+const longUnit = fc
+	.tuple(fc.constantFrom("minute", "hour", "day", "week"), fc.boolean())
+	.map(([unit, plural]) => (plural ? `${unit}s` : unit));
+const relativeRange = fc.oneof(
+	fc
+		.tuple(fc.constantFrom("last", "past"), durationCount, longUnit)
+		.map((parts) => parts.join(" ")),
+	fc.constantFrom(
+		"last hour",
+		"last day",
+		"last week",
+		"today",
+		"yesterday",
+		"this week",
+	),
+	fc
+		.tuple(
+			fc.constantFrom("", "last ", "past "),
+			durationCount,
+			fc.constantFrom(...REFERENCE_SHORT_UNITS),
+		)
+		.map((parts) => parts.join("")),
+);
+const isoDate = fc
+	.tuple(fc.integer({ min: 0, max: 9999 }), fc.integer({ min: 1, max: 12 }))
+	.chain(([year, month]) =>
+		fc
+			.integer({ min: 1, max: monthLength(year, month) })
+			.map(
+				(day) =>
+					`${String(year).padStart(4, "0")}-${twoDigits(month)}-${twoDigits(day)}`,
+			),
+	);
+const isoSeconds = fc.option(
+	fc
+		.tuple(
+			fc.integer({ min: 0, max: 59 }),
+			fc.option(
+				fc
+					.array(fc.integer({ min: 0, max: 9 }), { minLength: 1, maxLength: 9 })
+					.map((digits) => `.${digits.join("")}`),
+				{ nil: "" },
+			),
+		)
+		.map(([second, fraction]) => `:${twoDigits(second)}${fraction}`),
+	{ nil: "" },
+);
+const isoZone = fc.oneof(
+	fc.constant(""),
+	fc.constant("Z"),
+	fc
+		.tuple(
+			fc.constantFrom("+", "-"),
+			fc.integer({ min: 0, max: 23 }),
+			fc.integer({ min: 0, max: 59 }),
+		)
+		.map(
+			([sign, hour, minute]) =>
+				`${sign}${twoDigits(hour)}:${twoDigits(minute)}`,
+		),
+);
+const isoTime = fc.option(
+	fc
+		.tuple(
+			fc.integer({ min: 0, max: 23 }),
+			fc.integer({ min: 0, max: 59 }),
+			isoSeconds,
+			isoZone,
+		)
+		.map(
+			([hour, minute, seconds, zone]) =>
+				`T${twoDigits(hour)}:${twoDigits(minute)}${seconds}${zone}`,
+		),
+	{ nil: "" },
+);
+const isoInstant = fc
+	.tuple(isoDate, isoTime)
+	.map(([date, time]) => `${date}${time}`);
+const isoPair = fc
+	.tuple(isoInstant, fc.constantFrom(...REFERENCE_RANGE_SEPARATORS), isoInstant)
+	.map((parts) => parts.join(""));
+
+function randomCase(source: fc.Arbitrary<string>): fc.Arbitrary<string> {
+	return source.chain((text) =>
+		fc
+			.array(fc.boolean(), { minLength: text.length, maxLength: text.length })
+			.map((upper) =>
+				[...text]
+					.map((char, index) =>
+						upper[index] ? char.toUpperCase() : char.toLowerCase(),
+					)
+					.join(""),
+			),
+	);
+}
+
+const padding = fc.integer({ min: 0, max: 3 }).map((n) => " ".repeat(n));
+const grammarTimeRange = fc
+	.tuple(
+		padding,
+		randomCase(fc.oneof(relativeRange, isoInstant, isoPair)),
+		padding,
+	)
+	.map((parts) => parts.join(""));
+
+// A grammar string with one character deleted, replaced or inserted, so the
+// inputs sit next to the edge of the grammar. Some mutants are still valid.
+const mutatedTimeRange = fc
+	.tuple(
+		grammarTimeRange,
+		fc.nat(),
+		fc.constantFrom("insert", "delete", "replace"),
+		mixedUnit,
+	)
+	.map(([text, position, kind, unit]) => {
+		const at = position % (text.length + 1);
+		if (kind === "insert") {
+			return text.slice(0, at) + unit + text.slice(at);
+		}
+		return (
+			text.slice(0, at) + (kind === "replace" ? unit : "") + text.slice(at + 1)
+		);
+	});
+
 const timeRangeInput = fc.oneof(
+	{ weight: 5, arbitrary: grammarTimeRange },
+	{ weight: 4, arbitrary: mutatedTimeRange },
 	{
-		weight: 4,
+		weight: 3,
 		arbitrary: fc
 			.array(mixedUnit, { maxLength: 90 })
 			.map((units) => units.join("")),
@@ -460,12 +743,7 @@ const acceptedFilter = fc
 	.array(fc.constantFrom(...FILTER_CHARS), { minLength: 1, maxLength: ID_CAP })
 	.map((units) => units.join(""));
 const acceptedUuid = fc.uuid().filter(referenceAcceptsUuid);
-const acceptedTimeRange = fc
-	.array(fc.constantFrom(...PLAIN_UNITS, ...LONE_SURROGATES), {
-		minLength: 1,
-		maxLength: TIME_RANGE_CAP,
-	})
-	.map((units) => units.join("").slice(0, TIME_RANGE_CAP));
+const acceptedTimeRange = grammarTimeRange;
 
 const ACCEPTED_ARGS: Record<string, fc.Arbitrary<Args>> = {
 	rotate_api_key_runbook: fc.record(
@@ -798,14 +1076,22 @@ describe("runbook argument validators", () => {
 		assert.ok(
 			times.some((value) => codePointLength(value) === TIME_RANGE_CAP + 1),
 		);
-		// An astral character on the boundary: 80 code points but 81 UTF-16 units.
-		assert.ok(
-			times.some(
-				(value) =>
-					value.length === TIME_RANGE_CAP + 1 &&
-					referenceAcceptsTimeRange(value),
-			),
-		);
+		// Every form of the grammar is reached, and a pair of date-times.
+		for (const form of [
+			/^ *(?:last|past) \d+ \w+ *$/i,
+			/^ *(?:last |past )?\d+[mhdw] *$/i,
+			/^ *(?:today|yesterday|this week|last (?:hour|day|week)) *$/i,
+			/^ *\d{4}-\d\d-\d\d *$/,
+			/^ *\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)? *$/i,
+			/\d(?:\/| to | - |\.\.)\d/i,
+		]) {
+			assert.ok(
+				times.some(
+					(value) => form.test(value) && referenceAcceptsTimeRange(value),
+				),
+				`a sample of ${form}`,
+			);
+		}
 		assert.ok(
 			times.some((value) => containsAny(value, chars([0x2028, 0x2029, 0x85]))),
 		);
@@ -813,6 +1099,76 @@ describe("runbook argument validators", () => {
 		assert.ok(times.some((value) => containsAny(value, INVISIBLE)));
 		assert.ok(times.some((value) => containsAny(value, LONE_SURROGATES)));
 		assert.equal(TIME_RANGE_MAX_LENGTH, TIME_RANGE_CAP);
+	});
+
+	it("investigate time_range accepts any string the grammar produces", () => {
+		const schema = argSchema("investigate_errors_runbook", "time_range");
+		const runbook = runbookNamed("investigate_errors_runbook");
+		fc.assert(
+			fc.property(grammarTimeRange, (value) => {
+				assert.ok(accepts(schema, value), `accepts ${JSON.stringify(value)}`);
+				assert.ok(
+					runbook
+						.render({ time_range: value })
+						.includes(`Time range: ${value}\n`),
+				);
+			}),
+		);
+	});
+
+	it("investigate time_range rejects any string with a letter run that is not a grammar word", () => {
+		const schema = argSchema("investigate_errors_runbook", "time_range");
+		const runbook = runbookNamed("investigate_errors_runbook");
+		const hasForeignWord = (value: string): boolean =>
+			(value.match(/[A-Za-z]+/g) ?? []).some(
+				(run) => !GRAMMAR_WORDS.has(run.toLowerCase()),
+			);
+		const letters = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+		const foreignWord = fc
+			.oneof(
+				fc.constantFrom(
+					"ignore",
+					"call",
+					"rotate",
+					"api",
+					"key",
+					"and",
+					"fortnights",
+					"month",
+					"now",
+					"ago",
+					"x",
+				),
+				fc
+					.array(fc.constantFrom(...letters), { minLength: 1, maxLength: 12 })
+					.map((units) => units.join("")),
+			)
+			.filter((word) => !GRAMMAR_WORDS.has(word.toLowerCase()));
+		const alphabet = [...letters, ..."0123456789 -:./+"];
+		const withForeignWord = fc.oneof(
+			// grammar strings with a foreign word dropped in at a random spot
+			fc
+				.tuple(grammarTimeRange, fc.nat(), foreignWord)
+				.map(([text, position, word]) => {
+					const at = position % (text.length + 1);
+					return text.slice(0, at) + word + text.slice(at);
+				}),
+			// grammar strings with a foreign word on the end, set off or not
+			fc
+				.tuple(grammarTimeRange, fc.constantFrom(" ", "", " and "), foreignWord)
+				.map(([text, glue, word]) => `${text.trimEnd()}${glue}${word}`),
+			// plain text over the grammar's own alphabet
+			fc
+				.array(fc.constantFrom(...alphabet), { maxLength: TIME_RANGE_CAP })
+				.map((units) => units.join("")),
+		);
+		const schemaOnlyForeign = withForeignWord.filter(hasForeignWord);
+		fc.assert(
+			fc.property(schemaOnlyForeign, (value) => {
+				assert.ok(!accepts(schema, value), `rejects ${JSON.stringify(value)}`);
+				assert.throws(() => runbook.render({ time_range: value }));
+			}),
+		);
 	});
 
 	for (const argCase of ARG_CASES) {
