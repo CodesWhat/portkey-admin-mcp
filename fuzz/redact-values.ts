@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { FuzzedDataProvider } from "@jazzer.js/core";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import {
+	REDACTED_VALUE,
 	redactResultValues,
 	redactStringValues,
 	scrubPayload,
@@ -11,8 +12,10 @@ import {
 // src/lib/redact-values.ts: redactStringValues, scrubPayload and
 // redactResultValues. The per-caller Portkey key is the value being scrubbed,
 // so the key is at least 16 characters (the floor parseCallerKeyHeader
-// enforces). The fuzz input plants it, raw and in its encodeURIComponent form,
-// in random text, and in every place a tool result carries a string: the
+// enforces). The fuzz input plants it, raw, JSON-escaped and in its
+// encodeURIComponent form (with the hex escapes in upper case, in lower case or
+// mixed within one string), in random text, and in every place a tool result
+// carries a string: the
 // envelope's data, property names, nested arrays and objects, the text block,
 // `_meta`, and the fields of non-text content blocks. Base64 `data` and
 // `blob` fields hold random bytes with no key in them and have to come back as
@@ -24,8 +27,10 @@ import {
 // replacement can't join with its neighbours into a new copy of the key.
 //
 // Invariants:
-//   - The output never holds the raw key, its encoded form or its JSON-escaped
-//     form, in any string value or property name, at any depth.
+//   - The output never holds the raw key, its encoded form (whatever the case
+//     of each hex escape) or its JSON-escaped form, in any string value or
+//     property name, at any depth. A bare echo of the encoded key, in lower or
+//     mixed-case escapes, scrubs to exactly the marker.
 //   - In an envelope with extra top-level names (and extra names in `error`)
 //     that hold the key, no output property name holds any spelling of it, and
 //     `ok`, `data`, `error`, `message` and `details` are still there when they
@@ -63,34 +68,53 @@ function filler(input: FuzzedDataProvider): string {
 	return out;
 }
 
+/** The percent-encoded spelling with every escape's hex letters in lower case. */
+function lowerEncoded(key: string): string {
+	return encodeURIComponent(key).replace(/%[0-9A-F]{2}/g, (hex) =>
+		hex.toLowerCase(),
+	);
+}
+
+/** The percent-encoded spelling with each escape's hex letters cased at random. */
+function mixedCaseEncoded(input: FuzzedDataProvider, key: string): string {
+	return encodeURIComponent(key).replace(/%[0-9A-F]{2}/g, (hex) =>
+		input.consumeBoolean() ? hex.toLowerCase() : hex,
+	);
+}
+
+/**
+ * One spelling of the key: raw, JSON-escaped, or percent-encoded with the hex
+ * escapes in upper case, in lower case or mixed within one string, the way
+ * different upstreams and proxies echo a URL back.
+ */
+function spelling(input: FuzzedDataProvider, key: string): string {
+	switch (input.consumeIntegralInRange(0, 4)) {
+		case 0:
+			return key;
+		case 1:
+			return encodeURIComponent(key);
+		case 2:
+			return JSON.stringify(key).slice(1, -1);
+		case 3:
+			return mixedCaseEncoded(input, key);
+		default:
+			return lowerEncoded(key);
+	}
+}
+
 /** Random text with the key planted in some of its spellings. */
 function planted(input: FuzzedDataProvider, key: string): string {
 	const parts: string[] = [filler(input)];
 	const count = input.consumeIntegralInRange(0, 3);
 	for (let i = 0; i < count; i++) {
-		const form = input.consumeIntegralInRange(0, 2);
-		parts.push(
-			form === 0
-				? key
-				: form === 1
-					? encodeURIComponent(key)
-					: JSON.stringify(key).slice(1, -1),
-			filler(input),
-		);
+		parts.push(spelling(input, key), filler(input));
 	}
 	return parts.join("");
 }
 
 /** A property name that always holds the key, in one of its spellings. */
 function needleName(input: FuzzedDataProvider, key: string): string {
-	const form = input.consumeIntegralInRange(0, 2);
-	return `${filler(input)}${
-		form === 0
-			? key
-			: form === 1
-				? encodeURIComponent(key)
-				: JSON.stringify(key).slice(1, -1)
-	}${filler(input)}`;
+	return `${filler(input)}${spelling(input, key)}${filler(input)}`;
 }
 
 /** Set an own data property, so a `__proto__` name stays an ordinary name. */
@@ -209,6 +233,26 @@ function strings(node: unknown, names: boolean, out: string[] = []): string[] {
 	return out;
 }
 
+/** A text with every percent escape's hex letters in upper case. */
+function foldEscapes(text: string): string {
+	return text.replace(/%[0-9a-f]{2}/gi, (hex) => hex.toUpperCase());
+}
+
+/**
+ * The spelling of the key that a text still holds, or undefined. The raw and
+ * JSON-escaped spellings match exactly. The percent-encoded one matches
+ * whatever the case of each hex escape, so the text's escapes are folded to
+ * upper case before looking for it.
+ */
+function survivingForm(text: string, key: string): string | undefined {
+	const exact = [key, JSON.stringify(key).slice(1, -1)].find((form) =>
+		text.includes(form),
+	);
+	if (exact !== undefined) return exact;
+	const encoded = encodeURIComponent(key);
+	return foldEscapes(text).includes(encoded) ? encoded : undefined;
+}
+
 // Property names are scrubbed in the envelope, apart from `ok`, `data` and
 // `error` and the `message` and `details` inside `error` (assertEnvelopeNames
 // checks those five). In a content block and in `_meta` they are protocol
@@ -221,26 +265,23 @@ function assertClean(
 	names = true,
 ): void {
 	if (node === undefined) return;
-	const forms = [
-		key,
-		encodeURIComponent(key),
-		JSON.stringify(key).slice(1, -1),
-	];
 	for (const text of strings(node, names)) {
-		for (const form of forms) {
-			assert.ok(
-				!text.includes(form),
-				`${label}: ${form} survived in ${text} (output ${JSON.stringify(node)})`,
-			);
-		}
+		const form = survivingForm(text, key);
+		assert.equal(
+			form,
+			undefined,
+			`${label}: ${form} survived in ${text} (output ${JSON.stringify(node)})`,
+		);
 	}
 	if (!names) return;
 	// The serialised output is what the client sees.
 	const serialised = JSON.stringify(node);
 	assert.equal(typeof serialised, "string");
-	for (const form of forms) {
-		assert.ok(!serialised.includes(form), `${label}: ${form} in serialised`);
-	}
+	assert.equal(
+		survivingForm(serialised, key),
+		undefined,
+		`${label}: a spelling of the key in serialised`,
+	);
 }
 
 /** Every property name at any depth under a node. */
@@ -267,17 +308,9 @@ function assertEnvelopeNames(
 	key: string,
 ): void {
 	if (input === undefined) return;
-	const encoded = encodeURIComponent(key);
-	const forms = [
-		key,
-		encoded,
-		JSON.stringify(key).slice(1, -1),
-		encoded.replace(/%[0-9A-F]{2}/g, (hex) => hex.toLowerCase()),
-	];
 	for (const name of names(output)) {
-		for (const form of forms) {
-			assert.ok(!name.includes(form), `envelope name ${name} holds ${form}`);
-		}
+		const form = survivingForm(name, key);
+		assert.equal(form, undefined, `envelope name ${name} holds ${form}`);
 	}
 	const out = output as Record<string, unknown>;
 	for (const kept of ["ok", "data", "error"]) {
@@ -306,6 +339,11 @@ function checkText(input: FuzzedDataProvider, key: string): void {
 		assert.equal(redactStringValues(clean, [key]), clean);
 	}
 	assert.equal(redactStringValues(text, []), text);
+	// A bare percent-encoded spelling, whatever the case of its escapes, is the
+	// whole match and nothing else is left of it.
+	for (const echo of [mixedCaseEncoded(input, key), lowerEncoded(key)]) {
+		assert.equal(redactStringValues(echo, [key]), REDACTED_VALUE, echo);
+	}
 }
 
 function checkPayload(input: FuzzedDataProvider, key: string): void {
