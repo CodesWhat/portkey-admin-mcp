@@ -247,7 +247,9 @@ asking for one returns the same `Tool <name> not found` error full mode gives. `
 runs each tool's real handler, so argument validation, secret redaction, the result size
 cap and error text match a direct call. It's annotated `readOnlyHint: false` and
 `destructiveHint: true` because it can reach write tools, and `readOnlyHint: true` only
-when read-only mode is on.
+when read-only mode is on. In discover mode every write goes through the single
+`call_tool`, so a client that auto-approves by tool name approves them all. Set
+`PORTKEY_READ_ONLY=true` if you use auto-approve.
 
 `full` is the default and leaves the tool list as it was. The value is case-insensitive;
 anything other than `full` or `discover` stops startup with an error. It applies to stdio
@@ -429,7 +431,9 @@ curl https://mcp.example.com/mcp \
   that: a request without `x-portkey-api-key` gets the same 401 JSON-RPC error
   as having neither key, even when `PORTKEY_API_KEY` is set. `PORTKEY_API_KEY`
   isn't needed at startup in that mode, and startup logs `callerKeys` as
-  `"required"`.
+  `"required"`. `required` is the only mode that isolates callers: with `true`
+  and `PORTKEY_API_KEY` set, startup logs a warning that callers without the
+  header use the operator key.
 - With the flag off, the header is ignored.
 - Each request with a caller key gets its own service for that key, built for
   that request only. The key is never cached, logged, or returned in a tool

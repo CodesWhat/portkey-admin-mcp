@@ -497,6 +497,31 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			);
 		});
 
+		it("scrubs the operator key from results when true falls back to it", async () => {
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					upstream.mode = "echo-200";
+					const echoed = await callTool();
+					assert.equal(echoed.status, 200, echoed.text);
+					assert.match(resultText(echoed), /ws-\[REDACTED\]/);
+					assert.ok(
+						!echoed.text.includes(ENV_KEY),
+						"the result leaked the key",
+					);
+
+					upstream.mode = "echo-401";
+					const rejected = await callTool();
+					assert.equal(rejected.body.result?.isError, true, rejected.text);
+					assert.match(resultText(rejected), /\[REDACTED\]/);
+					assert.ok(
+						!rejected.text.includes(ENV_KEY),
+						"the error leaked the key",
+					);
+				},
+			);
+		});
+
 		for (const flag of ["required", "REQUIRED", " Required "]) {
 			it(`refuses a request without the header when the flag is ${JSON.stringify(flag)}, even with PORTKEY_API_KEY set`, async () => {
 				await withApp(
@@ -957,6 +982,33 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			);
 		});
 
+		it("warns at startup only when true can fall back to the operator key", async () => {
+			for (const [env, expected] of [
+				[{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY }, 1],
+				[{ PORTKEY_CALLER_KEYS: "true" }, 0],
+				[{ PORTKEY_CALLER_KEYS: "required", PORTKEY_API_KEY: ENV_KEY }, 0],
+				[{ PORTKEY_CALLER_KEYS: "false", PORTKEY_API_KEY: ENV_KEY }, 0],
+				[{ PORTKEY_API_KEY: ENV_KEY }, 0],
+			] as const) {
+				const restore = applyEnvironment({ ...env });
+				const warn = mock.method(Logger, "warn", () => {});
+				const runtime = createHttpAppRuntime();
+				try {
+					const fallbackWarnings = warn.mock.calls.filter((call) =>
+						String(call.arguments[0]).includes("PORTKEY_CALLER_KEYS=required"),
+					);
+					assert.equal(fallbackWarnings.length, expected, JSON.stringify(env));
+					for (const call of warn.mock.calls) {
+						assert.ok(!String(call.arguments[0]).includes(ENV_KEY));
+					}
+				} finally {
+					warn.mock.restore();
+					await runtime.closeHttpApp();
+					restore();
+				}
+			}
+		});
+
 		it("logs the mode at startup", async () => {
 			for (const [flag, logged] of [
 				["required", "required"],
@@ -1039,6 +1091,45 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 						/PORTKEY_API_KEY is not configured/,
 					);
 					assert.equal(upstream.calls.length, 0);
+				} finally {
+					await Promise.allSettled([client.close(), server.close()]);
+				}
+			} finally {
+				restore();
+				await upstream.close();
+			}
+		});
+
+		it("scrubs the operator key from results when the server runs on PORTKEY_API_KEY", async () => {
+			const upstream = await startUpstream();
+			const restore = applyEnvironment({
+				MCP_TRANSPORT: "stdio",
+				PORTKEY_API_KEY: ENV_KEY,
+				PORTKEY_BASE_URL: upstream.baseUrl,
+			});
+			try {
+				const { server } = createMcpServer();
+				const client = new Client({
+					name: "stdio-operator-key",
+					version: "1.0.0",
+				});
+				const [clientTransport, serverTransport] =
+					InMemoryTransport.createLinkedPair();
+				try {
+					await server.connect(serverTransport);
+					await client.connect(clientTransport);
+					for (const mode of ["echo-200", "echo-401"] as const) {
+						upstream.mode = mode;
+						const result = await client.callTool({
+							name: "list_workspaces",
+							arguments: {},
+						});
+						const text = JSON.stringify(result);
+						assert.equal(result.isError === true, mode === "echo-401", text);
+						assert.match(text, /\[REDACTED\]/, mode);
+						assert.ok(!text.includes(ENV_KEY), `${mode} leaked the key`);
+					}
+					assert.equal(upstream.calls.length, 2);
 				} finally {
 					await Promise.allSettled([client.close(), server.close()]);
 				}
@@ -1344,6 +1435,71 @@ describe("redaction of tool results", { concurrency: false }, () => {
 		assert.ok(!JSON.stringify(result).includes(secret));
 		assert.ok(JSON.stringify(result).includes("[REDACTED]"));
 		assert.ok(JSON.stringify(result).length < 2_000);
+	});
+
+	it("scrubs a structuredContent nested 20,000 deep instead of overflowing the stack", () => {
+		const secret = "deep-structured-key-0123";
+		let deep: unknown = { leaf: secret };
+		for (let level = 0; level < 20_000; level += 1) {
+			deep = { next: deep };
+		}
+		const result = redactResultValues(
+			{
+				content: [{ type: "text", text: "placeholder" }],
+				structuredContent: {
+					ok: true,
+					data: { note: `shallow ${secret}`, [secret]: 1, deep },
+				},
+			} as CallToolResult,
+			[secret],
+		);
+		const structured = result.structuredContent as {
+			data: { note: string; deep: unknown } & Record<string, unknown>;
+		};
+		assert.equal(structured.data.note, "shallow [REDACTED]");
+		assert.equal(structured.data["[REDACTED]"], 1);
+		// The text block is rebuilt from the scrubbed envelope, so it can't carry
+		// the key either, and the whole result serializes.
+		const text = (result.content[0] as { text: string }).text;
+		assert.ok(!text.includes(secret));
+		assert.ok(!JSON.stringify(result).includes(secret));
+		let node = structured.data.deep as Record<string, unknown> | string;
+		let levels = 0;
+		while (typeof node === "object") {
+			node = node.next as Record<string, unknown> | string;
+			levels += 1;
+		}
+		assert.equal(node, "[REDACTED]");
+		assert.ok(levels < 100, `${levels} levels survived`);
+	});
+
+	it("leaves a 30-level structuredContent unchanged and still scrubs its leaf", () => {
+		const secret = "thirty-deep-key-01234";
+		const build = (leaf: string): Record<string, unknown> => {
+			let deep: unknown = { leaf };
+			for (let level = 0; level < 30; level += 1) {
+				deep = { next: deep };
+			}
+			return { ok: true, data: { deep } };
+		};
+		const clean = build("nothing to scrub");
+		const unchanged = redactResultValues(
+			{
+				content: [{ type: "text", text: JSON.stringify(clean) }],
+				structuredContent: clean,
+			} as CallToolResult,
+			[secret],
+		);
+		assert.deepEqual(unchanged.structuredContent, clean);
+
+		const scrubbed = redactResultValues(
+			{
+				content: [{ type: "text", text: "placeholder" }],
+				structuredContent: build(`has ${secret}`),
+			} as CallToolResult,
+			[secret],
+		);
+		assert.deepEqual(scrubbed.structuredContent, build("has [REDACTED]"));
 	});
 
 	it("scrubs structuredContent that isn't a record envelope, and rebuilds the text from it", () => {

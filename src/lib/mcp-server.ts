@@ -21,6 +21,7 @@ import {
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../tools/index.js";
+import { MIN_CALLER_KEY_LENGTH } from "./caller-key.js";
 import { parseStrictBooleanFlag } from "./config.js";
 import { Logger } from "./logger.js";
 import { registerRunbookPrompts } from "./runbook-prompts.js";
@@ -472,6 +473,29 @@ export interface CreateMcpServerOptions {
 }
 
 /**
+ * The key a server's PortkeyService sends upstream, which is the one value its
+ * tool results must never carry: the caller's key when one was given, otherwise
+ * the operator's PORTKEY_API_KEY, read the same way getSharedPortkeyService
+ * reads it. A caller's key is always scrubbed. An operator key under the
+ * caller-key minimum is left out, since scrubbing a short value would mangle
+ * every result.
+ */
+function resolveRedactValues(portkeyApiKey: string | undefined): string[] {
+	if (portkeyApiKey !== undefined) {
+		return [portkeyApiKey];
+	}
+	const key = process.env.PORTKEY_API_KEY;
+	if (
+		key === undefined ||
+		key.length < MIN_CALLER_KEY_LENGTH ||
+		key === MISSING_API_KEY_PLACEHOLDER
+	) {
+		return [];
+	}
+	return [key];
+}
+
+/**
  * Create and configure an MCP server with all tools registered. In discover
  * mode the server lists only search_tools, describe_tool and call_tool and the
  * filtered tool set sits behind call_tool.
@@ -548,7 +572,7 @@ export function createMcpServer(
 	const registeredTools = new Set<string>();
 	const toolOptions = {
 		domains: resolveToolDomains(options.toolDomains),
-		redactValues: portkeyApiKey === undefined ? undefined : [portkeyApiKey],
+		redactValues: resolveRedactValues(portkeyApiKey),
 		readOnly,
 		...nameFilter,
 	};
