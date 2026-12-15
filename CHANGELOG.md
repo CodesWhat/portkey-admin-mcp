@@ -24,6 +24,7 @@ release until that reference and the release notes say so.
 - With `PORTKEY_CALLER_KEYS=true` and `PORTKEY_API_KEY` set, HTTP startup now logs one warning that a request without `x-portkey-api-key` runs on the operator key, and that `required` stops that. `required` is the only mode that isolates callers, and the README says so. The README's low-context section also notes that discover mode sends every write through the single `call_tool`, so a client that auto-approves by tool name approves them all; use `PORTKEY_READ_ONLY=true` with auto-approve.
 - `npm run build:mcpb` now builds a reproducible bundle: two builds of one commit give the same SHA-256. Staged files carry the commit time (or `SOURCE_DATE_EPOCH` when set), and the pack step runs with a pinned clock, sorted file order and `TZ=UTC`, because `mcpb pack` stamps entries with the build time and adds them in directory order.
 - Result redaction is about 8x faster on a large list. It works out each key's escaped and percent-encoded spellings once per result instead of once per string and property name, and a string that holds none of them is returned without being split. A 5,000-item, 1.5 MB list result went from about 32 ms to about 4 ms. Output is unchanged.
+- Building a server is about 60% faster. The `page_size` maximum that the truncation hint reads was converted to JSON Schema again on every construction, and every HTTP request builds a server. Each schema is now converted once and the answer kept. The median `createMcpServer` call went from about 0.75 ms to about 0.30 ms.
 
 ### Fixed
 

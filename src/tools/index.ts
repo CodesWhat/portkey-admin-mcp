@@ -700,7 +700,23 @@ interface PagingInfo {
  * a Zod type, or cannot be converted. A maximum past the ceiling counts as none.
  */
 function declaredPageSizeMaximum(pageSizeField: unknown): number | undefined {
+	// The schemas are module-level constants and the answer depends on nothing
+	// else, so each is converted once however many servers get built. Undefined
+	// is a result too, hence has(). Only Zod types are ever stored, and has()
+	// is false for anything that isn't an object.
+	if (PAGE_SIZE_MAXIMUM_BY_SCHEMA.has(pageSizeField as object)) {
+		return PAGE_SIZE_MAXIMUM_BY_SCHEMA.get(pageSizeField as object);
+	}
 	if (!(pageSizeField instanceof z.ZodType)) return undefined;
+	const maximum = readPageSizeMaximum(pageSizeField);
+	PAGE_SIZE_MAXIMUM_BY_SCHEMA.set(pageSizeField, maximum);
+	return maximum;
+}
+
+/** Declared page_size maximum per schema instance; see declaredPageSizeMaximum. */
+const PAGE_SIZE_MAXIMUM_BY_SCHEMA = new WeakMap<object, number | undefined>();
+
+function readPageSizeMaximum(pageSizeField: z.ZodType): number | undefined {
 	try {
 		const converted = z.toJSONSchema(pageSizeField, {
 			io: "input",
