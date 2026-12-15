@@ -4,9 +4,48 @@
  * enterprise note, the result envelope, the response cap, and the schema
  * caches. Registrations go through registerAllTools against a recording
  * server so each assertion sees exactly what the wrapper produced.
+ *
+ * MT35a (scoped Stryker run 49520241202 on dev/0.16 at e9cc730) left 31
+ * survivors in src/tools/index.ts lines 260-670. 17 are killed in the
+ * "MT35a envelope seams" block and the escapeRegExp case under "error
+ * wrapping". These 14 cannot change observable behaviour, so they have no
+ * test. Line numbers are those of that run.
+ *
+ * - 267 (block emptied) and 268 (`false` to `true`) in isToolAnnotationsLike:
+ *   the guard only fires for an empty annotations object or one with an
+ *   unrecognised key. Every registrar passes annotations built from the five
+ *   known keys, createSafeToolServer is not exported, and a registrar can't be
+ *   swapped for a test one, so no registration reaches the branch.
+ * - 318 (block emptied) in augmentToolDescription: it skips a description that
+ *   already ends in the enterprise note. The registrars pass fixed literals,
+ *   none contains the note, and each is registered once, so the check never
+ *   sees a description that already carries it.
+ * - 570 (catch block emptied) in tryParseJson: an empty catch falls off the
+ *   end of the function and returns undefined, the same value as the explicit
+ *   `return undefined`.
+ * - 576 (`content?.[0]` to `content[0]`), 577 (two mutants: the `type ===
+ *   "text"` check to true, and `first?.type` to `first.type`), 582 (condition
+ *   to false, and its block emptied), 595 (condition to false, and its block
+ *   emptied), 596 (the object and the message string emptied): all
+ *   need a result whose content is missing or empty, or whose first block is
+ *   not text. Every callback returns jsonResult(), which always builds one text
+ *   block, and the wrapper's own error results are literal text blocks that
+ *   redactResultValues keeps as text. So content, content[0] and its text are
+ *   always present when these run, and for a text block the type check is
+ *   always true.
+ * - 653 (`?? ""` to a string) in measureToolResultBytes: the same invariant.
+ *   The size cap only measures a result normalizeToolResult just built, which
+ *   always starts with a text block, so the fallback is never evaluated.
  */
 import assert from "node:assert/strict";
-import { after, afterEach, before, describe, it } from "node:test";
+import {
+	after,
+	afterEach,
+	before,
+	describe,
+	it,
+	type TestContext,
+} from "node:test";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Logger } from "../src/lib/logger.js";
@@ -338,6 +377,16 @@ describe("error wrapping", () => {
 			await zodMessage([{ path: ["a(b"], message: "bad" }]),
 			`${prefix}a(b: bad`,
 		);
+		// The escape has to keep the metacharacter: with it dropped the pattern
+		// becomes "ab" and no longer finds the path the message does name.
+		assert.equal(
+			await zodMessage([{ path: ["a.b"], message: "a.b is bad" }]),
+			`${prefix}a.b is bad`,
+		);
+		assert.equal(
+			await zodMessage([{ path: ["a(b"], message: "a(b is bad" }]),
+			`${prefix}a(b is bad`,
+		);
 	});
 });
 
@@ -462,5 +511,138 @@ describe("schema registration", () => {
 			}),
 			true,
 		);
+	});
+});
+
+describe("MT35a envelope seams", () => {
+	const originalParse = JSON.parse;
+	const FAILURE_TEXT = `Tool "${TOOL}" failed: boom`;
+
+	afterEach(() => {
+		delete process.env[LIMIT_ENV];
+	});
+
+	// Tool callbacks all return jsonResult(), whose text is always valid JSON,
+	// and the wrapper's own error text is never JSON. So the parse step is
+	// stubbed for one exact text to reach the branches that guard a callback
+	// returning something else. Every other text parses as usual.
+	function parseTextAs(
+		t: TestContext,
+		text: string,
+		outcome: () => unknown,
+	): void {
+		t.mock.method(JSON, "parse", (input: string, reviver?: never) =>
+			input === text ? outcome() : originalParse.call(JSON, input, reviver),
+		);
+	}
+
+	async function failureEnvelope(): Promise<unknown> {
+		const result = await egressFailure(new Error("boom")).handler(
+			{ id: "e" },
+			{},
+		);
+		assert.equal(result.isError, true);
+		assert.deepEqual(result.content, [
+			{
+				type: "text",
+				text: JSON.stringify(result.structuredContent),
+			},
+		]);
+		return result.structuredContent;
+	}
+
+	it("wraps a text that is not JSON as { message }", async (t) => {
+		parseTextAs(t, "[1,2]", () => {
+			throw new SyntaxError("not json");
+		});
+		const result = await egressEntry([1, 2]).handler({ id: "e" }, {});
+		const envelope = { ok: true, data: { message: "[1,2]" } };
+		assert.deepEqual(result.structuredContent, envelope);
+		assert.deepEqual(result.content, [
+			{ type: "text", text: JSON.stringify(envelope) },
+		]);
+	});
+
+	it("keeps a JSON null payload as null", async () => {
+		const result = await egressEntry(null).handler({ id: "e" }, {});
+		assert.deepEqual(result.structuredContent, { ok: true, data: null });
+	});
+
+	it("lifts a string message out of a JSON error text and keeps the object as details", async (t) => {
+		t.mock.method(Logger, "error", () => {});
+		const parsed = { message: "upstream said no", code: 7 };
+		parseTextAs(t, FAILURE_TEXT, () => parsed);
+		assert.deepEqual(await failureEnvelope(), {
+			ok: false,
+			error: { message: "upstream said no", details: parsed },
+		});
+	});
+
+	it("keeps the raw text when the JSON error has no string message", async (t) => {
+		t.mock.method(Logger, "error", () => {});
+		let parsed: unknown;
+		parseTextAs(t, FAILURE_TEXT, () => parsed);
+		for (const value of [{ code: 7 }, { message: 5 }, [1], null, "str", 5]) {
+			parsed = value;
+			assert.deepEqual(
+				await failureEnvelope(),
+				{ ok: false, error: { message: FAILURE_TEXT, details: value } },
+				JSON.stringify(value),
+			);
+		}
+	});
+
+	it("carries no details when the error text is not JSON", async (t) => {
+		t.mock.method(Logger, "error", () => {});
+		assert.deepEqual(await failureEnvelope(), {
+			ok: false,
+			error: { message: FAILURE_TEXT },
+		});
+	});
+
+	describe("include_bodies hint on an oversized error", () => {
+		const HINT = "include_bodies: false";
+
+		async function oversizedLogError(
+			t: TestContext,
+			args: unknown,
+		): Promise<string> {
+			t.mock.method(Logger, "error", () => {});
+			process.env[LIMIT_ENV] = "100";
+			const result = await (
+				register({}, ["logging"]).get("get_log") as Registered
+			).handler(args, {});
+			assert.equal(result.isError, true);
+			const text = (result.content[0] as { text: string }).text;
+			assert.match(text, /over the 100-byte limit/);
+			return text;
+		}
+
+		it("is offered when the input is undefined or null", async (t) => {
+			assert.ok((await oversizedLogError(t, undefined)).includes(HINT));
+			assert.ok((await oversizedLogError(t, null)).includes(HINT));
+		});
+
+		it("is offered when the input is not an object", async (t) => {
+			assert.ok((await oversizedLogError(t, "log-1")).includes(HINT));
+		});
+
+		it("is offered when include_bodies is true or unset", async (t) => {
+			const args = { log_id: "log-1" };
+			assert.ok(
+				(
+					await oversizedLogError(t, { ...args, include_bodies: true })
+				).includes(HINT),
+			);
+			assert.ok((await oversizedLogError(t, args)).includes(HINT));
+		});
+
+		it("is left out once include_bodies is false", async (t) => {
+			const text = await oversizedLogError(t, {
+				log_id: "log-1",
+				include_bodies: false,
+			});
+			assert.ok(!text.includes("include_bodies"));
+		});
 	});
 });
