@@ -510,7 +510,10 @@ function createMcpRequestHandler(
 			}
 			if (callerKey.status === "valid") {
 				portkeyApiKey = callerKey.key;
-			} else if (!process.env.PORTKEY_API_KEY) {
+			} else if (
+				config.callerKeys === "required" ||
+				!process.env.PORTKEY_API_KEY
+			) {
 				respondJsonRpcClientError(
 					res,
 					401,

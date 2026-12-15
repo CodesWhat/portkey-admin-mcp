@@ -27,6 +27,7 @@ const { redactCredentials } = await import(
 const { createHttpAppRuntime } = await import("../src/lib/http-app.js");
 const { Logger } = await import("../src/lib/logger.js");
 const { createMcpServer } = await import("../src/lib/mcp-server.js");
+const { redactResultValues } = await import("../src/lib/redact-values.js");
 const { resetSecurityStateForTest } = await import("../src/lib/security.js");
 const { getSharedPortkeyService } = await import("../src/services/index.js");
 const { registerAllTools } = await import("../src/tools/index.js");
@@ -481,6 +482,76 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			});
 		});
 
+		it("answers true with the operator key when the header is left out", async () => {
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					const reply = await callTool();
+					assert.equal(reply.status, 200, reply.text);
+					assert.deepEqual(
+						upstream.calls.map((call) => call.key),
+						[ENV_KEY],
+					);
+				},
+			);
+		});
+
+		for (const flag of ["required", "REQUIRED", " Required "]) {
+			it(`refuses a request without the header when the flag is ${JSON.stringify(flag)}, even with PORTKEY_API_KEY set`, async () => {
+				await withApp(
+					{ PORTKEY_CALLER_KEYS: flag, PORTKEY_API_KEY: ENV_KEY },
+					async ({ upstream, callTool }) => {
+						const reply = await callTool();
+						assert.equal(reply.status, 401, reply.text);
+						assert.equal(reply.body.error?.code, -32001);
+						assert.match(
+							reply.body.error?.message ?? "",
+							/API key is required/,
+						);
+						assert.ok(!reply.text.includes(ENV_KEY), "response echoed the key");
+						assert.equal(upstream.calls.length, 0);
+
+						// The refusal matches the one for having neither key.
+						await withApp({ PORTKEY_CALLER_KEYS: "true" }, async (neither) => {
+							const without = await neither.callTool();
+							assert.equal(without.status, reply.status);
+							assert.deepEqual(without.body, reply.body);
+						});
+					},
+				);
+			});
+		}
+
+		it("serves a request that sends its own key when the flag is required", async () => {
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "required", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					const reply = await callTool({ callerKey: "caller-only-key-0002" });
+					assert.equal(reply.status, 200, reply.text);
+					assert.deepEqual(
+						upstream.calls.map((call) => call.key),
+						["caller-only-key-0002"],
+					);
+					assert.notEqual(reply.body.result?.isError, true, reply.text);
+
+					const missing = await callTool();
+					assert.equal(missing.status, 401, missing.text);
+					assert.equal(upstream.calls.length, 1);
+				},
+			);
+		});
+
+		it("still rejects a malformed key with 400 when the flag is required", async () => {
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "required", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					const reply = await callTool({ callerKey: "short" });
+					assert.equal(reply.status, 400, reply.text);
+					assert.equal(upstream.calls.length, 0);
+				},
+			);
+		});
+
 		const invalidValues: Array<[string, string]> = [
 			["empty", ""],
 			["too long", "k".repeat(513)],
@@ -718,20 +789,34 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 				["false", false],
 				["0", false],
 				[" true ", true],
+				["required", "required"],
+				["REQUIRED", "required"],
+				[" Required\n", "required"],
 			] as const) {
 				assert.equal(parseCallerKeysFlag(raw), expected, String(raw));
 			}
-			for (const raw of ["yes", "on", "2", "truee", "-1", "enabled"]) {
+			for (const raw of [
+				"yes",
+				"on",
+				"2",
+				"truee",
+				"-1",
+				"enabled",
+				"require",
+				"requires",
+				"required!",
+				"not required",
+			]) {
 				assert.throws(
 					() => parseCallerKeysFlag(raw),
-					/Invalid PORTKEY_CALLER_KEYS value/,
+					/Invalid PORTKEY_CALLER_KEYS value: .*'required'/,
 					raw,
 				);
 			}
 		});
 
 		it("throws at runtime creation for an invalid flag value", () => {
-			for (const raw of ["yes", "2", "maybe"]) {
+			for (const raw of ["yes", "2", "maybe", "requires"]) {
 				const restore = applyEnvironment({ PORTKEY_CALLER_KEYS: raw });
 				try {
 					assert.throws(
@@ -758,6 +843,12 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			} finally {
 				restore();
 			}
+			restore = applyEnvironment({ PORTKEY_CALLER_KEYS: "Required" });
+			try {
+				assert.equal(getServerConfig().callerKeys, "required");
+			} finally {
+				restore();
+			}
 		});
 
 		it("starts HTTP mode without PORTKEY_API_KEY when the flag is on", async () => {
@@ -765,6 +856,57 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 				const response = await fetch(`${baseUrl}/health`);
 				assert.equal(response.status, 200);
 			});
+		});
+
+		it("starts HTTP mode without PORTKEY_API_KEY when the flag is required", async () => {
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "required" },
+				async ({ baseUrl }) => {
+					const response = await fetch(`${baseUrl}/health`);
+					assert.equal(response.status, 200);
+				},
+			);
+		});
+
+		it("logs the mode at startup", async () => {
+			for (const [flag, logged] of [
+				["required", "required"],
+				["true", true],
+			] as const) {
+				const probe = net.createServer();
+				await new Promise<void>((resolve) =>
+					probe.listen(0, "127.0.0.1", resolve),
+				);
+				const { port } = probe.address() as net.AddressInfo;
+				await new Promise<void>((resolve) => probe.close(() => resolve()));
+				const restore = applyEnvironment({
+					PORTKEY_CALLER_KEYS: flag,
+					PORT: String(port),
+				});
+				const info = mock.method(Logger, "info", () => {});
+				const log = mock.method(console, "log", () => {});
+				const runtime = createHttpAppRuntime();
+				try {
+					const server = runtime.startHttpServer();
+					await new Promise<void>((resolve, reject) => {
+						server.once("error", reject);
+						server.once("listening", resolve);
+					});
+					const configured = info.mock.calls.find(
+						(call) => call.arguments[0] === "HTTP(S) server configuration",
+					);
+					assert.ok(configured, "no startup configuration log");
+					const { metadata } = configured.arguments[1] as {
+						metadata: Record<string, unknown>;
+					};
+					assert.equal(metadata.callerKeys, logged, flag);
+				} finally {
+					info.mock.restore();
+					log.mock.restore();
+					await runtime.closeHttpApp();
+					restore();
+				}
+			}
 		});
 	});
 
@@ -972,6 +1114,147 @@ describe("redaction of tool results", { concurrency: false }, () => {
 			nested: { "prefix-[REDACTED]-suffix": [{ "[REDACTED]": "[REDACTED]" }] },
 		});
 		assert.deepEqual(JSON.parse(text), result.structuredContent);
+	});
+
+	it("scrubs the percent-encoded key from text and from error text", async () => {
+		// Characters that encodeURIComponent rewrites, so the encoded spelling
+		// differs from the raw key.
+		const secret = "pk/live+key=0123:abcd";
+		const encoded = encodeURIComponent(secret);
+		assert.notEqual(encoded, secret);
+
+		const ok = await redactingTool([secret], {
+			echoed: `https://api.example.com/v1/x?api_key=${encoded}&page=1`,
+			raw: `raw ${secret}`,
+		})({ id: "e" }, {});
+		const okText = (ok.content[0] as { text: string }).text;
+		assert.ok(!okText.includes(encoded), okText);
+		assert.ok(!okText.includes(secret), okText);
+		assert.ok(!JSON.stringify(ok).includes(encoded));
+		assert.deepEqual((ok.structuredContent as { data: unknown }).data, {
+			echoed: "https://api.example.com/v1/x?api_key=[REDACTED]&page=1",
+			raw: "raw [REDACTED]",
+		});
+
+		const failed = await redactingTool(
+			[secret],
+			undefined,
+			new Error(`upstream rejected /v1/x?api_key=${encoded}`),
+		)({ id: "e" }, {});
+		assert.equal(failed.isError, true);
+		const failedText = (failed.content[0] as { text: string }).text;
+		assert.ok(!failedText.includes(encoded), failedText);
+		assert.match(failedText, /api_key=\[REDACTED\]/);
+		assert.ok(!JSON.stringify(failed).includes(encoded));
+	});
+
+	it("leaves a key alone that has no percent-encoded spelling of its own", () => {
+		const plain = "plain-key-0123456789";
+		assert.equal(encodeURIComponent(plain), plain);
+		const result = redactResultValues(
+			{ content: [{ type: "text", text: `a ${plain} b` }] },
+			[plain],
+		);
+		assert.deepEqual(result.content, [
+			{ type: "text", text: "a [REDACTED] b" },
+		]);
+	});
+
+	it("scrubs the key from _meta and from non-text content blocks", () => {
+		const secret = "meta-key/0123+456789";
+		const encoded = encodeURIComponent(secret);
+		const base64 = `AAAA${secret}AAAA`;
+		const result = redactResultValues(
+			{
+				content: [
+					{ type: "text", text: "ok", _meta: { note: `n ${secret}` } },
+					{
+						type: "resource",
+						resource: {
+							uri: `file:///a?k=${encoded}`,
+							mimeType: "text/plain",
+							text: `body with ${secret}`,
+							_meta: { origin: secret },
+						},
+					},
+					{
+						type: "resource",
+						resource: { uri: "file:///b", blob: base64 },
+					},
+					{
+						type: "resource_link",
+						uri: `https://x.example/?k=${encoded}`,
+						name: secret,
+						description: `link ${secret}`,
+					},
+					{ type: "image", data: base64, mimeType: "image/png" },
+				],
+				_meta: {
+					top: `t ${secret}`,
+					nested: { list: [secret, { deeper: `d ${encoded}` }], count: 3 },
+				},
+			} as CallToolResult,
+			[secret],
+		);
+
+		assert.deepEqual(result._meta, {
+			top: "t [REDACTED]",
+			nested: { list: ["[REDACTED]", { deeper: "d [REDACTED]" }], count: 3 },
+		});
+		assert.deepEqual(result.content, [
+			{ type: "text", text: "ok", _meta: { note: "n [REDACTED]" } },
+			{
+				type: "resource",
+				resource: {
+					uri: "file:///a?k=[REDACTED]",
+					mimeType: "text/plain",
+					text: "body with [REDACTED]",
+					_meta: { origin: "[REDACTED]" },
+				},
+			},
+			// Binary fields are left exactly as they came.
+			{ type: "resource", resource: { uri: "file:///b", blob: base64 } },
+			{
+				type: "resource_link",
+				uri: "https://x.example/?k=[REDACTED]",
+				name: "[REDACTED]",
+				description: "link [REDACTED]",
+			},
+			{ type: "image", data: base64, mimeType: "image/png" },
+		]);
+	});
+
+	it("scrubs a `data` string inside _meta, which isn't a binary field there", () => {
+		const secret = "meta-key-0123456789";
+		const result = redactResultValues(
+			{
+				content: [{ type: "text", text: "ok" }],
+				_meta: { data: secret },
+			},
+			[secret],
+		);
+		assert.deepEqual(result._meta, { data: "[REDACTED]" });
+	});
+
+	it("drops a block or _meta subtree nested past the depth cap instead of leaking it", () => {
+		const secret = "deep-key-0123456789";
+		let deep: unknown = { leaf: secret };
+		for (let level = 0; level < 40; level += 1) {
+			deep = { next: deep };
+		}
+		const result = redactResultValues(
+			{
+				content: [
+					{ type: "text", text: "ok" },
+					{ type: "resource", resource: { uri: "file:///c", deep } },
+				],
+				_meta: { deep },
+			} as CallToolResult,
+			[secret],
+		);
+		assert.ok(!JSON.stringify(result).includes(secret));
+		assert.ok(JSON.stringify(result).includes("[REDACTED]"));
+		assert.ok(JSON.stringify(result).length < 2_000);
 	});
 
 	it("keeps colliding scrubbed keys apart with a numbered suffix", async () => {

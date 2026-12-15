@@ -423,14 +423,24 @@ curl https://mcp.example.com/mcp \
 - No header means the server falls back to `PORTKEY_API_KEY`. If that isn't set
   either, the request gets a 401 JSON-RPC error saying a key is required. With
   the flag on, `PORTKEY_API_KEY` is optional at startup.
+- With `true` and `PORTKEY_API_KEY` set, a caller who leaves the header out
+  doesn't get an error. They use the operator key, with the operator's access
+  and audit identity. Set `PORTKEY_CALLER_KEYS=required` (any case) to close
+  that: a request without `x-portkey-api-key` gets the same 401 JSON-RPC error
+  as having neither key, even when `PORTKEY_API_KEY` is set. `PORTKEY_API_KEY`
+  isn't needed at startup in that mode, and startup logs `callerKeys` as
+  `"required"`.
 - With the flag off, the header is ignored.
 - Each request with a caller key gets its own service for that key, built for
   that request only. The key is never cached, logged, or returned in a tool
   result, an error message, or a status page. An upstream error body that
   echoes it is masked before it reaches a log or a result. In a result it is
   masked in the payload only (`structuredContent` values and property names,
-  the text block built from them, and error message text), so the MCP envelope
-  fields such as `content[].type` and `isError` are never rewritten. If two
+  the text block built from them, and error message text, plus string values in
+  `_meta` and in non-text content blocks such as embedded resource text, but not
+  base64 `data` or `blob`), so the MCP envelope fields such as `content[].type`
+  and `isError` are never rewritten. The percent-encoded form of the key is
+  masked as well as the raw one. If two
   property names mask to the same text, the later ones get a `#2`, `#3`
   suffix so no value is lost.
 - The caller key is the caller's Portkey credential. It doesn't replace the
@@ -451,7 +461,7 @@ trust whoever runs the server.
 | `PORTKEY_BASE_URL`                                                               | `https://api.portkey.ai/v1`            | Portkey Admin API base URL. Prisma AIRS/SCM URLs are not compatible; credentialed requests never auto-follow redirects                                                                                                                                                                                                                                                                              |
 | `PORTKEY_ALLOW_PRIVATE_BASE_URL`                                                 | —                                      | Set to `true` to allow a literal loopback/private `PORTKEY_BASE_URL`                                                                                                                                                                                                                                                                                                                                |
 | `PORTKEY_ALLOW_INSECURE_HTTP`                                                    | —                                      | Separately set to `true` only when a trusted self-hosted gateway cannot use HTTPS                                                                                                                                                                                                                                                                                                                   |
-| `PORTKEY_CALLER_KEYS`                                                            | `false`                                | HTTP only. `true` or `1` lets each caller send their own Portkey key in the `x-portkey-api-key` header; `false` or `0` turns it off. Any other value stops startup. Stdio ignores it. See [per-caller Portkey keys](#per-caller-portkey-keys-http)                                                                                                                                                  |
+| `PORTKEY_CALLER_KEYS`                                                            | `false`                                | HTTP only. `true` or `1` lets each caller send their own Portkey key in the `x-portkey-api-key` header; `false` or `0` turns it off; `required` (any case) also refuses a request that sends no key, even when `PORTKEY_API_KEY` is set. Any other value stops startup. Stdio ignores it. See [per-caller Portkey keys](#per-caller-portkey-keys-http)                                              |
 | `PORTKEY_MAX_UPSTREAM_BODY_BYTES`                                                | `8388608` (8 MiB)                      | Largest Portkey API response body the server will read. A larger response fails the call with an explicit error instead of being truncated. Positive integer, up to 1073741824                                                                                                                                                                                                                      |
 | `PORTKEY_MAX_TOOL_RESULT_BYTES`                                                  | `4194304` (4 MiB)                      | Largest serialized tool result the server will return, counting the text block (JSON-escaped) and `structuredContent`. A larger list result is cut to the items that fit, plus a second text block (also `_meta["portkey/truncated"]`) with `returned`, `available` and a `continuation` hint; any other larger result becomes an explicit error. Positive integer, up to 1073741824                |
 | `PORTKEY_TOOL_DOMAINS`                                                           | —                                      | Server-side allowlist of the 22 domains: `users`, `workspaces`, `configs`, `deployments`, `keys`, `collections`, `prompts`, `analytics`, `guardrails`, `limits`, `audit`, `labels`, `partials`, `tracing`, `logging`, `providers`, `secret-references`, `integrations`, `mcp-integrations`, `mcp-servers`, `access-policies`, `egress-allowlist`. HTTP `?tools=` may narrow it but cannot expand it |

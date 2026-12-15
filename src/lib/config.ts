@@ -20,8 +20,12 @@ export interface ServerConfig {
 	maxSessions: number;
 	/** Graceful shutdown timeout in milliseconds (default: 10000) */
 	shutdownTimeout: number;
-	/** Accept a per-caller Portkey key in the x-portkey-api-key header (HTTP only) */
-	callerKeys: boolean;
+	/**
+	 * Accept a per-caller Portkey key in the x-portkey-api-key header (HTTP
+	 * only). `"required"` also refuses a request that sends none, even when
+	 * PORTKEY_API_KEY is set.
+	 */
+	callerKeys: CallerKeysSetting;
 	/** Optional native TLS config for HTTPS mode */
 	tls: {
 		enabled: boolean;
@@ -57,18 +61,41 @@ export function parseStrictBooleanFlag(
 	);
 }
 
-/** Strict boolean parser for PORTKEY_CALLER_KEYS. */
+/**
+ * What PORTKEY_CALLER_KEYS asks for: `false` (off), `true` (a caller may send
+ * its own key and falls back to PORTKEY_API_KEY without one) or `"required"`
+ * (every request must send its own key, so the operator key is never used).
+ */
+type CallerKeysSetting = boolean | "required";
+
+/**
+ * Strict parser for PORTKEY_CALLER_KEYS. The boolean values are the same as
+ * every other on/off flag; `required` is added, in any case. Anything else
+ * stops startup.
+ */
 export function parseCallerKeysFlag(
 	raw: string | undefined = process.env.PORTKEY_CALLER_KEYS,
-): boolean {
-	return parseStrictBooleanFlag("PORTKEY_CALLER_KEYS", raw);
+): CallerKeysSetting {
+	const trimmed = raw?.trim();
+	if (trimmed?.toLowerCase() === "required") {
+		return "required";
+	}
+	try {
+		return parseStrictBooleanFlag("PORTKEY_CALLER_KEYS", raw);
+	} catch {
+		throw new Error(
+			`Invalid PORTKEY_CALLER_KEYS value: ${trimmed}. Must be 'true', 'false', '1', '0' or 'required'`,
+		);
+	}
 }
 
 /**
  * Whether per-caller Portkey keys are in effect for a transport. They only
  * apply to HTTP; stdio has no per-request header, so the flag is ignored there.
  */
-export function resolveCallerKeys(transport: "stdio" | "http"): boolean {
+export function resolveCallerKeys(
+	transport: "stdio" | "http",
+): CallerKeysSetting {
 	const enabled = parseCallerKeysFlag();
 	if (enabled && transport !== "http") {
 		Logger.debug(
