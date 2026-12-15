@@ -1202,6 +1202,58 @@ describe("MCP E2E Protocol Tests", () => {
 			assert.match(upstream.hits.at(-1)?.url ?? "", /^\/v1\/configs/);
 		});
 
+		it("lists three tools in discover mode and call_tool reaches the upstream stub", async () => {
+			const {
+				PORTKEY_TOOL_DOMAINS: _domains,
+				MCP_TOOL_DOMAINS: _legacyDomains,
+				PORTKEY_READ_ONLY: _readOnly,
+				PORTKEY_TOOLS: _tools,
+				PORTKEY_TOOLS_EXCLUDE: _exclude,
+				...cleanEnv
+			} = process.env;
+			const discoverTransport = new StdioClientTransport({
+				command: "node",
+				args: ["build/index.js"],
+				env: {
+					...cleanEnv,
+					PORTKEY_API_KEY: "test-dummy-key-for-e2e",
+					PORTKEY_TOOL_MODE: "discover",
+					...upstream.env,
+				} as Record<string, string>,
+				stderr: "pipe",
+			});
+			const discoverClient = new Client({
+				name: "discover-e2e-test-client",
+				version: "1.0.0",
+			});
+
+			try {
+				await discoverClient.connect(discoverTransport);
+				const { tools } = await discoverClient.listTools();
+				assert.deepEqual(
+					tools.map((tool) => tool.name),
+					["search_tools", "describe_tool", "call_tool"],
+				);
+
+				const hitsBefore = upstream.hits.length;
+				const result = await discoverClient.callTool({
+					name: "call_tool",
+					arguments: { name: "list_configs", arguments: {} },
+				});
+				// Same outcome as the direct list_configs call above: the stub
+				// rejects the request, and that comes back as isError.
+				assert.equal(result.isError, true);
+				assert.match(
+					JSON.stringify(result.content),
+					/stub upstream rejected the request/,
+				);
+				assert.equal(upstream.hits.length - hitsBefore, 1);
+				assert.match(upstream.hits.at(-1)?.url ?? "", /^\/v1\/configs/);
+			} finally {
+				await discoverClient.close();
+			}
+		});
+
 		it("returns an actionable error instead of calling upstream when PORTKEY_API_KEY is unset", async () => {
 			const { PORTKEY_API_KEY: _apiKey, ...envWithoutApiKey } = process.env;
 			const noKeyTransport = new StdioClientTransport({

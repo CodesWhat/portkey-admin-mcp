@@ -1,6 +1,7 @@
 import type {
 	CallToolResult,
 	McpServer,
+	RegisteredTool,
 	ToolCallback,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -114,6 +115,19 @@ export interface RegisterAllToolsOptions {
 	allowTools?: readonly string[];
 	/** Never register tools with these exact names. Wins over `allowTools`. */
 	excludeTools?: readonly string[];
+	/**
+	 * Called once for every tool that passes the filters, with the tool the
+	 * target server returned from `registerTool`. Discover mode uses it to build
+	 * its internal registry from the same wrapped handlers full mode registers.
+	 */
+	onToolRegistered?: (registration: ToolRegistration) => void;
+}
+
+/** A tool that passed the registration filters. */
+export interface ToolRegistration {
+	name: string;
+	domain: ToolDomain;
+	tool: RegisteredTool;
 }
 
 export const TOOL_DOMAIN_NAMES = TOOL_DOMAIN_REGISTRARS.map(
@@ -1077,10 +1091,17 @@ interface ToolRegistrationFilter {
 	exclude?: ReadonlySet<string>;
 }
 
+interface ToolRegistrationState {
+	count: number;
+	/** Domain whose registrar is running, so a registration can name it. */
+	domain?: ToolDomain;
+	onRegistered?: (registration: ToolRegistration) => void;
+}
+
 function createSafeToolServer(
 	server: McpServer,
 	filter: ToolRegistrationFilter,
-	registered: { count: number },
+	registered: ToolRegistrationState,
 ): McpServer {
 	const originalRegisterTool = server.registerTool.bind(server);
 	const safeServer = Object.create(server) as McpServer;
@@ -1113,7 +1134,7 @@ function createSafeToolServer(
 			typeof config.description === "string" ? config.description : undefined,
 		);
 		registered.count += 1;
-		return Reflect.apply(originalRegisterTool, server, [
+		const registeredTool = Reflect.apply(originalRegisterTool, server, [
 			name,
 			{
 				...config,
@@ -1126,6 +1147,14 @@ function createSafeToolServer(
 			},
 			wrapToolCallback(name, callback, pagingFor(name, config.inputSchema)),
 		]);
+		if (registered.onRegistered && registered.domain) {
+			registered.onRegistered({
+				name,
+				domain: registered.domain,
+				tool: registeredTool,
+			});
+		}
+		return registeredTool;
 	}) as McpServer["registerTool"];
 	return safeServer;
 }
@@ -1142,7 +1171,10 @@ export function registerAllTools(
 	service: PortkeyService,
 	options: RegisterAllToolsOptions = {},
 ): number {
-	const registered = { count: 0 };
+	const registered: ToolRegistrationState = {
+		count: 0,
+		onRegistered: options.onToolRegistered,
+	};
 	const safeServer = createSafeToolServer(
 		server,
 		{
@@ -1158,6 +1190,7 @@ export function registerAllTools(
 
 	for (const [domain, registerTools] of TOOL_DOMAIN_REGISTRARS) {
 		if (!selectedDomains || selectedDomains.has(domain)) {
+			registered.domain = domain;
 			registerTools(safeServer, service);
 		}
 	}
