@@ -388,10 +388,18 @@ test("the CI checks job smoke-tests the MCPB bundle and audits production depend
 	assert.match(ciSource, /run: npm run smoke:mcpb -- /);
 	assert.match(
 		ciSource,
-		/Check MCPB bundle builds reproducibly[\s\S]*?TZ=America\/Los_Angeles npm run build:mcpb[\s\S]*?sha256sum[\s\S]*?not reproducible[\s\S]*?Smoke-test unpacked MCPB bundle/,
+		/Check MCPB bundle builds reproducibly[\s\S]*?cp "\$bundle" "\$first"\s+npm run build:mcpb[\s\S]*?sha256sum[\s\S]*?not reproducible[\s\S]*?Smoke-test unpacked MCPB bundle/,
 	);
 	assert.match(ciSource, /if npm audit --omit=dev; then/);
 	assert.equal(scripts["smoke:mcpb"], "node scripts/smoke-mcpb.mjs");
+	// The CI rebuild can't vary the timezone (the pack step overrides it), so
+	// pin the override itself: zip entries store local time, and without TZ=UTC
+	// the bundle bytes would depend on the builder's timezone.
+	const buildSource = readFileSync(`${root}scripts/build-mcpb.mjs`, "utf8");
+	assert.match(
+		buildSource,
+		/mcpb-pack-preload\.mjs[\s\S]*?"pack"[\s\S]*?\{ SOURCE_DATE_EPOCH: String\(sourceDateEpoch\), TZ: "UTC" \}/,
+	);
 });
 
 test("the npm artifact includes every local document linked from README", () => {
