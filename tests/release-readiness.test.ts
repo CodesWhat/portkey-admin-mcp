@@ -844,3 +844,54 @@ test("mcpb's dev-only transitive dependencies are overridden to patched versions
 	assert.equal(overrides["@anthropic-ai/mcpb"]?.tmp, "0.2.7");
 	assert.equal(overrides["@anthropic-ai/mcpb"]?.zod, "4.6.7");
 });
+
+test("every test file runs in the test and test:coverage scripts", () => {
+	const scripts = readJson("package.json").scripts as Record<string, string>;
+	const testFiles = (script: string | undefined): string[] =>
+		(script?.match(/tests\/[^\s'"]+\.test\.ts/g) ?? []).map((file) =>
+			file.slice("tests/".length),
+		);
+	// Files that CI runs through their own named script instead.
+	const ownScript: Record<string, string> = {
+		"mcp-e2e.test.ts": "test:e2e",
+		"redis-integration.test.ts": "test:redis",
+	};
+	const onDisk = readdirSync(`${root}tests`).filter((name) =>
+		name.endsWith(".test.ts"),
+	);
+	const listed = {
+		test: new Set(testFiles(scripts.test)),
+		"test:coverage": new Set(testFiles(scripts["test:coverage"])),
+	};
+
+	for (const [script, files] of Object.entries(listed)) {
+		const missing = onDisk.filter(
+			(name) => !(name in ownScript) && !files.has(name),
+		);
+		assert.deepEqual(
+			missing,
+			[],
+			`test files missing from the "${script}" script: ${missing.join(", ")}`,
+		);
+		const stale = [...files].filter((name) => !onDisk.includes(name));
+		assert.deepEqual(
+			stale,
+			[],
+			`"${script}" names test files that don't exist: ${stale.join(", ")}`,
+		);
+		const excluded = [...files].filter((name) => name in ownScript);
+		assert.deepEqual(
+			excluded,
+			[],
+			`"${script}" runs files that have their own script: ${excluded.join(", ")}`,
+		);
+	}
+
+	for (const [name, script] of Object.entries(ownScript)) {
+		assert.ok(onDisk.includes(name), `${name} does not exist`);
+		assert.ok(
+			testFiles(scripts[script]).includes(name),
+			`${name} is missing from the "${script}" script`,
+		);
+	}
+});
