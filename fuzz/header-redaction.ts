@@ -1,0 +1,675 @@
+import assert from "node:assert/strict";
+import { FuzzedDataProvider } from "@jazzer.js/core";
+import {
+	isCredentialHeaderName,
+	REDACTED,
+	redactAuditRequestHeaders,
+	redactCredentialHeaders,
+	redactLogHeaders,
+} from "../src/lib/credential-redaction.js";
+
+// Coverage-guided fuzz target for the header masking in
+// src/lib/credential-redaction.ts: redactCredentialHeaders,
+// redactAuditRequestHeaders, redactLogHeaders and isCredentialHeaderName. The
+// fuzz input builds header collections in every shape the module accepts (a
+// map, `[name, ...values]` pairs, `{ name, value }` and `{ key, value }`
+// entries, each as a JSON string too), plants a unique secret under credential
+// header names in random case and -/_ spelling, and mixes in non-credential
+// headers, config ids and inline `x-portkey-config` JSON that carries api_key.
+// The collections also sit inside a gateway log, next to bodies that look like
+// credentials and must stay as they were.
+//
+// Invariants:
+//   - No planted secret survives JSON.stringify of any output.
+//   - The output is the expected one: every non-credential name and value is
+//     unchanged, in order and spelling, and every credential value is masked.
+//     A JSON string with nothing to mask comes back as the same string.
+//   - Redaction is idempotent and leaves its input alone (inputs are frozen).
+//   - isCredentialHeaderName agrees with a reference predicate written out
+//     from scratch (the one tests/property-header-redaction.test.ts uses), and
+//     with the planted names of each kind.
+
+type Base = "map" | "pairs" | "nameValue" | "keyValue";
+type Kind = "credential" | "plain" | "configInline" | "configId";
+
+const CREDENTIAL_NAMES: ReadonlyArray<readonly string[]> = [
+	["authorization"],
+	["proxy", "authorization"],
+	["cookie"],
+	["set", "cookie"],
+	["apikey"],
+	["api", "key"],
+	["x", "api", "key"],
+	["x", "portkey", "api", "key"],
+	["x", "portkey", "virtual", "key"],
+	["x", "portkey", "aws", "secret", "access", "key"],
+	["ocp", "apim", "subscription", "key"],
+	["x", "auth", "key"],
+	["x", "functions", "key"],
+	["x", "goog", "api", "key"],
+	["x", "ms", "blob", "key"],
+	["x", "access", "key"],
+	["x", "auth", "token"],
+	["x", "amz", "security", "token"],
+	["x", "hub", "signature", "256"],
+	["x", "amz", "signature"],
+	["x", "session", "id"],
+	["mcp", "session", "id"],
+	["x", "client", "secret"],
+	["x", "password"],
+	["x", "bearer"],
+];
+
+const PLAIN_NAMES: ReadonlyArray<readonly string[]> = [
+	["content", "type"],
+	["content", "length"],
+	["accept"],
+	["accept", "encoding"],
+	["user", "agent"],
+	["etag"],
+	["retry", "after"],
+	["x", "request", "id"],
+	["x", "forwarded", "for"],
+	["x", "portkey", "trace", "id"],
+	["x", "portkey", "span", "id"],
+	["x", "portkey", "provider"],
+	["x", "portkey", "metadata"],
+	["x", "idempotency", "key"],
+	["idempotency", "key"],
+	["x", "cache", "key"],
+	["x", "partition", "key"],
+	["x", "sort", "key"],
+	["x", "routing", "key"],
+	["x", "shard", "key"],
+	["x", "key", "id"],
+	["x", "token", "count"],
+	["x", "max", "tokens"],
+	["x", "ratelimit", "remaining", "tokens"],
+];
+
+const CONFIG_NAME = ["x", "portkey", "config"] as const;
+const SEPARATORS = ["-", "_", "-", "_", "--", "__", "-_"] as const;
+const BASES: readonly Base[] = ["map", "pairs", "nameValue", "keyValue"];
+const KINDS: readonly Kind[] = [
+	"credential",
+	"credential",
+	"credential",
+	"plain",
+	"plain",
+	"plain",
+	"configInline",
+	"configId",
+];
+const PROVIDERS = ["openai", "anthropic", "azure-openai"] as const;
+const CARRIERS = [
+	"request",
+	"response",
+	"finalUntransformedRequest",
+	"originalResponse",
+	"transformedRequest",
+	"extra_field",
+] as const;
+const HEADERS_KEYS = ["headers", "Headers", "HEADERS"] as const;
+const PORTKEY_HEADERS_KEYS = [
+	"portkeyHeaders",
+	"portkey_headers",
+	"Portkey-Headers",
+	"PORTKEYHEADERS",
+	"request_headers",
+	"requestHeaders",
+	"response_headers",
+	"RESPONSEHEADERS",
+] as const;
+
+// ---------------------------------------------------------------------------
+// Reference predicate: the rule written out from scratch, no shared code with
+// the classifier.
+// ---------------------------------------------------------------------------
+
+const REFERENCE_PHRASES = [
+	"secret",
+	"password",
+	"passwd",
+	"passphrase",
+	"credential",
+	"privatekey",
+	"apikey",
+	"accesskey",
+	"authorization",
+	"bearer",
+	"cookie",
+	"serviceaccountjson",
+	"virtualkey",
+	"subscriptionkey",
+	"signature",
+	"session",
+	"auth",
+	"pwd",
+	"pass",
+	"csrf",
+	"xsrf",
+	"sas",
+	"dpop",
+];
+const REFERENCE_IDENTIFIER_KEYS = [
+	"idempotencykey",
+	"cachekey",
+	"partitionkey",
+	"sortkey",
+	"shardkey",
+	"routingkey",
+];
+const REFERENCE_TOKEN_NEXT = [
+	"limit",
+	"count",
+	"budget",
+	"endpoint",
+	"url",
+	"uri",
+	"type",
+	"id",
+];
+
+function referenceIsCredential(name: string): boolean {
+	const words = name
+		.toLowerCase()
+		.split(/[-_]+/)
+		.filter((word) => word !== "");
+	const joined = words.join("");
+	if (REFERENCE_PHRASES.some((phrase) => joined.includes(phrase))) return true;
+	const tokenCredential = words.some(
+		(word, index) =>
+			word === "token" &&
+			!words.slice(0, index).some((before) => before === "max") &&
+			!REFERENCE_TOKEN_NEXT.includes(words[index + 1] ?? ""),
+	);
+	if (tokenCredential) return true;
+	return (
+		joined.endsWith("key") &&
+		!REFERENCE_IDENTIFIER_KEYS.some((suffix) => joined.endsWith(suffix))
+	);
+}
+
+const NAME_WORDS = [
+	"x",
+	"content",
+	"type",
+	"length",
+	"accept",
+	"auth",
+	"api",
+	"key",
+	"token",
+	"tokens",
+	"max",
+	"count",
+	"limit",
+	"id",
+	"trace",
+	"request",
+	"session",
+	"signature",
+	"cache",
+	"idempotency",
+	"partition",
+	"sort",
+	"user",
+	"agent",
+	"secret",
+	"cookie",
+	"authorization",
+	"portkey",
+	"virtual",
+	"subscription",
+	"access",
+	"private",
+	"password",
+	"bearer",
+	"config",
+	"provider",
+	"retry",
+	"after",
+	"ms",
+	"amz",
+	"hub",
+	"256",
+	"pwd",
+	"pass",
+	"csrf",
+	"xsrf",
+	"sas",
+	"dpop",
+];
+
+// ---------------------------------------------------------------------------
+// Header collections
+// ---------------------------------------------------------------------------
+
+interface Header {
+	kind: Kind;
+	name: string;
+	/** One value for every shape except pairs, which take one to three. */
+	values: unknown[];
+	expected: unknown[];
+}
+
+interface Built {
+	base: Base;
+	json: boolean;
+	entries: Header[];
+	input: unknown;
+	/** A string for a JSON collection, otherwise the masked structure. */
+	expected: unknown;
+	secrets: string[];
+}
+
+interface Slot {
+	carrier: string;
+	key: string;
+	built: Built;
+}
+
+interface BuiltLog {
+	input: Record<string, unknown>;
+	slots: Slot[];
+	secrets: string[];
+}
+
+function structureOf(
+	base: Base,
+	entries: readonly Header[],
+	pick: (header: Header) => unknown[],
+): unknown {
+	switch (base) {
+		case "map":
+			return Object.fromEntries(
+				entries.map((header) => [header.name, pick(header)[0]]),
+			);
+		case "pairs":
+			return entries.map((header) => [header.name, ...pick(header)]);
+		case "nameValue":
+			return entries.map((header) => ({
+				name: header.name,
+				value: pick(header)[0],
+			}));
+		case "keyValue":
+			return entries.map((header) => ({
+				key: header.name,
+				value: pick(header)[0],
+			}));
+	}
+}
+
+class Builder {
+	private counter = 0;
+	secrets: string[] = [];
+
+	constructor(private readonly input: FuzzedDataProvider) {}
+
+	private secret(): string {
+		this.counter += 1;
+		const value = `S3C-H${this.counter}-E`;
+		this.secrets.push(value);
+		return value;
+	}
+
+	private int(min: number, max: number): number {
+		return this.input.consumeIntegralInRange(min, max);
+	}
+
+	private pick<T>(items: readonly T[]): T {
+		return items[this.int(0, items.length - 1)] as T;
+	}
+
+	/** Fuzz text that can never read as a planted secret. */
+	private text(max: number): string {
+		return this.input.consumeString(max).replaceAll("S3C", "s3c");
+	}
+
+	private spell(words: readonly string[]): string {
+		const mask = this.input.consumeBooleans(12);
+		let letter = 0;
+		return words
+			.map((word, index) => {
+				const cased = [...word]
+					.map((char) => {
+						const upper = mask[letter % mask.length];
+						letter += 1;
+						return upper ? char.toUpperCase() : char;
+					})
+					.join("");
+				return index === 0 ? cased : this.pick(SEPARATORS) + cased;
+			})
+			.join("");
+	}
+
+	/** A generated name and the words behind it, for the classifier oracle. */
+	generatedName(): string {
+		const count = this.int(1, 5);
+		const words = Array.from({ length: count }, () => this.pick(NAME_WORDS));
+		return this.spell(words);
+	}
+
+	private plainValue(): unknown {
+		switch (this.int(0, 5)) {
+			case 0:
+				return this.text(12);
+			case 1:
+				return this.int(-1000, 1000);
+			case 2:
+				return this.input.consumeBoolean();
+			case 3:
+				return null;
+			case 4:
+				return [this.text(6), this.text(6)];
+			default:
+				return { [this.text(4)]: this.text(6), n: 1 };
+		}
+	}
+
+	private credentialValue(): unknown {
+		switch (this.int(0, 3)) {
+			case 0:
+				return this.secret();
+			case 1:
+				return `Bearer ${this.secret()}`;
+			case 2:
+				return [this.secret(), `session=${this.secret()}`];
+			default:
+				return { value: this.secret() };
+		}
+	}
+
+	private target(depth: number): { input: unknown; expected: unknown } {
+		const base = {
+			provider: this.pick(PROVIDERS),
+			override_params: { model: this.text(6), temperature: 0.2 },
+		};
+		const input: Record<string, unknown> = { ...base, api_key: this.secret() };
+		const expected: Record<string, unknown> = { ...base, api_key: REDACTED };
+		if (this.input.consumeBoolean()) {
+			input.custom_headers = { "x-upstream": this.secret() };
+			expected.custom_headers = { "x-upstream": REDACTED };
+		}
+		if (depth < 1 && this.input.consumeBoolean()) {
+			const nested = this.target(depth + 1);
+			input.targets = [nested.input];
+			expected.targets = [nested.expected];
+		}
+		return { input, expected };
+	}
+
+	/** An inline x-portkey-config value in one of its supported shapes. */
+	private configValue(): { input: unknown; expected: unknown } {
+		const indent = this.input.consumeBoolean() ? 2 : 0;
+		const strategy = { mode: this.pick(["single", "fallback", "loadbalance"]) };
+		const one = (): { input: unknown; expected: unknown } => {
+			const target = this.target(0);
+			return {
+				input: { strategy, targets: [target.input] },
+				expected: { strategy, targets: [target.expected] },
+			};
+		};
+		switch (this.int(0, 3)) {
+			case 0:
+				return one();
+			case 1: {
+				const config = one();
+				return {
+					input: JSON.stringify(config.input, null, indent),
+					expected: JSON.stringify(config.expected),
+				};
+			}
+			case 2: {
+				const configs = [one(), one()];
+				return {
+					input: JSON.stringify(
+						configs.map((config) => config.input),
+						null,
+						indent,
+					),
+					expected: JSON.stringify(configs.map((config) => config.expected)),
+				};
+			}
+			default: {
+				// A repeated header arrives as an array of values.
+				const first = one();
+				const second = one();
+				return {
+					input: [first.input, JSON.stringify(second.input, null, indent)],
+					expected: [first.expected, JSON.stringify(second.expected)],
+				};
+			}
+		}
+	}
+
+	private header(base: Base, kind: Kind): Header {
+		const count = base === "pairs" ? this.int(1, 3) : 1;
+		const values: unknown[] = [];
+		const expected: unknown[] = [];
+		switch (kind) {
+			case "credential": {
+				const name = this.spell(this.pick(CREDENTIAL_NAMES));
+				for (let i = 0; i < count; i++) {
+					values.push(this.credentialValue());
+					expected.push(REDACTED);
+				}
+				return { kind, name, values, expected };
+			}
+			case "plain": {
+				const name = this.spell(this.pick(PLAIN_NAMES));
+				for (let i = 0; i < count; i++) {
+					const value = this.plainValue();
+					values.push(value);
+					expected.push(value);
+				}
+				return { kind, name, values, expected };
+			}
+			case "configId": {
+				const name = this.spell(CONFIG_NAME);
+				for (let i = 0; i < count; i++) {
+					const id = `pc-${this.text(8)}`;
+					values.push(id);
+					expected.push(id);
+				}
+				return { kind, name, values, expected };
+			}
+			case "configInline": {
+				const name = this.spell(CONFIG_NAME);
+				for (let i = 0; i < count; i++) {
+					const config = this.configValue();
+					values.push(config.input);
+					expected.push(config.expected);
+				}
+				return { kind, name, values, expected };
+			}
+		}
+	}
+
+	collection(): Built {
+		const mark = this.secrets.length;
+		const base = this.pick(BASES);
+		const json = this.input.consumeBoolean();
+		const indent = this.input.consumeBoolean() ? 2 : 0;
+		const seen = new Set<string>();
+		const entries: Header[] = [];
+		const count = this.int(0, 6);
+		for (let i = 0; i < count; i++) {
+			const header = this.header(base, this.pick(KINDS));
+			if (seen.has(header.name)) continue;
+			seen.add(header.name);
+			entries.push(header);
+		}
+		const changed = entries.some(
+			(header) =>
+				header.kind === "credential" || header.kind === "configInline",
+		);
+		const raw = structureOf(base, entries, (header) => header.values);
+		const masked = structureOf(base, entries, (header) => header.expected);
+		const secrets = this.secrets.slice(mark);
+		if (!json) {
+			return { base, json, entries, input: raw, expected: masked, secrets };
+		}
+		const input = JSON.stringify(raw, null, indent);
+		return {
+			base,
+			json,
+			entries,
+			input,
+			// A JSON string comes back byte for byte when there was nothing to
+			// mask, and compact when something was.
+			expected: changed ? JSON.stringify(masked) : input,
+			secrets,
+		};
+	}
+
+	log(): BuiltLog {
+		const mark = this.secrets.length;
+		const input: Record<string, unknown> = {
+			_id: "log-1",
+			metrics: { ai_model: "gpt-4o", trace_id: this.text(6) },
+		};
+		const slots: Slot[] = [];
+		const count = this.int(1, 4);
+		const used = new Set<string>();
+		for (let i = 0; i < count; i++) {
+			const carrier = this.pick(CARRIERS);
+			if (used.has(carrier)) continue;
+			used.add(carrier);
+			const holder: Record<string, unknown> = {
+				url: this.text(12),
+				status: this.int(100, 599),
+			};
+			const first = this.collection();
+			const firstKey = this.pick(HEADERS_KEYS);
+			holder[firstKey] = first.input;
+			slots.push({ carrier, key: firstKey, built: first });
+			if (this.input.consumeBoolean()) {
+				const second = this.collection();
+				const secondKey = this.pick(PORTKEY_HEADERS_KEYS);
+				holder[secondKey] = second.input;
+				slots.push({ carrier, key: secondKey, built: second });
+			}
+			// Look-alikes: a body is never masked, whatever it holds.
+			holder.body = {
+				headers: { Authorization: "BODYDECOY-AUTH", "x-api-key": "BODYDECOY" },
+				api_key: "BODYDECOY-APIKEY",
+				custom_headers: { "x-upstream": this.text(6) },
+			};
+			input[carrier] = holder;
+		}
+		return { input, slots, secrets: this.secrets.slice(mark) };
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Checks
+// ---------------------------------------------------------------------------
+
+function deepFreeze<T>(value: T): T {
+	if (value && typeof value === "object") {
+		for (const inner of Object.values(value)) deepFreeze(inner);
+		Object.freeze(value);
+	}
+	return value;
+}
+
+function assertNoSecrets(text: string, secrets: readonly string[], at: string) {
+	for (const secret of secrets) {
+		assert.ok(!text.includes(secret), `${secret} survived in ${at}: ${text}`);
+	}
+}
+
+function assertCollection(built: Built, out: unknown, at: string): void {
+	if (typeof built.expected === "string") {
+		assert.equal(out, built.expected, `${at}: not the expected JSON string`);
+		return;
+	}
+	assert.deepStrictEqual(out, built.expected, at);
+	assert.equal(JSON.stringify(out), JSON.stringify(built.expected), at);
+}
+
+function assertPlantedNames(built: Built): void {
+	for (const header of built.entries) {
+		if (header.kind === "credential") {
+			assert.equal(isCredentialHeaderName(header.name), true, header.name);
+		} else if (header.kind === "plain") {
+			assert.equal(isCredentialHeaderName(header.name), false, header.name);
+		}
+	}
+}
+
+/** The log with every header slot nulled: what must come back untouched. */
+function withoutSlots(
+	log: Record<string, unknown>,
+	slots: readonly Slot[],
+): Record<string, unknown> {
+	const copy: Record<string, unknown> = { ...log };
+	for (const { carrier, key } of slots) {
+		const holder = copy[carrier] as Record<string, unknown>;
+		copy[carrier] = { ...holder, [key]: null };
+	}
+	return copy;
+}
+
+export function fuzz(data: Buffer): void {
+	const input = new FuzzedDataProvider(data);
+	const builder = new Builder(input);
+
+	const name = builder.generatedName();
+	assert.equal(
+		isCredentialHeaderName(name),
+		referenceIsCredential(name),
+		`isCredentialHeaderName disagrees with the reference on ${JSON.stringify(name)}`,
+	);
+	assert.equal(
+		isCredentialHeaderName(name.toUpperCase()),
+		isCredentialHeaderName(name),
+	);
+
+	const collection = builder.collection();
+	const log = builder.log();
+	assertPlantedNames(collection);
+	for (const slot of log.slots) assertPlantedNames(slot.built);
+	deepFreeze(collection.input);
+	deepFreeze(log.input);
+
+	for (const [label, redact] of [
+		["redactCredentialHeaders", redactCredentialHeaders],
+		["redactAuditRequestHeaders", redactAuditRequestHeaders],
+	] as const) {
+		const before = JSON.stringify(collection.input);
+		const out = redact(collection.input);
+		assert.equal(JSON.stringify(collection.input), before, `${label} mutated`);
+		assertNoSecrets(JSON.stringify(out), collection.secrets, label);
+		assertCollection(collection, out, label);
+		assert.deepStrictEqual(redact(out), out, `${label} is not idempotent`);
+	}
+
+	const logBefore = JSON.stringify(log.input);
+	const out = redactLogHeaders(log.input) as Record<string, unknown>;
+	assert.equal(
+		JSON.stringify(log.input),
+		logBefore,
+		"redactLogHeaders mutated",
+	);
+	assertNoSecrets(JSON.stringify(out), log.secrets, "redactLogHeaders");
+	for (const slot of log.slots) {
+		const holder = out[slot.carrier] as Record<string, unknown>;
+		assertCollection(
+			slot.built,
+			holder[slot.key],
+			`redactLogHeaders ${slot.carrier}.${slot.key}`,
+		);
+	}
+	assert.deepStrictEqual(
+		withoutSlots(out, log.slots),
+		withoutSlots(log.input, log.slots),
+		"redactLogHeaders changed something outside the header collections",
+	);
+	assert.deepStrictEqual(
+		redactLogHeaders(out),
+		out,
+		"redactLogHeaders is not idempotent",
+	);
+}

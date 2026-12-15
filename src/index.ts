@@ -6,7 +6,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { resolveCallerKeys } from "./lib/config.js";
 import { assertByteLimitsConfigured } from "./lib/fetch.js";
 import { Logger } from "./lib/logger.js";
-import { createMcpServer, logReadOnlyMode } from "./lib/mcp-server.js";
+import { createMcpServer, logToolFilter } from "./lib/mcp-server.js";
 
 function main() {
 	try {
@@ -22,7 +22,7 @@ function main() {
 			);
 		}
 
-		logReadOnlyMode();
+		logToolFilter();
 
 		const connection = serveStdio(() => createMcpServer().server, {
 			onerror: (error) =>

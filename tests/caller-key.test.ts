@@ -52,6 +52,7 @@ const MANAGED_ENV_KEYS = [
 	"PORTKEY_BASE_URL",
 	"PORTKEY_CALLER_KEYS",
 	"PORTKEY_TOOL_DOMAINS",
+	"PORTKEY_TOOL_MODE",
 	"RATE_LIMIT_ENABLED",
 ] as const;
 
@@ -391,6 +392,46 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			);
 		});
 
+		it("runs call_tool in discover mode with the caller's key, not the shared one", async () => {
+			await withApp(
+				{
+					PORTKEY_CALLER_KEYS: "true",
+					PORTKEY_API_KEY: ENV_KEY,
+					PORTKEY_TOOL_MODE: "discover",
+				},
+				async ({ upstream, callTool }) => {
+					upstream.maxDelayMs = 20;
+					const keyA = randomKey("discover-a");
+					const keyB = randomKey("discover-b");
+					const viaCallTool = (callerKey: string | undefined) =>
+						callTool({
+							callerKey,
+							tool: "call_tool",
+							args: { name: "list_workspaces", arguments: {} },
+						});
+					const [a, b, env] = await Promise.all([
+						viaCallTool(keyA),
+						viaCallTool(keyB),
+						viaCallTool(undefined),
+					]);
+					for (const reply of [a, b, env]) {
+						assert.equal(reply.status, 200, reply.text);
+						assert.notEqual(reply.body.result?.isError, true, reply.text);
+					}
+					assert.match(resultText(a), new RegExp(`ws-${label(keyA)}`));
+					assert.match(resultText(b), new RegExp(`ws-${label(keyB)}`));
+					assert.match(resultText(env), new RegExp(`ws-${label(ENV_KEY)}`));
+					assert.deepEqual(
+						upstream.calls.map((call) => call.key).sort(),
+						[ENV_KEY, keyA, keyB].sort(),
+					);
+					// A caller's result never carries the shared key's label.
+					assert.ok(!a.text.includes(label(ENV_KEY)));
+					assert.ok(!b.text.includes(label(ENV_KEY)));
+				},
+			);
+		});
+
 		it("builds a separate, uncached service per caller-key server", () => {
 			const restore = applyEnvironment({ PORTKEY_API_KEY: ENV_KEY });
 			try {
@@ -657,7 +698,9 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 					redactCredentials({
 						headers: { [key]: "secret-value", accept: "a" },
 					}),
-					{ headers: { [key]: "[REDACTED]", accept: "a" } },
+					// Every value under a `headers` map is masked, not only the
+					// credential-named ones.
+					{ headers: { [key]: "[REDACTED]", accept: "[REDACTED]" } },
 				);
 			}
 		});

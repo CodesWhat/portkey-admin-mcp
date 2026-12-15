@@ -1406,6 +1406,87 @@ describe("key usage limit type and reset cadence", () => {
 		);
 	});
 
+	it("rejects periodic_reset together with periodic_reset_days on create_api_key", async () => {
+		const { callbacks, captured } = setupKeys(null);
+		await assert.rejects(
+			async () =>
+				callbacks.get("create_api_key")?.({
+					type: "organisation",
+					sub_type: "service",
+					name: "k",
+					scopes: ["logs.read"],
+					periodic_reset: "weekly",
+					periodic_reset_days: 14,
+				}),
+			(error: unknown) => {
+				assert.ok(error instanceof z.ZodError);
+				const issue = error.issues.find(
+					(candidate) => candidate.path[0] === "periodic_reset_days",
+				);
+				assert.equal(
+					issue?.message,
+					"periodic_reset and periodic_reset_days are mutually exclusive",
+				);
+				return true;
+			},
+		);
+		assert.equal(captured.createApiKey, undefined);
+	});
+
+	it("forwards only the deployment fields that were set on create_virtual_key", async () => {
+		const { callbacks, captured } = setupKeys(null);
+		await callbacks.get("create_virtual_key")?.({
+			name: "k",
+			provider: "azure-openai",
+			key: "sk",
+			deployment_configurations: [
+				{ api_version: "v1", deployment_name: "a", alias: "only-alias" },
+				{ api_version: "v2", deployment_name: "b", is_default: false },
+				{ api_version: "v3", deployment_name: "c" },
+			],
+		});
+		assert.deepEqual(
+			(captured.createVirtualKey as { deploymentConfig: unknown })
+				.deploymentConfig,
+			[
+				{ apiVersion: "v1", deploymentName: "a", alias: "only-alias" },
+				{ apiVersion: "v2", deploymentName: "b", is_default: false },
+				{ apiVersion: "v3", deploymentName: "c" },
+			],
+		);
+	});
+
+	it("forwards alias and is_default on update_virtual_key deployment configs", async () => {
+		const { callbacks, captured } = setupKeys(null);
+		await callbacks.get("update_virtual_key")?.({
+			slug: "vk",
+			deployment_configurations: [
+				{
+					api_version: "v1",
+					deployment_name: "a",
+					alias: "primary",
+					is_default: true,
+				},
+				{ api_version: "v2", deployment_name: "b", is_default: false },
+				{ api_version: "v3", deployment_name: "c", alias: "only-alias" },
+			],
+		});
+		assert.deepEqual(
+			(captured.updateVirtualKey as { deploymentConfig: unknown })
+				.deploymentConfig,
+			[
+				{
+					apiVersion: "v1",
+					deploymentName: "a",
+					alias: "primary",
+					is_default: true,
+				},
+				{ apiVersion: "v2", deploymentName: "b", is_default: false },
+				{ apiVersion: "v3", deploymentName: "c", alias: "only-alias" },
+			],
+		);
+	});
+
 	it("sends type and periodic_reset_days on create_api_key", async () => {
 		const { callbacks, captured } = setupKeys(null);
 		await callbacks.get("create_api_key")?.({

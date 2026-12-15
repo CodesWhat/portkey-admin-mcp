@@ -26,8 +26,17 @@ See [compatibility and recovery](../COMPATIBILITY.md) before upgrading.
 
 1. An MCP client connects through dual-era `serveStdio` or `createMcpHandler` via the Node HTTP adapter.
 2. `createMcpServer()` registers all 22 tool domains, or the subset allowed by
-   `PORTKEY_TOOL_DOMAINS`. With `PORTKEY_READ_ONLY=true` it then registers only
-   the tools whose resolved `readOnlyHint` annotation is `true`.
+   `PORTKEY_TOOL_DOMAINS`. `PORTKEY_TOOLS` (allowlist) and `PORTKEY_TOOLS_EXCLUDE`
+   (denylist, wins) then filter by exact tool name, and with `PORTKEY_READ_ONLY=true`
+   only the tools whose resolved `readOnlyHint` annotation is `true` remain. Names are
+   validated against the full catalog at startup, so an unknown name stops the server.
+   With `PORTKEY_TOOL_MODE=discover`, the filtered set isn't registered on the MCP
+   server. `src/tools/discover.ts` registers it on an internal `McpServer` that
+   never connects to a transport, through the same `registerAllTools` path and so the
+   same wrapped handlers, then registers only `search_tools`, `describe_tool` and
+   `call_tool` on the public server. `call_tool` runs the registry's own input
+   validation, handler and output validation, so a dispatched call behaves like a
+   direct one. Full mode never builds a registry.
 3. The MCP SDK enforces a 10,000-element budget across nested array elements and
    object members before validating a tool call against its Zod input schema.
    The shared tool wrapper adds the standard success/error envelope and annotations.

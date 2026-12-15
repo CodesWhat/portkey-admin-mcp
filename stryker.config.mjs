@@ -69,5 +69,8 @@ export default {
 		".qlty/configs",
 	],
 	cleanTempDir: true,
-	thresholds: { high: 80, low: 60, break: null },
+	// First full run (2026-12-14, run 49275884501) scored 88.82%. break sits a
+	// few points under that so run-to-run timeout noise doesn't fail the job,
+	// but a real drop in test strength does.
+	thresholds: { high: 90, low: 80, break: 85 },
 };
