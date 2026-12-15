@@ -742,15 +742,23 @@ test("the mutation workflow takes a validated mutate input and the config covers
 	);
 	assert.match(workflow, /\[ ! -f "\$entry" \]/);
 	assert.match(workflow, /::error::/);
-	assert.match(workflow, /npm run test:mutation -- --mutate "\$list"/);
+	// Each shard's file list reaches the shell through env too, and the matrix
+	// keeps at most two shards on the shared runner pool at once.
+	assert.match(workflow, /FILES: \$\{\{ matrix\.shard\.files \}\}/);
+	assert.match(workflow, /npm run test:mutation -- --mutate "\$FILES"/);
+	assert.match(workflow, /fromJSON\(needs\.plan\.outputs\.shards\)/);
+	assert.match(workflow, /max-parallel: 2/);
 	assert.match(workflow, /timeout-minutes: 150/);
 
 	const config = readFileSync(`${root}stryker.config.mjs`, "utf8");
+	assert.match(config, /export const mutationShards/);
 	for (const file of [
 		"src/lib/redact-values.ts",
 		"src/lib/caller-key.ts",
 		"src/lib/base-url.ts",
 		"src/tools/discover.ts",
+		"src/lib/mcp-server.ts",
+		"src/tools/index.ts",
 	]) {
 		assert.ok(config.includes(`"${file}"`), `${file} missing from mutate`);
 	}
