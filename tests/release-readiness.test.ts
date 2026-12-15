@@ -755,3 +755,41 @@ test("the mutation workflow takes a validated mutate input and the config covers
 		assert.ok(config.includes(`"${file}"`), `${file} missing from mutate`);
 	}
 });
+
+test("the Docker builder and CI install dependencies without lifecycle scripts", () => {
+	const dockerfile = readFileSync(`${root}Dockerfile`, "utf8");
+	const builder = dockerfile.split(/^FROM .* AS production$/m)[0];
+	assert.match(builder, /^RUN npm ci --ignore-scripts$/m);
+	assert.doesNotMatch(builder, /^RUN npm ci$/m);
+
+	for (const name of [
+		"ci",
+		"coverage",
+		"mutation",
+		"fuzz",
+		"website",
+		"release",
+	]) {
+		const source = readFileSync(`${root}.github/workflows/${name}.yml`, "utf8");
+		const installs = source
+			.split("\n")
+			.filter((line) => /^\s*run: npm ci\b/.test(line));
+		assert.ok(installs.length > 0, `${name}.yml has no npm ci step`);
+		for (const line of installs) {
+			assert.match(
+				line,
+				/^\s*run: npm ci\b.*--ignore-scripts\b/,
+				`${name}.yml installs with lifecycle scripts: ${line.trim()}`,
+			);
+		}
+	}
+});
+
+test("mcpb's dev-only transitive dependencies are overridden to patched versions", () => {
+	const overrides = readJson("package.json").overrides as Record<
+		string,
+		Record<string, string>
+	>;
+	assert.equal(overrides["@anthropic-ai/mcpb"]?.tmp, "0.2.7");
+	assert.equal(overrides["@anthropic-ai/mcpb"]?.zod, "4.6.7");
+});

@@ -11,8 +11,10 @@ WORKDIR /app
 # Copy package files first for better layer caching
 COPY package.json package-lock.json ./
 
-# Install all dependencies (including devDependencies for build)
-RUN npm ci
+# Install all dependencies (including devDependencies for build). The build
+# needs no lifecycle scripts: esbuild's binary comes from optionalDependencies,
+# and lefthook's hook install has no .git here.
+RUN npm ci --ignore-scripts
 
 # Copy source files
 COPY tsconfig.json ./
