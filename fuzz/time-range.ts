@@ -133,8 +133,23 @@ function check(value: string): void {
 	}
 }
 
+// Known-good forms, one of each family. The checks above only reject, so
+// without these a validator that accepted nothing would pass every run.
+const KNOWN_GOOD = [
+	"last 6 hours",
+	"past 2 weeks",
+	"last day",
+	"24h",
+	"today",
+	"2026-01-31",
+	"2026-01-01/2026-01-31",
+];
+
 export function fuzz(data: Buffer): void {
 	const input = new FuzzedDataProvider(data);
+	const good =
+		KNOWN_GOOD[input.consumeIntegralInRange(0, KNOWN_GOOD.length - 1)] ?? "";
+	assert.equal(isValidTimeRange(good), true, `rejected ${good}`);
 	const mode = input.consumeIntegralInRange(0, 3);
 	if (mode === 0) {
 		check(built(input));
