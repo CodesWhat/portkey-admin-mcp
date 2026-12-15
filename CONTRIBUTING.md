@@ -127,6 +127,12 @@ just some targets by name (the file names in `fuzz/`; empty means all):
 gh workflow run fuzz.yml -f targets=caller-key,time-range -f minutes=45
 ```
 
+The `Mutation` workflow takes a `mutate` input the same way, a comma-separated list of `src/` paths (empty runs the configured list):
+
+```sh
+gh workflow run mutation.yml -f mutate=src/lib/redact-values.ts,src/lib/caller-key.ts
+```
+
 Run one target locally for 30 seconds:
 
 ```sh
