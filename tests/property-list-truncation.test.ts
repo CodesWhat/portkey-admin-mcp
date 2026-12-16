@@ -652,6 +652,44 @@ describe("prefixTextSizer against serialising each prefix", () => {
 	});
 });
 
+// MT42: the Stryker pass over takeListItems, prefixTextSizer and the sizer call
+// in truncateListResult (178 mutants across the three scopes, 4 of 13 survivors
+// here). The cap boundary and the call in tools/index.ts are killed below.
+// One is equivalent:
+// - list-truncation.ts:136:34 MethodExpression, dropping `.slice(2)` from the
+//   marker. The slice only cuts the leading "0." off the random digits. The
+//   marker is still a unique `__list_prefix_..__` string, which is all the
+//   search for it needs, and a "." needs no escaping in JSON.
+describe("MT42 prefixTextSizer at the cap boundary", () => {
+	const items = Array.from({ length: 6 }, (_, index) => ({ id: index }));
+	const render = (list: unknown): unknown => ({ ok: true, data: list });
+
+	it("tabulates one item past a prefix that is exactly the cap, and sizes it", () => {
+		const unbounded = prefixTextSizer(items, render);
+		assert.ok(unbounded);
+		const cap = unbounded(3);
+		const sizer = prefixTextSizer(items, render, cap);
+		assert.ok(sizer);
+		// Three items fit exactly, so the table keeps going until the fourth,
+		// which is the first one over.
+		assert.equal(sizer.measured, 4);
+		assert.equal(sizer(3), cap);
+		assert.equal(sizer(4), unbounded(4));
+		assert.ok(sizer(4) > cap);
+		assert.equal(sizer(5), Number.POSITIVE_INFINITY);
+	});
+
+	it("stops at the first item over a cap that sits between two prefixes", () => {
+		const unbounded = prefixTextSizer(items, render);
+		assert.ok(unbounded);
+		const sizer = prefixTextSizer(items, render, unbounded(3) - 1);
+		assert.ok(sizer);
+		assert.equal(sizer.measured, 3);
+		assert.equal(sizer(3), unbounded(3));
+		assert.equal(sizer(4), Number.POSITIVE_INFINITY);
+	});
+});
+
 // CV35: the closing `return undefined` of nextPageFor (after its loop) has no
 // test because it can't run. The guard above the loop admits only safe integers
 // of at least 1, so the loop always starts at a size of at least 1 and size 1
@@ -1146,6 +1184,44 @@ describe("a list over the cap, through the wrapper", () => {
 					JSON.parse(result.content[0]?.text ?? "null"),
 				);
 			}),
+		);
+	});
+});
+
+// MT42: tools/index.ts:905 passes prefixTextSizer a render function. If it
+// returned nothing, or an object with no list in it, the sizer would give up
+// and the wrapper would measure whole candidates instead. The result is the
+// same either way, so the test counts JSON.stringify calls: the sizer
+// serialises each item it tabulates once, and a few probes of whole
+// candidates take far fewer calls than there are items.
+describe("the wrapper sizes prefixes from per-item totals", () => {
+	it("serialises items one at a time instead of measuring whole candidates", async () => {
+		const groups = Array.from({ length: 400 }, (_, index) =>
+			groupItem(index, 20),
+		);
+		upstream = () => groups;
+		const text = (kept: number): string =>
+			JSON.stringify({ ok: true, data: groups.slice(0, kept) });
+		setCap(bytesOf(text(200)));
+
+		const stringify = JSON.stringify;
+		let calls = 0;
+		JSON.stringify = ((...args: Parameters<typeof JSON.stringify>) => {
+			calls += 1;
+			return stringify(...args);
+		}) as typeof JSON.stringify;
+		let result: ToolOutcome;
+		try {
+			result = await callTool("list_scim_groups", {});
+		} finally {
+			JSON.stringify = stringify;
+		}
+
+		const notice = parseNotice(result);
+		assert.ok(notice.returned > 100, `kept ${notice.returned}`);
+		assert.ok(
+			calls >= notice.returned,
+			`${calls} stringify calls for ${notice.returned} kept items`,
 		);
 	});
 });

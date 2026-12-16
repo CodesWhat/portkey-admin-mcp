@@ -2346,3 +2346,52 @@ describe("SR5 userinfo after extra slashes or backslashes", () => {
 		);
 	});
 });
+
+// MT42: the Stryker pass over maskUrlUserinfo and its helper block (178
+// mutants, 13 survived). Two survivors were real gaps, in the scheme part of
+// CUSTOM_HOST_USERINFO, and the tests below kill them. The other seven are
+// equivalent. Each was also run against a copy of the function with the mutant
+// switched in, over 600000 random URL-like strings (63000 of them masked), and
+// none gave different output.
+//
+// Equivalent mutants, as line:column of src/lib/credential-redaction.ts at
+// 12ac94d:
+// - 290:20 UnaryOperator, `noAtThrough = -1` to `+1`. The initial value only
+//   matters to the `authority <= noAtThrough` check before the first no-`@`
+//   authority. An authority starts after a colon that follows at least one
+//   scheme letter, and a special scheme needs two (`ws:`), so authority is
+//   always 3 or more. -1 and +1 both sit below that.
+// - 305:10 EqualityOperator, `start > copied` to `>=`. At start === copied the
+//   extra step reads the character before `copied`, which is the masked `@`
+//   (or nothing at index 0). Neither is a scheme character, so the walk stops.
+// - 319:5 ConditionalExpression, `authority < value.length` to `true`. Past the
+//   end charAt returns "", which SLASH_RUN_CHAR rejects, so the loop ends there
+//   anyway.
+// - 319:5 EqualityOperator, `<` to `<=`. Same reason as above.
+// - 329:7 EqualityOperator, `authority <= noAtThrough` to `<`. noAtThrough is
+//   the index of a character that ended an earlier authority, so an authority
+//   that starts exactly there starts on a terminator (or at the end). It reads
+//   as empty, finds no `@`, and sets noAtThrough to the same index again.
+// - 331:10 EqualityOperator, `end < value.length` to `<=`. At the end charAt
+//   returns "" and URL_AUTHORITY_END rejects it, so end steps to length + 1.
+//   Only noAtThrough sees the difference, and no authority can start past
+//   length, so the skip check answers the same.
+// - 347:9 ConditionalExpression, `copied === 0 ? value : ...` to `false`. With
+//   nothing masked out is "" and copied is 0, so `out + value.slice(0)` is the
+//   input again.
+describe("MT42 scheme part of the custom_host userinfo rule", () => {
+	const hostOf = (value: string): string =>
+		(redactCredentials({ custom_host: value }) as { custom_host: string })
+			.custom_host;
+
+	it("masks userinfo after a bare // with no scheme", () => {
+		assert.equal(hostOf("//user:pass@host:8080/v1"), `//${MASK}@host:8080/v1`);
+	});
+
+	it("masks userinfo after a scheme that holds a digit", () => {
+		assert.equal(
+			hostOf("s3://user:pass@host:8080/v1"),
+			`s3://${MASK}@host:8080/v1`,
+		);
+	});
+});
