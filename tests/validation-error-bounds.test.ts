@@ -7,9 +7,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, ProtocolError } from "@modelcontextprotocol/server";
 import { createMcpServer } from "../src/lib/mcp-server.js";
-import { guardValidationErrors } from "../src/lib/validation-errors.js";
+import {
+	guardValidationErrors,
+	MAX_VALIDATION_ERROR_CHARS,
+	MAX_VALIDATION_ISSUES,
+} from "../src/lib/validation-errors.js";
 
 const ORIGINAL_ENV = { ...process.env };
 const OPERATOR_KEY = "pk-sr6b-operator-key-value-0123456789";
@@ -167,3 +171,255 @@ for (const mode of ["full", "discover"] as const) {
 		});
 	});
 }
+
+// MT43: the guard driven directly, with a stub validator that throws a chosen
+// error, so the issue list, the clip and the schema checks are each pinned.
+//
+// Equivalent mutants (stryker, validation-errors.ts, MT43), none killable. Each
+// was patched into a /tmp copy and probed against the original.
+//   55:3 ConditionalExpression -> true. A schema whose "~standard" has no
+//     validate function then reaches the call inside issuesOf's try, which
+//     throws and returns [], the same as the guard returning [] first.
+//   64:6 ConditionalExpression -> false. Same: a non-standard schema falls
+//     through to the try, where reading or calling ~standard.validate throws
+//     and the catch returns [].
+//   64:40, 69:27 and 71:10 ArrayDeclaration -> ["Stryker was here"]. Each
+//     makes issuesOf report one issue instead of none, and one issue is never
+//     over MAX_VALIDATION_ISSUES, so boundMessage leaves the message alone
+//     either way.
+//   163:6 ConditionalExpression -> false. The loop above it already threw for
+//     any validator that isn't a function, so `original` always is one here.
+//   99:6 EqualityOperator -> `at > 0`. The message has to start with "Input"
+//     or "Output" for the next test, so the marker "tool <name>: " can't sit at
+//     index 0.
+const NAME = "get_thing";
+const PREFIX = `Input validation error: Invalid arguments for tool ${NAME}: `;
+
+interface StubIssue {
+	message: string;
+	path?: ReadonlyArray<PropertyKey | { key: PropertyKey }>;
+}
+
+function schemaOf(issues: readonly StubIssue[]): unknown {
+	return { "~standard": { validate: async () => ({ issues }) } };
+}
+
+function manyIssues(count: number): StubIssue[] {
+	return Array.from({ length: count }, (_, index) => ({
+		message: `m${index}`,
+		path: [`p${index}`],
+	}));
+}
+
+async function guarded(options: {
+	message: string;
+	schema?: unknown;
+	output?: boolean;
+	redactValues?: readonly string[];
+	received?: unknown[];
+}): Promise<string> {
+	const server = Object.create(McpServer.prototype) as McpServer;
+	const target = server as unknown as Record<string, unknown>;
+	const throwing = async () => {
+		throw new ProtocolError(-32602, options.message);
+	};
+	target.validateToolInput = throwing;
+	target.validateToolOutput = throwing;
+	if (options.redactValues === undefined) guardValidationErrors(server);
+	else guardValidationErrors(server, options.redactValues);
+	const schema = options.schema;
+	const run = options.output
+		? (target.validateToolOutput as (...args: unknown[]) => Promise<unknown>)(
+				{ outputSchema: schema },
+				{ structuredContent: { sc: 1 } },
+				NAME,
+			)
+		: (target.validateToolInput as (...args: unknown[]) => Promise<unknown>)(
+				{ inputSchema: schema },
+				undefined,
+				NAME,
+			);
+	try {
+		await run;
+	} catch (error) {
+		assert.ok(error instanceof ProtocolError);
+		return error.message;
+	}
+	throw new Error("expected the guard to throw");
+}
+
+describe("MT43 the issue list", () => {
+	it("shows the first issues formatted as the SDK does, then the count", async () => {
+		const issues: StubIssue[] = [
+			{ message: "m0", path: ["a", 0, { key: "b" }] },
+			{ message: "m1" },
+			{ message: "m2", path: [] },
+			...manyIssues(25).slice(3),
+		];
+		const shown = [
+			"a.0.b: m0",
+			"m1",
+			"m2",
+			...manyIssues(25)
+				.slice(3, MAX_VALIDATION_ISSUES)
+				.map((issue) => `${String(issue.path?.[0])}: ${issue.message}`),
+		];
+		assert.equal(shown.length, MAX_VALIDATION_ISSUES);
+		const message = await guarded({
+			message: `${PREFIX}ORIGINAL BODY`,
+			schema: schemaOf(issues),
+		});
+		assert.equal(message, `${PREFIX}${shown.join(", ")}, +5 more`);
+	});
+
+	it("leaves exactly the maximum alone and counts one over", async () => {
+		const body = `${PREFIX}ORIGINAL BODY`;
+		assert.equal(
+			await guarded({
+				message: body,
+				schema: schemaOf(manyIssues(MAX_VALIDATION_ISSUES)),
+			}),
+			body,
+		);
+		const over = await guarded({
+			message: body,
+			schema: schemaOf(manyIssues(MAX_VALIDATION_ISSUES + 1)),
+		});
+		assert.ok(over.endsWith(", +1 more"), over);
+		assert.ok(!over.includes("ORIGINAL BODY"), over);
+	});
+
+	it("bounds an output validation error from the output schema", async () => {
+		const message = await guarded({
+			message: `Output validation error: Invalid structured content for tool ${NAME}: BODY`,
+			schema: schemaOf(manyIssues(MAX_VALIDATION_ISSUES + 2)),
+			output: true,
+		});
+		assert.ok(
+			message.startsWith(
+				`Output validation error: Invalid structured content for tool ${NAME}: p0: m0, `,
+			),
+			message,
+		);
+		assert.ok(message.endsWith(", +2 more"), message);
+	});
+
+	it("only rewrites a message of the SDK's own shape", async () => {
+		const schema = schemaOf(manyIssues(MAX_VALIDATION_ISSUES + 5));
+		for (const message of [
+			`Input validation error: no marker in this one`,
+			`Other error for tool ${NAME}: BODY`,
+			`Not the Input validation error: Invalid arguments for tool ${NAME}: BODY`,
+		]) {
+			assert.equal(await guarded({ message, schema }), message);
+		}
+	});
+
+	it("keeps the message when the schema can't report issues", async () => {
+		const message = `${PREFIX}BODY`;
+		const many = manyIssues(MAX_VALIDATION_ISSUES + 5);
+		const schemas: unknown[] = [
+			undefined,
+			null,
+			{},
+			{ "~standard": undefined },
+			{ "~standard": { validate: "not a function" } },
+			Object.assign(async () => undefined, schemaOf(many) as object),
+			{
+				"~standard": {
+					validate: async () => {
+						throw new Error("validate failed");
+					},
+				},
+			},
+			{ "~standard": { validate: async () => ({}) } },
+		];
+		for (const schema of schemas) {
+			assert.equal(await guarded({ message, schema }), message);
+		}
+	});
+});
+
+describe("MT43 the clip", () => {
+	const cut = MAX_VALIDATION_ERROR_CHARS;
+
+	it("keeps text up to the limit and cuts one past it", async () => {
+		const exact = "x".repeat(cut);
+		assert.equal(await guarded({ message: exact }), exact);
+		assert.equal(await guarded({ message: "x" }), "x");
+		assert.equal(
+			await guarded({ message: `${exact}y` }),
+			`${"x".repeat(cut)}...`,
+		);
+	});
+
+	it("drops a high surrogate left at the cut, whichever one it is", async () => {
+		const head = "a".repeat(cut - 1);
+		for (const high of ["\uD83D", "\uD800", "\uDBFF"]) {
+			assert.equal(
+				await guarded({ message: `${head}${high}\uDE00bbbb` }),
+				`${head}...`,
+			);
+		}
+	});
+
+	it("keeps a character at the cut that isn't a high surrogate", async () => {
+		const head = "a".repeat(cut - 1);
+		for (const last of [String.fromCharCode(0xd7ff), "\uDC00", "z"]) {
+			assert.equal(
+				await guarded({ message: `${head}${last}bbbb` }),
+				`${head}${last}...`,
+			);
+		}
+	});
+});
+
+describe("MT43 the guard's state", () => {
+	it("scrubs nothing when no values are given", async () => {
+		assert.equal(
+			await guarded({ message: "mentions Stryker was here" }),
+			"mentions Stryker was here",
+		);
+	});
+
+	it("wraps a server once, so only the first call's values apply", async () => {
+		const server = Object.create(McpServer.prototype) as McpServer;
+		const target = server as unknown as Record<string, unknown>;
+		target.validateToolInput = async () => {
+			throw new ProtocolError(-32602, "has FIRST-VALUE and SECOND-VALUE");
+		};
+		target.validateToolOutput = target.validateToolInput;
+		guardValidationErrors(server, ["FIRST-VALUE"]);
+		guardValidationErrors(server, ["SECOND-VALUE"]);
+		await assert.rejects(
+			(target.validateToolInput as (...args: unknown[]) => Promise<unknown>)(
+				{},
+				{},
+				NAME,
+			),
+			(error: Error) => {
+				assert.equal(error.message, "has [REDACTED] and SECOND-VALUE");
+				return true;
+			},
+		);
+	});
+
+	it("rethrows an error that isn't a protocol error as it was", async () => {
+		const server = Object.create(McpServer.prototype) as McpServer;
+		const target = server as unknown as Record<string, unknown>;
+		const failure = new TypeError("not a protocol error");
+		target.validateToolInput = async () => {
+			throw failure;
+		};
+		target.validateToolOutput = target.validateToolInput;
+		guardValidationErrors(server);
+		await assert.rejects(
+			(target.validateToolInput as (...args: unknown[]) => Promise<unknown>)(
+				{},
+				{},
+				NAME,
+			),
+			(error: unknown) => error === failure,
+		);
+	});
+});

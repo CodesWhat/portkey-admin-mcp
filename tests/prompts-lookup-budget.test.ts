@@ -79,6 +79,30 @@ describe("prompt lookup page budget", () => {
 		assert.deepEqual(writes(), []);
 	});
 
+	it("tells two different pages apart when their ids run together", async () => {
+		respondWith((url, method) => {
+			if (method !== "GET")
+				return { id: "new", slug: "support", version_id: "v1" };
+			const page = url.searchParams.get("current_page");
+			const ids = page === "0" ? ["ab", "c"] : page === "1" ? ["a", "bc"] : [];
+			return {
+				object: "list",
+				total: 1000,
+				data: ids.map((id) => ({ id, name: "Other", slug: "other" })),
+			};
+		});
+		const service = new PromptsService("test-key", BASE_URL);
+		const outcome = await service.migratePrompt(migration as never).then(
+			() => "migrated",
+			(error: Error) => error.message,
+		);
+		assert.doesNotMatch(outcome, /same page twice/);
+		const pages = calls
+			.filter((call) => call.method === "GET")
+			.map((call) => call.url.searchParams.get("current_page"));
+		assert.deepEqual(pages.slice(0, 3), ["0", "1", "2"]);
+	});
+
 	it("applies to promotion lookups too, with no write", async () => {
 		respondWith((url) => {
 			if (url.pathname.endsWith("/prompts/src-1")) {
