@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { FuzzedDataProvider } from "@jazzer.js/core";
+import { redactErrorText } from "../src/lib/error-text-redaction.js";
+
+// Coverage-guided fuzz target for src/lib/error-text-redaction.ts
+// (redactErrorText). The fuzz input plants a random credential-like secret,
+// 20 to 40 alphanumeric characters, after a random credential name
+// (api_key, apiKey, password, secret, x-api-key, Authorization with an
+// optional Basic, Bearer or Digest scheme) in one of four forms: `name=value`,
+// `name: value`, a JSON pair, or the password of URL userinfo. The planted
+// text sits inside random surrounding text.
+//
+// Invariants:
+//   - The planted secret never survives, in any form.
+//   - The output is never longer than the input plus 10 characters for each
+//     `:`, `=` and `@` and each `bearer` in it. Each mask replaces a match
+//     that holds one of those, and adds at most the marker's length.
+//   - It never throws, on a planted text or on arbitrary text.
+//   - Text from an alphabet with no `=`, `:` or `@` and no `bearer` comes back
+//     unchanged.
+//
+// The surrounding text is lower-case, so it can't repeat a secret, which
+// always holds an upper-case letter and a digit.
+
+const ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+// Surrounding text: lower-case words, spaces and punctuation that is not part
+// of any credential form. It may hold quotes, brackets and separators other
+// than `=`, `:` and `@`.
+const PLAIN = "abcdefghijklmnopqrstuvwxyz      .,;-_/\n\"'{}[]()&?#<>!";
+// Text that should come back unchanged. No `=`, `:` or `@`.
+const NEUTRAL =
+	"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,;-_/\n\"'{}[]()&?#<>!";
+const NAMES = [
+	"api_key",
+	"apiKey",
+	"api-key",
+	"password",
+	"secret",
+	"x-api-key",
+	"Authorization",
+];
+const SCHEMES = ["", "Basic ", "Bearer ", "Digest "];
+const HOSTS = ["host.example", "10.0.0.1", "example.com:8080", "h"];
+const MARKER_LENGTH = "[REDACTED]".length;
+
+function pick<T>(input: FuzzedDataProvider, items: readonly T[]): T {
+	return items[input.consumeIntegralInRange(0, items.length - 1)] as T;
+}
+
+function text(
+	input: FuzzedDataProvider,
+	alphabet: string,
+	max: number,
+): string {
+	const length = input.consumeIntegralInRange(0, max);
+	let out = "";
+	for (let i = 0; i < length; i++) {
+		out += alphabet.charAt(
+			input.consumeIntegralInRange(0, alphabet.length - 1),
+		);
+	}
+	return out;
+}
+
+function secret(input: FuzzedDataProvider): string {
+	const length = input.consumeIntegralInRange(18, 38);
+	let out = "Z9";
+	for (let i = 0; i < length; i++) {
+		out += ALNUM.charAt(input.consumeIntegralInRange(0, ALNUM.length - 1));
+	}
+	return out;
+}
+
+function spelled(input: FuzzedDataProvider, name: string): string {
+	switch (input.consumeIntegralInRange(0, 2)) {
+		case 0:
+			return name;
+		case 1:
+			return name.toUpperCase();
+		default:
+			return name.toLowerCase();
+	}
+}
+
+function planted(input: FuzzedDataProvider, value: string): string {
+	const form = input.consumeIntegralInRange(0, 4);
+	const scheme = pick(input, SCHEMES);
+	const name = spelled(input, pick(input, NAMES));
+	switch (form) {
+		case 0:
+			return `${name}=${scheme}${value}`;
+		case 1:
+			return `${name}: ${scheme}${value}`;
+		case 2:
+			return `${name} : ${scheme}${value}`;
+		case 3: {
+			const quote = input.consumeBoolean() ? '"' : "'";
+			return `${quote}${name}${quote}:${input.consumeBoolean() ? " " : ""}${quote}${scheme}${value}${quote}`;
+		}
+		default: {
+			const user = text(input, ALNUM, 8) || "u";
+			const proto = pick(input, ["https", "http", "postgres", "ws", "ftp"]);
+			return `${proto}://${user}:${value}@${pick(input, HOSTS)}/x`;
+		}
+	}
+}
+
+function overheadAllowance(source: string): number {
+	let marks = 0;
+	for (const ch of source) {
+		if (ch === ":" || ch === "=" || ch === "@") marks++;
+	}
+	marks += source.toLowerCase().split("bearer").length - 1;
+	return marks * MARKER_LENGTH;
+}
+
+function assertBounded(source: string, out: string): void {
+	assert.ok(
+		out.length <= source.length + overheadAllowance(source),
+		`output grew from ${source.length} to ${out.length}`,
+	);
+}
+
+export function fuzz(data: Buffer): void {
+	const input = new FuzzedDataProvider(data);
+	const mode = input.consumeIntegralInRange(0, 2);
+
+	if (mode === 0) {
+		const source = text(input, NEUTRAL, 120);
+		const out = redactErrorText(source);
+		assertBounded(source, out);
+		if (!/bearer/i.test(source)) {
+			assert.equal(out, source, "credential-free text changed");
+		}
+		return;
+	}
+
+	if (mode === 1) {
+		const source = input.consumeRemainingAsString();
+		assertBounded(source, redactErrorText(source));
+		return;
+	}
+
+	const value = secret(input);
+	const before = text(input, PLAIN, 60);
+	const after = text(input, PLAIN, 60);
+	const middle = input.consumeBoolean() ? ` ${text(input, PLAIN, 30)} ` : " ";
+	const second = input.consumeBoolean() ? planted(input, secret(input)) : "";
+	const source = `${before} ${planted(input, value)}${middle}${second} ${after}`;
+	const out = redactErrorText(source);
+	assert.ok(!out.includes(value), `secret survived: ${JSON.stringify(out)}`);
+	assertBounded(source, out);
+}
