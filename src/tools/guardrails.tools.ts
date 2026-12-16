@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	assertNoRedactedMarkers,
-	diffRedacted,
+	diffRedactedForResult,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
 import {
@@ -550,7 +550,7 @@ export function registerGuardrailsTools(
 					message: `Would update guardrail "${params.guardrail_id}"`,
 					would_send: redactCredentials(updateData),
 					current: redactCredentials(before),
-					changes: diffRedacted(before, { ...before, ...updateData }),
+					...diffRedactedForResult(before, { ...before, ...updateData }),
 				});
 			}
 
