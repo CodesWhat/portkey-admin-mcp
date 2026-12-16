@@ -80,9 +80,19 @@ function normalizeKey(key: string): string {
  * is defense in depth, so an over-match on a credential-named key is fine.
  */
 function isCredentialKey(key: string): boolean {
-	const normalized = normalizeKey(key);
+	return isCredentialNormalized(key, normalizeKey(key));
+}
+
+/** `isCredentialKey` for a caller that already holds `normalizeKey(key)`. */
+function isCredentialNormalized(key: string, normalized: string): boolean {
 	if (normalized === "secretreferenceid") return false;
-	return SENSITIVE_KEY.test(normalized) || isTokenCredential(keyWords(key));
+	// isTokenCredential needs a word ending in "token", and every word's
+	// lower-case spelling sits inside the normalized key, so a key without it
+	// can't match and isn't split into words.
+	return (
+		SENSITIVE_KEY.test(normalized) ||
+		(normalized.includes("token") && isTokenCredential(keyWords(key)))
+	);
 }
 
 /**
@@ -90,8 +100,7 @@ function isCredentialKey(key: string): boolean {
  * parameters) commonly carry auth under arbitrary header names, so every value
  * under them is masked.
  */
-function isHeaderMapKey(key: string): boolean {
-	const normalized = normalizeKey(key);
+function isHeaderMapNormalized(normalized: string): boolean {
 	return normalized === "customheaders" || normalized === "headers";
 }
 
@@ -100,7 +109,10 @@ function isHeaderMapKey(key: string): boolean {
  * credential-named keys and header maps.
  */
 export function isRedactedKey(key: string): boolean {
-	return isHeaderMapKey(key) || isCredentialKey(key);
+	const normalized = normalizeKey(key);
+	return (
+		isHeaderMapNormalized(normalized) || isCredentialNormalized(key, normalized)
+	);
 }
 
 /** Replaces every leaf of a value with the redaction marker, keeping shape. */
@@ -407,8 +419,7 @@ function maskCustomHostUserinfo(value: string): string {
  * and a plain `host`. Both get the scheme-less userinfo rule, which leaves a
  * host with no `@` as it was.
  */
-function isCustomHostKey(key: string): boolean {
-	const normalized = normalizeKey(key);
+function isCustomHostNormalized(normalized: string): boolean {
 	return normalized === "customhost" || normalized === "host";
 }
 
@@ -419,7 +430,10 @@ function isCustomHostKey(key: string): boolean {
  * the case or separators.
  */
 function isUrlFieldKey(key: string): boolean {
-	const normalized = normalizeKey(key);
+	return isUrlFieldNormalized(normalizeKey(key));
+}
+
+function isUrlFieldNormalized(normalized: string): boolean {
 	return (
 		normalized.endsWith("url") ||
 		normalized.endsWith("uri") ||
@@ -629,6 +643,7 @@ function redactPortkeyConfigValue(value: unknown, depth: number): unknown {
 	// repeats.
 	const redacted = safeStringify(redactCredentials(parsed));
 	if (redacted === undefined) return REDACTED;
+	if (redacted === value) return value;
 	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(value)
 		? value
 		: redacted;
@@ -879,6 +894,9 @@ export function redactAuditRequestBody(
 	if (!Array.isArray(parsed) && !isPlainObject(parsed)) return raw;
 	const redacted = safeStringify(scrub(parsed));
 	if (redacted === undefined) return REDACTED;
+	// A body that is already the redacted text is the same string either way,
+	// so the comparisons below only matter when it differs.
+	if (redacted === raw) return raw;
 	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(raw)
 		? raw
 		: redacted;
@@ -915,14 +933,15 @@ function redactCredentialsAt(value: unknown, depth: number): unknown {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 		return Object.fromEntries(
 			Object.entries(value).map(([key, inner]) => {
-				if (isHeaderMapKey(key)) {
+				const normalized = normalizeKey(key);
+				if (isHeaderMapNormalized(normalized)) {
 					return [key, inner == null ? inner : maskAllLeaves(inner, depth + 1)];
 				}
-				if (isCredentialKey(key)) return [key, REDACTED];
-				if (isCustomHostKey(key) && typeof inner === "string") {
+				if (isCredentialNormalized(key, normalized)) return [key, REDACTED];
+				if (isCustomHostNormalized(normalized) && typeof inner === "string") {
 					return [key, maskCustomHostUserinfo(inner)];
 				}
-				if (isUrlFieldKey(key) && typeof inner === "string") {
+				if (isUrlFieldNormalized(normalized) && typeof inner === "string") {
 					return [key, maskUrlUserinfo(inner)];
 				}
 				return [key, redactCredentialsAt(inner, depth + 1)];
