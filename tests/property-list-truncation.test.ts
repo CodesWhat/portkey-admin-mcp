@@ -534,6 +534,122 @@ describe("prefixTextSizer against serialising each prefix", () => {
 			undefined,
 		);
 	});
+
+	// SR5: the sizer used to tabulate every item of the list, so millions of
+	// tiny items under the 8 MiB upstream limit cost tens of MiB of tables. A
+	// prefix over the cap can never fit, and prefixes only grow, so the table
+	// stops at the first count that is over it.
+	describe("with a cap", () => {
+		const wrap = (listValue: unknown) => ({ ok: true, data: listValue });
+
+		it("tabulates a 2,000,000-item list of small numbers only up to the cap", () => {
+			const items = Array.from({ length: 2_000_000 }, (_, index) => index % 10);
+			const cap = 1024 * 1024;
+			const sizeOf = prefixTextSizer(items, wrap, cap);
+			assert.ok(sizeOf);
+			// Each item takes at least 4 bytes of the measure: its digit and a comma,
+			// raw and escaped.
+			assert.ok(sizeOf.measured > 0);
+			assert.ok(
+				sizeOf.measured <= Math.ceil(cap / 4) + 1,
+				`${sizeOf.measured} items tabulated`,
+			);
+			assert.ok(sizeOf.measured < items.length / 4);
+			assert.ok(sizeOf(sizeOf.measured) > cap);
+			assert.ok(sizeOf(sizeOf.measured - 1) <= cap);
+			assert.ok(sizeOf(items.length) > cap);
+		});
+
+		it("tabulates the whole list when no cap is given or the list fits", () => {
+			const items = Array.from({ length: 1000 }, (_, index) => index);
+			assert.equal(prefixTextSizer(items, wrap)?.measured, 1000);
+			const whole = prefixTextSizer(items, wrap);
+			assert.ok(whole);
+			assert.equal(prefixTextSizer(items, wrap, whole(1000))?.measured, 1000);
+			assert.equal(
+				prefixTextSizer(items, wrap, whole(1000) - 1)?.measured,
+				1000,
+			);
+			assert.equal(prefixTextSizer([], wrap, 10)?.measured, 0);
+		});
+
+		it("picks the same count as measuring each prefix when the cap lands mid-list", () => {
+			const items = Array.from({ length: 40 }, (_, index) => ({
+				id: index,
+				text: `item ${"x".repeat(index % 7)} "${index}"`,
+			}));
+			const payload = { total: 40, rows: items };
+			const list = { field: "rows", items, total: 40 };
+			const render = (listValue: unknown) => ({
+				ok: true,
+				data: replaceListItems(payload, list, listValue),
+			});
+			const exact = (count: number) =>
+				measureToolResultBytes(
+					textBlock(
+						JSON.stringify({
+							ok: true,
+							data: takeListItems(payload, list, count),
+						}),
+					),
+				);
+			const largest = (sizeAt: (count: number) => number, cap: number) => {
+				let best = 0;
+				for (let count = 1; count <= items.length; count += 1) {
+					if (sizeAt(count) <= cap) best = count;
+				}
+				return best;
+			};
+			const cap = exact(17) + 3;
+			const sizeOf = prefixTextSizer(items, render, cap);
+			assert.ok(sizeOf);
+			assert.equal(largest(exact, cap), 17);
+			assert.equal(largest(sizeOf, cap), 17);
+			assert.equal(sizeOf.measured, 18);
+			assert.equal(sizeOf(17), exact(17));
+			assert.equal(sizeOf(18), exact(18));
+			assert.ok(sizeOf(19) > cap);
+			assert.ok(sizeOf(items.length) > cap);
+		});
+
+		it("agrees with measuring every prefix for any cap: exact when it fits, over the cap when it doesn't", () => {
+			fc.assert(
+				fc.property(
+					hardItems,
+					hardString,
+					fc.nat({ max: 400 }),
+					(items, note, extra) => {
+						const render = (listValue: unknown) => ({
+							ok: true,
+							data: listValue,
+							tail: note,
+						});
+						const exact = (count: number) =>
+							measureToolResultBytes(
+								textBlock(
+									JSON.stringify({
+										ok: true,
+										data: items.slice(0, count),
+										tail: note,
+									}),
+								),
+							);
+						const cap = Math.max(0, exact(items.length) - extra);
+						const sizeOf = prefixTextSizer(items, render, cap);
+						assert.ok(sizeOf);
+						for (let count = 0; count <= items.length; count += 1) {
+							const wanted = exact(count);
+							if (wanted <= cap) {
+								assert.equal(sizeOf(count), wanted, `count ${count}`);
+							} else {
+								assert.ok(sizeOf(count) > cap, `count ${count}`);
+							}
+						}
+					},
+				),
+			);
+		});
+	});
 });
 
 // CV35: the closing `return undefined` of nextPageFor (after its loop) has no

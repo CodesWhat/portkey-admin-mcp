@@ -898,10 +898,16 @@ function truncateListResult(
 	// The same number without serialising a candidate per probe: the text block
 	// of each prefix is sized from per-item running totals, and the notice and
 	// _meta, which are small, are measured as they are.
-	const textBytes = prefixTextSizer(list.items, (items) => ({
-		...envelope,
-		data: replaceListItems(envelope.data, list, items),
-	}));
+	// The sizer stops tabulating at the first prefix over `limit`, which can't
+	// fit, so a huge list of tiny items doesn't cost a table the size of the list.
+	const textBytes = prefixTextSizer(
+		list.items,
+		(items) => ({
+			...envelope,
+			data: replaceListItems(envelope.data, list, items),
+		}),
+		limit,
+	);
 	const fastSize =
 		textBytes &&
 		((count: number): number => {

@@ -2102,3 +2102,191 @@ describe("MT41 x-portkey-config array at the depth cap", () => {
 		});
 	});
 });
+
+// SR5: WHATWG URL parsing of a special scheme (http, https, ws, wss, ftp)
+// skips any run of `/` and `\` after the scheme colon, so
+// `https:///user:pass@host` has the username "user" and the password "pass".
+// The masker used to read an empty authority after `://` and keep both.
+describe("SR5 userinfo after extra slashes or backslashes", () => {
+	const urlOf = (value: string): string =>
+		(redactCredentials({ server_url: value }) as { server_url: string })
+			.server_url;
+
+	it("masks userinfo after three or four slashes", () => {
+		assert.equal(
+			urlOf("https:///user:pass@example.com/x"),
+			`https:///${MASK}@example.com/x`,
+		);
+		assert.equal(
+			urlOf("https:////user:pass@example.com/x"),
+			`https:////${MASK}@example.com/x`,
+		);
+	});
+
+	it("masks userinfo after backslashes in place of the slashes", () => {
+		assert.equal(
+			urlOf("http:\\\\user:pass@example.com"),
+			`http:\\\\${MASK}@example.com`,
+		);
+		assert.equal(
+			urlOf("http:\\\\\\\\user:pass@example.com"),
+			`http:\\\\\\\\${MASK}@example.com`,
+		);
+		assert.equal(
+			urlOf("ws:\\user:pass@example.com"),
+			`ws:\\${MASK}@example.com`,
+		);
+		assert.equal(
+			urlOf("https:/\\/user:pass@example.com"),
+			`https:/\\/${MASK}@example.com`,
+		);
+		assert.equal(
+			urlOf("https://\\user:pass@example.com"),
+			`https://\\${MASK}@example.com`,
+		);
+	});
+
+	it("masks userinfo when a special scheme has no slash at all", () => {
+		assert.equal(
+			urlOf("http:user:pass@example.com/x"),
+			`http:${MASK}@example.com/x`,
+		);
+		assert.equal(
+			urlOf("FTP:/user:pass@example.com/x"),
+			`FTP:/${MASK}@example.com/x`,
+		);
+	});
+
+	it("masks each URL in a comma-separated run, whatever its slashes", () => {
+		assert.equal(
+			urlOf("http://a:b@c,https:///d:e@f/,wss:\\\\g:h@i"),
+			`http://${MASK}@c,https:///${MASK}@f/,wss:\\\\${MASK}@i`,
+		);
+	});
+
+	it("masks it in a header value and in free text, not just under a URL key", () => {
+		assert.deepEqual(
+			redactCredentialHeaders({
+				"x-forward": "see https:///user:pass@example.com/x now",
+			}),
+			{ "x-forward": `see https:///${MASK}@example.com/x now` },
+		);
+	});
+
+	it("leaves a normal URL as it was", () => {
+		assert.equal(
+			urlOf("https://user:pass@example.com/x"),
+			`https://${MASK}@example.com/x`,
+		);
+		for (const value of [
+			"https://example.com/x",
+			"https://example.com:8443/v1?next=a@b",
+			"http://example.com",
+			"wss://example.com/socket",
+		]) {
+			assert.equal(urlOf(value), value, value);
+		}
+	});
+
+	it("leaves an @ in the path or query alone, however many slashes lead", () => {
+		for (const value of [
+			"https://example.com/a@b",
+			"https:///example.com/a@b",
+			"https:////example.com/a@b/c@d",
+			"http:\\\\example.com/a@b",
+			"https:///example.com?x=a@b",
+			"https:///example.com#a@b",
+			"https:///",
+			"https:\\\\",
+			"https:",
+		]) {
+			assert.equal(urlOf(value), value, value);
+		}
+	});
+
+	it("keeps the extra-slash rule to special schemes", () => {
+		for (const value of [
+			"file:///home/user@x/y",
+			"foo:///user:pass@host/x",
+			"foo:\\\\user:pass@host/x",
+			"foo:user:pass@host/x",
+			"mailto:user@example.com",
+		]) {
+			assert.equal(urlOf(value), value, value);
+		}
+		assert.equal(urlOf("foo://user:pass@host/x"), `foo://${MASK}@host/x`);
+	});
+
+	it("stays linear on input made of colons, slashes and backslashes", () => {
+		const started = Date.now();
+		for (const value of [
+			"http:".repeat(200_000),
+			`http:${"\\".repeat(400_000)}`,
+			`http:${"/".repeat(400_000)}x`,
+			"http:\\".repeat(200_000),
+			"a://".repeat(100_000),
+		]) {
+			assert.equal(urlOf(value), value);
+		}
+		assert.ok(Date.now() - started < 5000);
+	});
+
+	// The oracle is the platform's own URL parser: whatever it reads as a
+	// username or password must not survive in the masked text.
+	it("hides every username and password new URL() finds, for any spelling of the separator", () => {
+		const scheme = fc.constantFrom(
+			"http",
+			"https",
+			"ws",
+			"wss",
+			"ftp",
+			"HTTP",
+			"Https",
+		);
+		const slashRun = fc
+			.array(fc.constantFrom("/", "\\"), { maxLength: 6 })
+			.map((chars) => chars.join(""));
+		const word = fc.stringMatching(/^[a-z0-9]{1,8}$/);
+		const host = fc.constantFrom("example.com", "example.com:8443", "[::1]");
+		const tail = fc.constantFrom("", "/", "/p@q", "?k=v@w", "#f@g", "/a/b?c#d");
+		fc.assert(
+			fc.property(
+				scheme,
+				slashRun,
+				word,
+				fc.option(word, { nil: undefined }),
+				host,
+				tail,
+				(schemeName, slashes, user, pass, hostName, tailText) => {
+					const username = `usr${user}`;
+					const password = pass === undefined ? undefined : `pw${pass}`;
+					const userinfo =
+						password === undefined ? username : `${username}:${password}`;
+					const text = `${schemeName}:${slashes}${userinfo}@${hostName}${tailText}`;
+					let parsed: URL;
+					try {
+						parsed = new URL(text);
+					} catch {
+						return;
+					}
+					if (parsed.username === "" && parsed.password === "") return;
+					const masked = urlOf(text);
+					if (parsed.username !== "") {
+						assert.ok(
+							!masked.includes(parsed.username),
+							`${text} -> ${masked}`,
+						);
+					}
+					if (parsed.password !== "") {
+						assert.ok(
+							!masked.includes(parsed.password),
+							`${text} -> ${masked}`,
+						);
+					}
+					assert.ok(masked.includes(`${MASK}@`), `${text} -> ${masked}`);
+				},
+			),
+			{ numRuns: 500 },
+		);
+	});
+});
