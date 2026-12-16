@@ -886,7 +886,7 @@ export function registerPromptsTools(
 		"migrate_prompt",
 		{
 			description:
-				"Create or update a prompt in one idempotent step for CI/CD and prompt-as-code flows, unlike create_prompt which always makes a new prompt. Looks up the prompt by name within collection_id: if missing it creates the prompt, if found with different content it adds a new version (nothing is overwritten), and if the content already matches it no-ops; dry_run reports what would happen without changing anything. Stores app/env in template_metadata; get collection_id from list_collections. Returns the action taken (created, updated, or unchanged), dry_run flag, message, prompt id, slug, and version id.",
+				"Create or update a prompt in one idempotent step for CI/CD and prompt-as-code flows, unlike create_prompt which always makes a new prompt. Looks up the prompt by name within collection_id (reading at most 50 pages of 100, and failing before any write if a page repeats or that budget runs out before the list ends): if missing it creates the prompt, if found with different content it adds a new version (nothing is overwritten), and if the content already matches it no-ops; dry_run reports what would happen without changing anything. Stores app/env in template_metadata; get collection_id from list_collections. Returns the action taken (created, updated, or unchanged), dry_run flag, message, prompt id, slug, and version id.",
 			inputSchema: PROMPTS_TOOL_SCHEMAS.migratePrompt,
 			annotations: {
 				readOnlyHint: false,
@@ -945,7 +945,7 @@ export function registerPromptsTools(
 		"promote_prompt",
 		{
 			description:
-				"Copy a prompt from one environment to another and create or update the target automatically. Use this for staged releases when you want the target prompt synchronized without manual edits, and it returns both source and target version ids.",
+				"Copy a prompt from one environment to another and create or update the target automatically. Use this for staged releases when you want the target prompt synchronized without manual edits. The target lookup reads at most 50 pages of 100 and fails before any write if a page repeats or that budget runs out before the list ends. It returns both source and target version ids.",
 			inputSchema: PROMPTS_TOOL_SCHEMAS.promotePrompt,
 		},
 		async (params) => {

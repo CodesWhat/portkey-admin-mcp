@@ -523,7 +523,7 @@ export function registerGuardrailsTools(
 		"update_guardrail",
 		{
 			description:
-				"Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, as get_guardrail shows in place of stored credentials, is rejected before any request, dry runs included. Returns the updated id, slug, and version_id.",
+				"Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, as get_guardrail shows in place of stored credentials, is rejected before any request, dry runs included. Returns the updated id, slug, and version_id.",
 			inputSchema: GUARDRAILS_TOOL_SCHEMAS.updateGuardrail,
 		},
 		async (params) => {

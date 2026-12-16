@@ -89,7 +89,19 @@ encoded, query parameters are constructed from validated values, and service
 errors are converted without exposing configured credentials. Echoed input is
 bounded: `search_tools` rejects a query over 500 characters, the discover-mode
 unknown-tool error scrubs the name and clips it to 100 characters, and the
-`[REDACTED]` marker error names at most 20 paths and counts the rest. The in-process
+`[REDACTED]` marker error names at most 20 paths and counts the rest. Upstream
+error text is scrubbed before it reaches a tool error or a log line: a
+credential an upstream echoes as `name=value`, `name: value`, `"name":"value"`,
+a bearer value or URL `user:password@` is masked. Input and output validation
+errors go through the same scrubber as results, and a large invalid output
+reports the first 20 issues plus a count, with the whole message clipped to
+2000 characters. Two loops stop at a budget: the `changes` list of an
+`update_guardrail` or `update_config` dry run stops at 5000 changes or about
+256 KB, and a cut diff carries `changes_truncated`; the exact-name prompt lookup
+behind `migrate_prompt` and `promote_prompt` reads at most 50 pages of 100 and
+fails before any write when a page repeats or the budget runs out. The private-host
+guard judges a `PORTKEY_BASE_URL` host with trailing dots by its canonical IPv4
+form, so `127.1..` is blocked like `127.1.`. The in-process
 service cache stores a SHA-256 key digest rather than a plaintext API key.
 
 Evidence: [`src/tools/`](src/tools), [`src/services/`](src/services),
