@@ -1,4 +1,11 @@
-import { diffJson, type JsonChange } from "./json-diff.js";
+import {
+	DIFF_MAX_BYTES,
+	DIFF_MAX_CHANGES,
+	type DiffJsonOptions,
+	diffJson,
+	diffJsonBounded,
+	type JsonChange,
+} from "./json-diff.js";
 
 export const REDACTED = "[REDACTED]";
 
@@ -124,14 +131,40 @@ function maskAllLeaves(value: unknown, depth = 0): unknown {
  * `user:pass@` the same way it does in the object the diff was built from.
  */
 export function diffRedacted(before: unknown, after: unknown): JsonChange[] {
-	return diffJson(before, after, {
+	return diffJson(before, after, redactedDiffOptions());
+}
+
+function redactedDiffOptions(): DiffJsonOptions {
+	return {
 		isSensitiveKey: isRedactedKey,
 		mask: () => REDACTED,
 		redact: (value, key) =>
 			key === undefined
 				? redactCredentials(value)
 				: (redactCredentials({ [key]: value }) as Record<string, unknown>)[key],
+	};
+}
+
+/**
+ * `diffRedacted` for a tool result: stops at DIFF_MAX_CHANGES changes or
+ * DIFF_MAX_BYTES of estimated size, so a long key path repeated across many
+ * changes can't grow the result without bound. Returns the `changes` that fit
+ * and, only when the walk stopped early, a `changes_truncated` note.
+ */
+export function diffRedactedForResult(
+	before: unknown,
+	after: unknown,
+): { changes: JsonChange[]; changes_truncated?: string } {
+	const { changes, truncated } = diffJsonBounded(before, after, {
+		...redactedDiffOptions(),
+		maxChanges: DIFF_MAX_CHANGES,
+		maxBytes: DIFF_MAX_BYTES,
 	});
+	if (!truncated) return { changes };
+	return {
+		changes,
+		changes_truncated: `diff too large: ${changes.length}+ changes, showing the first ${changes.length}`,
+	};
 }
 
 const PLAIN_PATH_KEY = /^[A-Za-z_$][\w$-]*$/;

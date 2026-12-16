@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	assertNoRedactedMarkers,
-	diffRedacted,
+	diffRedactedForResult,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
@@ -397,7 +397,7 @@ export function registerConfigsTools(
 					message: `Would update configuration "${params.slug}"`,
 					would_send: redactCredentials(body),
 					current: redactCredentials(before),
-					changes: diffRedacted(before, { ...before, ...body }),
+					...diffRedactedForResult(before, { ...before, ...body }),
 				});
 			}
 
