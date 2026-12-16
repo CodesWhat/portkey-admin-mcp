@@ -251,7 +251,15 @@ function safeStringify(value: unknown): string | undefined {
 // even `http:u:p@h` all carry userinfo. For those schemes the authority starts
 // after that whole run. Any other scheme needs its `//`, with nothing skipped:
 // `file:///home/a@b` is a path, not userinfo.
-const URL_AUTHORITY_END = /[\s/?#<>"']/;
+//
+// The parser also strips ASCII tab, LF and CR from anywhere in its input, so
+// `https:/\t/u:p@h`, `ht\ttps:u:p@h` and `https://u:p\t@h` read as plain URLs.
+// Those three never end an authority, sit inside a scheme, and join the slash
+// run.
+const URL_AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"']/;
+const URL_STRIPPED_CHAR = /[\t\n\r]/;
+const URL_STRIPPED_CHARS = /[\t\n\r]/g;
+const SLASH_RUN_CHAR = /[/\\\t\n\r]/;
 const SPECIAL_SCHEMES: ReadonlySet<string> = new Set([
 	"http",
 	"https",
@@ -288,21 +296,28 @@ function maskUrlUserinfo(value: string): string {
 		// earliest letter, which starts the longest valid scheme. A digit glued
 		// in front of it (`2https://`) is not part of the scheme. The walk is
 		// bounded, so the whole scan stays linear.
+		// A tab, LF or CR the URL parser would strip is walked over without
+		// counting toward the limit (`ht\ttps` reads as `https`). The walk still
+		// stops at the first character that is neither, so the walks of two
+		// colons never overlap.
 		let start = colon;
-		while (
-			colon - start < MAX_SCHEME_LENGTH &&
-			start > copied &&
-			SCHEME_CHAR.test(value.charAt(start - 1))
-		) {
+		let letters = 0;
+		while (start > copied) {
+			const ch = value.charAt(start - 1);
+			if (!URL_STRIPPED_CHAR.test(ch)) {
+				if (letters >= MAX_SCHEME_LENGTH || !SCHEME_CHAR.test(ch)) break;
+				letters++;
+			}
 			start--;
 		}
 		while (start < colon && !SCHEME_START.test(value.charAt(start))) start++;
 		if (start === colon) continue;
 		let authority = from;
-		if (SPECIAL_SCHEMES.has(value.slice(start, colon).toLowerCase())) {
+		const scheme = value.slice(start, colon).replace(URL_STRIPPED_CHARS, "");
+		if (SPECIAL_SCHEMES.has(scheme.toLowerCase())) {
 			while (
 				authority < value.length &&
-				(value.charAt(authority) === "/" || value.charAt(authority) === "\\")
+				SLASH_RUN_CHAR.test(value.charAt(authority))
 			) {
 				authority++;
 			}

@@ -2157,6 +2157,42 @@ describe("SR5 userinfo after extra slashes or backslashes", () => {
 		);
 	});
 
+	// The URL parser strips ASCII tab, LF and CR from anywhere in its input
+	// before it reads anything.
+	it("masks userinfo when a tab, LF or CR sits in the scheme or the slash run", () => {
+		assert.equal(urlOf("https:/\t/u:p@h"), `https:/\t/${MASK}@h`);
+		assert.equal(urlOf("https:\n//u:p@h"), `https:\n//${MASK}@h`);
+		assert.equal(urlOf("https:\t//u:p@h"), `https:\t//${MASK}@h`);
+		assert.equal(urlOf("ht\ttps:u:p@h"), `ht\ttps:${MASK}@h`);
+		assert.equal(
+			urlOf("h\r\nttp:\r\n\\\r/u:p@h"),
+			`h\r\nttp:\r\n\\\r/${MASK}@h`,
+		);
+		// The scheme's 32-character limit counts letters, not stripped characters.
+		assert.equal(
+			urlOf(`ht${"\t".repeat(100)}tps:u:p@h`),
+			`ht${"\t".repeat(100)}tps:${MASK}@h`,
+		);
+	});
+
+	it("masks userinfo with a tab, LF or CR inside it", () => {
+		assert.equal(urlOf("https://u:p\t@h/x"), `https://${MASK}@h/x`);
+		assert.equal(urlOf("https://u\n:p@h/x"), `https://${MASK}@h/x`);
+		assert.equal(urlOf("https:///u:\rp@h/x"), `https:///${MASK}@h/x`);
+	});
+
+	it("keeps tab, LF and CR from turning a plain string into userinfo", () => {
+		for (const value of [
+			"https://example.com/x\t",
+			"https://example.com/a\nb@c",
+			"https:\n//example.com/a@b",
+			"1\t2://u:p@h",
+			"\t://u:p@h",
+		]) {
+			assert.equal(urlOf(value), value, JSON.stringify(value));
+		}
+	});
+
 	it("masks each URL in a comma-separated run, whatever its slashes", () => {
 		assert.equal(
 			urlOf("http://a:b@c,https:///d:e@f/,wss:\\\\g:h@i"),
@@ -2225,6 +2261,9 @@ describe("SR5 userinfo after extra slashes or backslashes", () => {
 			`http:${"/".repeat(400_000)}x`,
 			"http:\\".repeat(200_000),
 			"a://".repeat(100_000),
+			`http:${"\t\n\r".repeat(200_000)}x`,
+			"h\t:".repeat(200_000),
+			`${"a\t".repeat(200_000)}:`,
 		]) {
 			assert.equal(urlOf(value), value);
 		}
@@ -2249,6 +2288,18 @@ describe("SR5 userinfo after extra slashes or backslashes", () => {
 		const word = fc.stringMatching(/^[a-z0-9]{1,8}$/);
 		const host = fc.constantFrom("example.com", "example.com:8443", "[::1]");
 		const tail = fc.constantFrom("", "/", "/p@q", "?k=v@w", "#f@g", "/a/b?c#d");
+		// Tab, LF and CR the URL parser strips, put at random places in the text.
+		const stripped = fc.array(
+			fc.tuple(
+				fc.double({ min: 0, max: 1, noNaN: true }),
+				fc.constantFrom(
+					String.fromCharCode(9),
+					String.fromCharCode(10),
+					String.fromCharCode(13),
+				),
+			),
+			{ maxLength: 5 },
+		);
 		fc.assert(
 			fc.property(
 				scheme,
@@ -2257,12 +2308,17 @@ describe("SR5 userinfo after extra slashes or backslashes", () => {
 				fc.option(word, { nil: undefined }),
 				host,
 				tail,
-				(schemeName, slashes, user, pass, hostName, tailText) => {
+				stripped,
+				(schemeName, slashes, user, pass, hostName, tailText, inserts) => {
 					const username = `usr${user}`;
 					const password = pass === undefined ? undefined : `pw${pass}`;
 					const userinfo =
 						password === undefined ? username : `${username}:${password}`;
-					const text = `${schemeName}:${slashes}${userinfo}@${hostName}${tailText}`;
+					let text = `${schemeName}:${slashes}${userinfo}@${hostName}${tailText}`;
+					for (const [place, char] of inserts) {
+						const at = Math.floor(place * (text.length + 1));
+						text = text.slice(0, at) + char + text.slice(at);
+					}
 					let parsed: URL;
 					try {
 						parsed = new URL(text);

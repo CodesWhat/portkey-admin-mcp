@@ -283,8 +283,37 @@ class Planter {
 	}
 }
 
+// What ends a URL authority: whitespace other than the tab, LF and CR the URL
+// parser strips, and the characters that start a path, query or fragment.
+const AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"']/;
+const AFTER_SCHEME_COLON = /:[/\\\t\n\r]*$/;
+
+// True when `out` is `orig` with each URL's userinfo, and only that, swapped
+// for `[REDACTED]@`. Text in front of a mask has to end at a scheme colon and
+// any run of slashes, and the swapped span has to run from there to the last
+// `@` before the first character that ends an authority, with the rest of the
+// text following that `@` as it was. So `a x@b` turning into `a[REDACTED]@b`
+// is over-masking and fails.
+function isUserinfoMasking(out: string, orig: string): boolean {
+	const pieces = out.split(`${REDACTED}@`);
+	let at = 0;
+	for (let i = 0; i < pieces.length; i++) {
+		const piece = pieces[i] as string;
+		if (!orig.startsWith(piece, at)) return false;
+		at += piece.length;
+		if (i === pieces.length - 1) return at === orig.length;
+		if (!AFTER_SCHEME_COLON.test(piece)) return false;
+		let end = at;
+		while (end < orig.length && !AUTHORITY_END.test(orig.charAt(end))) end++;
+		const last = orig.lastIndexOf("@", end - 1);
+		if (last < at) return false;
+		at = last + 1;
+	}
+	return false;
+}
+
 // Same JSON with every key list and array length kept, each value either
-// unchanged or the redaction marker.
+// unchanged, the redaction marker, or a string with URL userinfo masked.
 function assertShape(out: unknown, orig: unknown): void {
 	if (out === REDACTED) return;
 	if (Array.isArray(orig)) {
@@ -304,15 +333,10 @@ function assertShape(out: unknown, orig: unknown): void {
 		typeof orig === "string" &&
 		out.includes(`${REDACTED}@`)
 	) {
-		// A string with URL userinfo comes back with `[REDACTED]@` in its place.
-		// What is left of it must be the original's text, in order.
-		assert.ok(orig.includes("@"), "masked userinfo with no @ in the original");
-		let at = 0;
-		for (const piece of out.split(`${REDACTED}@`)) {
-			const found = orig.indexOf(piece, at);
-			assert.ok(found >= at, "masked string is not the original's text");
-			at = found + piece.length;
-		}
+		assert.ok(
+			orig === out || isUserinfoMasking(out, orig),
+			`${JSON.stringify(orig)} became ${JSON.stringify(out)}`,
+		);
 	} else {
 		assert.equal(out, orig);
 	}
