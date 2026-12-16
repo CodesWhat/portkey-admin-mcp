@@ -55,6 +55,13 @@ const NUMBERS = [
 ];
 const RESETS = ["monthly", "weekly", "daily", "", "__proto__", "constructor"];
 const TYPES = ["cost", "tokens", "other", "__proto__"];
+const POLLUTED_EXISTING =
+	'{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":1}}}';
+
+function assertNoPollution(): void {
+	assert.equal(({} as Record<string, unknown>).polluted, undefined);
+	assert.equal(Object.hasOwn(Object.prototype, "polluted"), false);
+}
 
 function pickNumber(input: FuzzedDataProvider): number {
 	return input.consumeBoolean()
@@ -90,11 +97,15 @@ function params(input: FuzzedDataProvider): UsageLimitsParams {
 
 function existingLimits(
 	input: FuzzedDataProvider,
+	polluted: boolean,
 ): ExistingUsageLimits | null | undefined {
 	const kind = input.consumeIntegralInRange(0, 5);
 	if (kind === 0) return null;
 	if (kind === 1) return undefined;
-	const out: Record<string, unknown> = {};
+	// JSON.parse makes __proto__ an own key, which an object literal never does.
+	const out: Record<string, unknown> = polluted
+		? (JSON.parse(POLLUTED_EXISTING) as Record<string, unknown>)
+		: {};
 	if (input.consumeBoolean()) out.type = pickFrom(input, TYPES);
 	if (input.consumeBoolean()) out.credit_limit = pickNumber(input);
 	if (input.consumeBoolean()) out.alert_threshold = pickNumber(input);
@@ -180,10 +191,11 @@ function checkBuild(
 }
 
 async function checkMerge(input: FuzzedDataProvider): Promise<void> {
+	const polluted = input.consumeIntegralInRange(0, 3) === 3;
 	const rawSupplied = input.consumeBoolean()
 		? buildUsageLimitsUpdate(params(input))
 		: buildUsageLimits(params(input));
-	const existing = existingLimits(input);
+	const existing = existingLimits(input, polluted);
 	const failRead = input.consumeIntegralInRange(0, 9) === 0;
 	const suppliedBefore = snapshot(rawSupplied);
 	const existingBefore = snapshot(existing);
@@ -215,6 +227,9 @@ async function checkMerge(input: FuzzedDataProvider): Promise<void> {
 	assert.equal(snapshot(existing), existingBefore, "existing mutated");
 	assert.ok(merged !== undefined);
 	const result = merged as Record<string, unknown>;
+	for (const key of ["__proto__", "constructor"]) {
+		assert.equal(Object.hasOwn(result, key), false, `copied own ${key}`);
+	}
 	for (const key of Object.keys(result)) {
 		assert.ok((KEYS as readonly string[]).includes(key), `carried ${key} over`);
 	}
@@ -276,6 +291,7 @@ export async function fuzz(data: Buffer): Promise<void> {
 	const mode = input.consumeIntegralInRange(0, 3);
 	if (mode === 0) {
 		await checkMerge(input);
+		assertNoPollution();
 		return;
 	}
 	if (mode === 1) {
