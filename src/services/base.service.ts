@@ -134,11 +134,31 @@ function parseIpv6(host: string): number[] | null {
  * explicit opt-out for self-hosted gateways on literal private addresses.
  */
 export function isPrivateOrLocalHost(hostname: string): boolean {
-	const host = hostname
+	const unwrapped = hostname
 		.trim()
 		.toLowerCase()
-		.replace(/^\[|\]$/g, "")
-		.replace(/\.+$/, "");
+		.replace(/^\[|\]$/g, "");
+	const host = unwrapped.replace(/\.+$/, "");
+	if (isPrivateHostName(host)) {
+		return true;
+	}
+	if (host === unwrapped) {
+		return false;
+	}
+	// Two or more trailing dots keep the URL parser from folding IPv4 shorthand
+	// ("127.1.." stays a domain), so also judge the stripped name by the form the
+	// parser gives it with one dot. Hosts like this don't resolve; this only
+	// keeps the guard from reading them more loosely than the parser would.
+	let canonical: string;
+	try {
+		canonical = new URL(`https://${host}/`).hostname.replace(/^\[|\]$/g, "");
+	} catch {
+		return false;
+	}
+	return canonical !== host && isPrivateHostName(canonical);
+}
+
+function isPrivateHostName(host: string): boolean {
 	if (host === "localhost" || host.endsWith(".localhost")) {
 		return true;
 	}

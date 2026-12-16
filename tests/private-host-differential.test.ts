@@ -386,6 +386,29 @@ describe("private-host guard differential corpus", () => {
 		}
 	});
 
+	it("blocks double-dot hosts whose stripped form is private", () => {
+		for (const host of [
+			"10.027.0.010..",
+			"127.1..",
+			"0x7f.1..",
+			"0177.0.0.1..",
+			"2130706433..",
+			"localhost..",
+			// The decimal reading of the quads is private even though the parser
+			// would fold the single-dot form as octal.
+			"010.8.8.8..",
+		]) {
+			const hostname = canonicalHostname(host);
+			assert.ok(hostname, host);
+			assert.equal(isPrivateOrLocalHost(hostname), true, host);
+		}
+		for (const host of ["8.8.8.8..", "example.com..", "0x8.8.8.8.."]) {
+			const hostname = canonicalHostname(host);
+			assert.ok(hostname, host);
+			assert.equal(isPrivateOrLocalHost(hostname), false, host);
+		}
+	});
+
 	it("rejects the confirmed gaps through validateUrl", () => {
 		for (const host of [
 			"localhost.",
