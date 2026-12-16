@@ -13,6 +13,7 @@ import {
 	ToolChoiceSchema,
 	toPromptToolChoice,
 } from "../lib/schemas.js";
+import { detectTemplateFormat } from "../lib/template-format.js";
 import type { PortkeyService } from "../services/index.js";
 import type { RawGetPromptResponse } from "../services/prompts.types.js";
 import { jsonResult } from "./utils.js";
@@ -587,20 +588,7 @@ export function registerPromptsTools(
 			);
 
 			// Detect format for caller guidance
-			let templateFormat = "plain string";
-			if (typeof templateString === "string") {
-				const trimmed = templateString.trim();
-				if (trimmed.startsWith("[")) {
-					try {
-						const parsed = JSON.parse(trimmed);
-						if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].role) {
-							templateFormat = "multi-message (JSON messages array)";
-						}
-					} catch {
-						// Not valid JSON — treat as plain string
-					}
-				}
-			}
+			const templateFormat = detectTemplateFormat(templateString);
 
 			return jsonResult({
 				id: prompt.id,
