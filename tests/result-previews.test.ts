@@ -902,6 +902,10 @@ describe("truncation warning", () => {
 //   and the fallback settles it with the exact size.
 // - 935 `fastSize ?? exactSize` to `fastSize && exactSize`: with a sizer the
 //   exact size is used, which is the number the fast one stands for.
+//   CV38: the same line's `exactSize` side has no covering branch either. The
+//   sizer returns undefined only when the marker it renders isn't found exactly
+//   once in the text, and the marker is random and put in one place, so no
+//   envelope gets there.
 // - 941 the fallback condition to false, 942 `!truncated || ...` to false, 943
 //   the fallback block to `{}` and 945 `count > 0 ? build(count) : undefined`
 //   to false: the fallback only runs when the fast count is 0 or the sizer

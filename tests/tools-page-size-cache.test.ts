@@ -554,6 +554,33 @@ describe("MT35b schema patch and catalog", () => {
 		assert.equal("workspace_overrides" in properties, false);
 	});
 
+	// CV38: the `isRecord(properties)` false arm of the update_security_permissions
+	// patch, reached by a conversion that leaves no properties map at all.
+	it("publishes minProperties and no properties when the generated schema has none", () => {
+		const schema = register().get("update_security_permissions")?.config
+			.inputSchema as Standard;
+		const { input } = schema["~standard"].jsonSchema;
+
+		// The conversion is memoized on the JSON of its options, which leaves out
+		// the override function, so a different target keeps this run out of the
+		// cached result of the test above.
+		const bare = input({
+			target: "draft-2020-12",
+			libraryOptions: {
+				override: (context: {
+					path: unknown[];
+					jsonSchema: { properties?: Record<string, unknown> };
+				}) => {
+					if (context.path.length === 0) {
+						delete context.jsonSchema.properties;
+					}
+				},
+			},
+		});
+		assert.equal(bare.minProperties, 1);
+		assert.equal("properties" in bare, false);
+	});
+
 	it("builds the tool catalog once and serves the same map after that", () => {
 		const first = getToolCatalog();
 		assert.ok(first.size > 0);

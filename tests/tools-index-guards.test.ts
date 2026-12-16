@@ -49,6 +49,12 @@
  *   registrar passes Zod schemas and a description string, and createSafeToolServer
  *   and TOOL_DOMAIN_REGISTRARS aren't exported, so no registration builds
  *   those shapes.
+ *   CV38 covers one of them: the update_security_permissions patch's
+ *   `isRecord(properties)` false arm, in "MT35b schema patch and catalog" in
+ *   tests/tools-page-size-cache.test.ts, through a conversion override that
+ *   removes the properties map. The rest stay unreachable. In the CV38 run
+ *   (3faf1f4) they sit at 1127, 1131, 1160, 1237 and 1244, and the walks after
+ *   the binary search at 931 and 932.
  * - 1266 to 1287, the closing `export { registerAnalyticsTools, ... }` block.
  *   It's a re-export clause, which the module linker resolves into live
  *   bindings without running any statement, so node reports its lines as 0
