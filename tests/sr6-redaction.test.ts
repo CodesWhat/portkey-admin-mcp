@@ -622,8 +622,12 @@ describe("MT43 redactErrorText", () => {
 //     `false` mutants of 851:7 and 855:7 are not equivalent: they remove the cap
 //     that stops recursion, and the test "bounds a provider-write body nested
 //     20000 deep" kills them (checked by hand: RangeError). The `depth - 1`
-//     mutants at 852:55, 860:29 and 861:34 never reach the cap either, so that
-//     test is expected to kill them too; they are not recorded as equivalent.
+//     mutants at 852:55 and 861:34 never reach the cap either, so that test
+//     kills them too.
+//   860:29 ArithmeticOperator (maskAllLeaves(inner, depth - 1) -> depth + 1).
+//     maskAllLeaves carries and caps its own depth, so this only moves that cap
+//     by two levels and nothing overflows; the redactCredentials pass after it
+//     masks the output either way.
 describe("MT43 duplicate member detection", () => {
 	const audit = (raw: string) =>
 		redactAuditRequestBody(raw, "/v1/workspaces", "workspace");
