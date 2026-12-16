@@ -616,10 +616,14 @@ describe("MT43 redactErrorText", () => {
 //     text the next comparison returns the same string.
 //   808:9 ConditionalExpression -> true. A header-map key whose value is neither a
 //     string, array nor object falls through to redactLogNode, which returns it.
-//   851:7 -> false or `>`, and 855:7 -> false or `>`, 852:55, 860:29 and 861:34
-//     ArithmeticOperator -> `depth - 1`. maskBareKeyMembers is always followed by
+//   851:7 and 855:7 EqualityOperator -> `>`. maskBareKeyMembers is followed by
 //     redactCredentials, which replaces any container at MAX_REDACTION_DEPTH, so
-//     a later or missing cap here changes nothing the caller sees.
+//     a one-level shift of the cap here changes nothing the caller sees. The
+//     `false` mutants of 851:7 and 855:7 are not equivalent: they remove the cap
+//     that stops recursion, and the test "bounds a provider-write body nested
+//     20000 deep" kills them (checked by hand: RangeError). The `depth - 1`
+//     mutants at 852:55, 860:29 and 861:34 never reach the cap either, so that
+//     test is expected to kill them too; they are not recorded as equivalent.
 describe("MT43 duplicate member detection", () => {
 	const audit = (raw: string) =>
 		redactAuditRequestBody(raw, "/v1/workspaces", "workspace");
@@ -726,17 +730,43 @@ describe("MT43 config headers and audit bodies", () => {
 //     form spelling equal to the value is also equal to the encoded one.
 //   140:33 ConditionalExpression -> false. An empty active set makes
 //     redactStringValues build no needles and return the text as it was.
+describe("MT43 provider-write depth", () => {
+	it("bounds a provider-write body nested 20000 deep", () => {
+		const depth = 20_000;
+		const bodies = [
+			`${'{"a":'.repeat(depth)}{"key":"PLANTED_KEY"}${"}".repeat(depth)}`,
+			`${"[".repeat(depth)}{"key":"PLANTED_KEY"}${"]".repeat(depth)}`,
+			`${'{"key":'.repeat(depth)}"PLANTED_KEY"${"}".repeat(depth)}`,
+			`{"key":${"[".repeat(depth)}"PLANTED_KEY"${"]".repeat(depth)}}`,
+		];
+		for (const body of bodies) {
+			const out = redactAuditRequestBody(
+				body,
+				"/v1/integrations",
+				"integration",
+			);
+			assert.ok(!String(out).includes("PLANTED_KEY"), body.slice(0, 40));
+		}
+	});
+});
+
 describe("MT43 resolveRedactValues", () => {
 	it("keeps an operator key at the caller-key minimum and lists a matching key once", () => {
-		const exact = "k".repeat(16);
-		process.env.PORTKEY_API_KEY = exact;
-		assert.deepEqual(resolveRedactValues(undefined), [exact]);
-		assert.deepEqual(resolveRedactValues(exact), [exact]);
-		assert.deepEqual(resolveRedactValues("c".repeat(20)), [
-			"c".repeat(20),
-			exact,
-		]);
-		process.env.PORTKEY_API_KEY = "k".repeat(15);
-		assert.deepEqual(resolveRedactValues(undefined), []);
+		const previous = process.env.PORTKEY_API_KEY;
+		try {
+			const exact = "k".repeat(16);
+			process.env.PORTKEY_API_KEY = exact;
+			assert.deepEqual(resolveRedactValues(undefined), [exact]);
+			assert.deepEqual(resolveRedactValues(exact), [exact]);
+			assert.deepEqual(resolveRedactValues("c".repeat(20)), [
+				"c".repeat(20),
+				exact,
+			]);
+			process.env.PORTKEY_API_KEY = "k".repeat(15);
+			assert.deepEqual(resolveRedactValues(undefined), []);
+		} finally {
+			if (previous === undefined) delete process.env.PORTKEY_API_KEY;
+			else process.env.PORTKEY_API_KEY = previous;
+		}
 	});
 });
