@@ -537,12 +537,25 @@ interface AuditPlan {
 	}>;
 }
 
+// An audit request_body is masked for credential-named fields (and a bare `key`
+// on an integration, provider or virtual key write), so these properties give
+// audit records a body with none to mask. The masking has its own tests in
+// sr6-redaction.test.ts.
+const auditBodyArb = fc.oneof(
+	fc.string({ maxLength: 20 }),
+	fc.constant(null),
+	fc.record({
+		name: fc.string({ maxLength: 12 }),
+		messages: fc.array(fc.string({ maxLength: 12 }), { maxLength: 2 }),
+	}),
+);
+
 const auditPlanArb: fc.Arbitrary<AuditPlan> = fc.record({
 	records: fc.array(
 		fc.record({
 			headers: collectionPlanArb,
 			uri: fc.string({ maxLength: 20 }),
-			body: bodyArb,
+			body: auditBodyArb,
 		}),
 		{ minLength: 1, maxLength: 3 },
 	),
@@ -570,7 +583,7 @@ function buildAudit(
 			organisation_id: "org-1",
 			workspace_id: "ws-1",
 			response_status_code: 200,
-			resource_type: "virtual_key",
+			resource_type: "workspace",
 			action: "create",
 			client_ip: "203.0.113.10",
 			country: "US",

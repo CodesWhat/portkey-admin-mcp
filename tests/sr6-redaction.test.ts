@@ -1,0 +1,541 @@
+/**
+ * SR6 redaction gaps, one block per finding. Each test fails on the code as it
+ * was before the fix. S6-1 (the operator key reaching a caller) is covered in
+ * caller-key.test.ts, next to the harness that drives the HTTP transport.
+ */
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+	redactAuditRequestBody,
+	redactCredentialHeaders,
+	redactCredentials,
+	redactLogHeaders,
+} from "../src/lib/credential-redaction.js";
+import { createMcpServer } from "../src/lib/mcp-server.js";
+import { redactStringValues } from "../src/lib/redact-values.js";
+import { AuditService } from "../src/services/audit.service.js";
+import { LoggingService } from "../src/services/logging.service.js";
+import { McpIntegrationsService } from "../src/services/mcp-integrations.service.js";
+import { McpServersService } from "../src/services/mcp-servers.service.js";
+import { registerAuditTools } from "../src/tools/audit.tools.js";
+import { registerLoggingTools } from "../src/tools/logging.tools.js";
+import { registerMcpIntegrationsTools } from "../src/tools/mcp-integrations.tools.js";
+import { registerMcpServersTools } from "../src/tools/mcp-servers.tools.js";
+import { registerToolCallbacks } from "./helpers/tool-registry.js";
+
+const MASK = "[REDACTED]";
+const BASE_URL = "https://api.example.com/v1";
+const ORIGINAL_FETCH = globalThis.fetch;
+const ORIGINAL_ENV = { ...process.env };
+
+let upstream: unknown = {};
+
+beforeEach(() => {
+	globalThis.fetch = (async () =>
+		Response.json(upstream)) as typeof globalThis.fetch;
+});
+
+afterEach(() => {
+	globalThis.fetch = ORIGINAL_FETCH;
+	process.env = { ...ORIGINAL_ENV };
+	mock.restoreAll();
+});
+
+type ToolCallback = (params: unknown) => Promise<{
+	structuredContent?: Record<string, unknown>;
+	content?: Array<{ text?: string }>;
+}>;
+
+function tool(
+	name: string,
+	register: (server: never) => void,
+): (params: unknown) => Promise<string> {
+	const callback = registerToolCallbacks((server) =>
+		register(server as never),
+	).get(name) as ToolCallback | undefined;
+	assert.ok(callback, `expected ${name} to be registered`);
+	return async (params) => {
+		const result = await callback(params);
+		return result.content?.[0]?.text ?? "";
+	};
+}
+
+describe("S6-3a: URL userinfo with an apostrophe in the password", () => {
+	it("masks a password holding an apostrophe, which the URL parser allows", () => {
+		const url = "https://user:pa'ss-CANARY@example.invalid/v1";
+		assert.equal(new URL(url).password, "pa'ss-CANARY");
+		assert.deepEqual(redactCredentials({ url }), {
+			url: `https://${MASK}@example.invalid/v1`,
+		});
+	});
+
+	it("masks it in a header value that isn't a credential header", () => {
+		const out = redactCredentialHeaders({
+			Referer: "see http://u:p'q-CANARY@h.invalid/x for details",
+		}) as { Referer: string };
+		assert.equal(out.Referer, `see http://${MASK}@h.invalid/x for details`);
+	});
+
+	it("still splits a comma-separated pair of URLs", () => {
+		assert.deepEqual(redactCredentials({ url: "http://a:b@c,http://d:e@f" }), {
+			url: `http://${MASK}@c,http://${MASK}@f`,
+		});
+	});
+
+	it("still ends the authority at a double quote and at a path", () => {
+		assert.deepEqual(redactCredentials({ url: 'x "http://h.invalid" a@b' }), {
+			url: 'x "http://h.invalid" a@b',
+		});
+		assert.deepEqual(redactCredentials({ url: "https://h.invalid/p?x=a@b" }), {
+			url: "https://h.invalid/p?x=a@b",
+		});
+	});
+});
+
+describe("S6-3b: custom_host with an empty authority run", () => {
+	for (const value of [
+		"https:///user:CANARY@example.invalid",
+		"https:////user:CANARY@example.invalid",
+		"http:\\\\user:CANARY@example.invalid",
+	]) {
+		it(`masks userinfo in ${value}`, () => {
+			const out = redactCredentials({ custom_host: value }) as {
+				custom_host: string;
+			};
+			assert.ok(!out.custom_host.includes("CANARY"), out.custom_host);
+			assert.ok(out.custom_host.includes(MASK), out.custom_host);
+		});
+	}
+
+	it("still masks a scheme-less host and leaves a plain host alone", () => {
+		assert.deepEqual(redactCredentials({ custom_host: "user:CANARY@host" }), {
+			custom_host: `${MASK}@host`,
+		});
+		assert.deepEqual(redactCredentials({ custom_host: "//u:p@host.invalid" }), {
+			custom_host: `//${MASK}@host.invalid`,
+		});
+		assert.deepEqual(
+			redactCredentials({ custom_host: "https://host.invalid/v1" }),
+			{ custom_host: "https://host.invalid/v1" },
+		);
+	});
+});
+
+describe("S6-4: URL fields in logs and MCP records", () => {
+	const url = "https://user:CANARY@example.invalid/v1";
+
+	it("masks request.url and other URL-named log fields, not bodies", () => {
+		const log = {
+			request: { url, method: "POST", body: { url } },
+			request_url: url,
+			response: { status: 200 },
+			snapshot: { upstream_endpoint: url },
+		};
+		const out = redactLogHeaders(log) as typeof log;
+		assert.equal(out.request.url, `https://${MASK}@example.invalid/v1`);
+		assert.equal(out.request_url, `https://${MASK}@example.invalid/v1`);
+		assert.equal(
+			out.snapshot.upstream_endpoint,
+			`https://${MASK}@example.invalid/v1`,
+		);
+		assert.equal(out.request.body.url, url, "bodies are left alone");
+	});
+
+	it("masks request.url in get_log", async () => {
+		upstream = { id: "l1", request: { url, method: "POST", headers: {} } };
+		const getLog = tool("get_log", (server) =>
+			registerLoggingTools(server, {
+				logging: new LoggingService("test-key", BASE_URL),
+			} as never),
+		);
+		const text = await getLog({ log_id: "l1" });
+		assert.ok(!text.includes("CANARY"), text);
+		assert.ok(text.includes(`https://${MASK}@example.invalid/v1`), text);
+	});
+
+	it("masks url in get_mcp_integration", async () => {
+		upstream = {
+			id: "i1",
+			name: "n",
+			slug: "s",
+			url,
+			auth_type: "none",
+			transport: "http",
+			created_at: "2026-01-01T00:00:00Z",
+			last_updated_at: null,
+		};
+		const get = tool("get_mcp_integration", (server) =>
+			registerMcpIntegrationsTools(server, {
+				mcpIntegrations: new McpIntegrationsService("test-key", BASE_URL),
+			} as never),
+		);
+		const text = await get({ id: "i1" });
+		assert.ok(!text.includes("CANARY"), text);
+		assert.ok(text.includes(`https://${MASK}@example.invalid/v1`), text);
+	});
+
+	it("masks the integration urls in get_mcp_server and test_mcp_server", async () => {
+		const register = (server: never) =>
+			registerMcpServersTools(server, {
+				mcpServers: new McpServersService("test-key", BASE_URL),
+			} as never);
+		upstream = {
+			id: "m1",
+			name: "n",
+			slug: "s",
+			mcp_integration_id: "i1",
+			mcp_integration_url: url,
+			mcp_integration_details: {
+				id: "i1",
+				slug: "s",
+				status: "active",
+				url,
+				transport: "http",
+				auth_type: "none",
+			},
+			status: "active",
+			created_at: "2026-01-01T00:00:00Z",
+		};
+		const getServer = tool("get_mcp_server", register);
+		const server = await getServer({ id: "m1" });
+		assert.ok(!server.includes("CANARY"), server);
+
+		upstream = { success: true, url, status_code: 200 };
+		const testServer = tool("test_mcp_server", register);
+		const tested = await testServer({ id: "m1" });
+		assert.ok(!tested.includes("CANARY"), tested);
+		assert.ok(tested.includes(`https://${MASK}@example.invalid/v1`), tested);
+	});
+});
+
+describe("S6-5: x-portkey-config as a comma-joined header", () => {
+	it("masks a config id joined to an inline config", () => {
+		for (const value of [
+			'pc-demo, {"api_key":"PROVIDER_CANARY"}',
+			'pc-demo,[{"api_key":"PROVIDER_CANARY"}]',
+			'pc-a, pc-b,\n{"override_params":{"api_key":"PROVIDER_CANARY"}}',
+		]) {
+			const out = redactCredentialHeaders({ "x-portkey-config": value }) as {
+				"x-portkey-config": string;
+			};
+			assert.equal(out["x-portkey-config"], MASK, value);
+		}
+	});
+
+	it("masks it inside a log header map", () => {
+		const out = redactLogHeaders({
+			request: {
+				headers: {
+					"X-Portkey-Config": 'pc-demo, {"api_key":"PROVIDER_CANARY"}',
+				},
+			},
+		}) as { request: { headers: Record<string, string> } };
+		assert.equal(out.request.headers["X-Portkey-Config"], MASK);
+	});
+
+	it("leaves plain config ids, lists of ids and a lone inline config readable", () => {
+		for (const value of ["pc-demo", "pc-a, pc-b", "pc-a,pc-b,pc-c"]) {
+			assert.deepEqual(redactCredentialHeaders({ "x-portkey-config": value }), {
+				"x-portkey-config": value,
+			});
+		}
+		assert.deepEqual(
+			redactCredentialHeaders({
+				"x-portkey-config": '{"retry":{"attempts":3}}',
+			}),
+			{ "x-portkey-config": '{"retry":{"attempts":3}}' },
+		);
+	});
+});
+
+describe("S6-6: duplicate JSON members", () => {
+	it("does not return a header string whose dropped member held a credential", () => {
+		const raw =
+			'{"Authorization":"Bearer CANARY","Authorization":"[REDACTED]"}';
+		const out = redactCredentialHeaders(raw) as string;
+		assert.ok(!out.includes("CANARY"), out);
+		assert.deepEqual(JSON.parse(out), { Authorization: MASK });
+	});
+
+	it("covers the audit and log header paths", () => {
+		const raw = '{"x-api-key":"CANARY","x-api-key":"[REDACTED]"}';
+		assert.ok(
+			!String(redactCredentialHeaders(raw)).includes("CANARY"),
+			"redactCredentialHeaders",
+		);
+		const audit = redactCredentialHeaders(`[${raw}]`);
+		assert.ok(!String(audit).includes("CANARY"), String(audit));
+		const log = redactLogHeaders({ headers: raw }) as { headers: string };
+		assert.ok(!log.headers.includes("CANARY"), log.headers);
+	});
+
+	it("covers an inline x-portkey-config with a repeated member", () => {
+		const raw = '{"api_key":"PROVIDER_CANARY","api_key":"[REDACTED]"}';
+		const out = redactCredentialHeaders({ "x-portkey-config": raw }) as {
+			"x-portkey-config": string;
+		};
+		assert.ok(
+			!out["x-portkey-config"].includes("PROVIDER_CANARY"),
+			out["x-portkey-config"],
+		);
+	});
+
+	it("catches a repeated member in a nested object and under an escaped name", () => {
+		const nested =
+			'{"outer":{"authorization":"CANARY","authorization":"[REDACTED]"}}';
+		assert.ok(
+			!String(redactCredentialHeaders(nested)).includes("CANARY"),
+			"nested",
+		);
+		const escaped = '{"Authoriza\\u0074ion":"CANARY","Authorization":"x"}';
+		assert.ok(
+			!String(redactCredentialHeaders(escaped)).includes("CANARY"),
+			"escaped",
+		);
+	});
+
+	it("keeps the original text, spacing included, when nothing repeats", () => {
+		const spaced =
+			'{ "Content-Type": "application/json",\n  "x": [1, {"a": 1}] }';
+		assert.equal(redactCredentialHeaders(spaced), spaced);
+		const sameNameElsewhere = '{"a":{"k":1},"b":{"k":2},"c":[{"k":3},{"k":4}]}';
+		assert.equal(redactCredentialHeaders(sameNameElsewhere), sameNameElsewhere);
+		const withBraces = '{"a":"{\\"k\\":1,\\"k\\":2}"}';
+		assert.equal(redactCredentialHeaders(withBraces), withBraces);
+	});
+});
+
+describe("S6-7: URLSearchParams spelling of a key", () => {
+	const keys = [
+		"sk~live-CANARY-0123456789",
+		"sk live CANARY 0123456789",
+		"sk!live'(CANARY)*0123456789",
+		"a b",
+	];
+
+	for (const key of keys) {
+		it(`scrubs the form-encoded echo of ${JSON.stringify(key)}`, () => {
+			const echoed = new URLSearchParams({ k: key }).toString();
+			assert.equal(
+				redactStringValues(`?${echoed}&x=1`, [key]),
+				`?k=${MASK}&x=1`,
+			);
+			const lowered = echoed.replace(/%[0-9A-F]{2}/g, (hex) =>
+				hex.toLowerCase(),
+			);
+			assert.equal(redactStringValues(`?${lowered}`, [key]), `?k=${MASK}`);
+		});
+	}
+
+	it("scrubs a tilde key echoed through a URL query", () => {
+		const key = "portkey~key~0123456789";
+		const url = `https://h.invalid/?${new URLSearchParams({ k: key }).toString()}`;
+		assert.ok(url.includes("%7E"), url);
+		assert.ok(!redactStringValues(url, [key]).includes("%7E"));
+	});
+});
+
+describe("S6-8: previews cut after the scrub", () => {
+	const OPERATOR_KEY = "operator-key-sr6-0123456789abcdef";
+
+	async function callTool(
+		name: string,
+		args: Record<string, unknown>,
+		domain: "prompts" | "partials",
+	): Promise<string> {
+		process.env.PORTKEY_API_KEY = OPERATOR_KEY;
+		delete process.env.PORTKEY_BASE_URL;
+		const { server } = createMcpServer({ toolDomains: [domain] });
+		const client = new Client({ name: "sr6-test", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		try {
+			await server.connect(serverTransport);
+			await client.connect(clientTransport);
+			const result = (await client.callTool({ name, arguments: args })) as {
+				content: Array<{ text: string }>;
+			};
+			return result.content.map((block) => block.text).join("\n");
+		} finally {
+			await Promise.allSettled([client.close(), server.close()]);
+		}
+	}
+
+	// 195 characters of filler, then the key, so a 200 character cut keeps the
+	// first five characters of it.
+	const straddling = `${"x".repeat(195)}${OPERATOR_KEY}${"y".repeat(50)}`;
+
+	it("scrubs the template before list_prompt_versions cuts the preview", async () => {
+		upstream = {
+			object: "list",
+			total: 1,
+			data: [
+				{
+					id: "v1",
+					prompt_id: "p1",
+					prompt_version: 1,
+					prompt_description: "d",
+					prompt_template: straddling,
+					status: "active",
+					label_id: null,
+					created_at: "2026-01-01T00:00:00Z",
+				},
+			],
+		};
+		const text = await callTool(
+			"list_prompt_versions",
+			{ prompt_id: "p1" },
+			"prompts",
+		);
+		// The marker straddles the cut now, which is the point: no key fragment.
+		assert.ok(!text.includes("operator"), text);
+		assert.ok(text.includes("[REDA"), text);
+	});
+
+	it("scrubs the string before list_partial_versions cuts the preview", async () => {
+		upstream = {
+			object: "list",
+			total: 1,
+			data: [
+				{
+					prompt_partial_id: "pp1",
+					prompt_partial_version_id: "ppv1",
+					slug: "s",
+					version: 1,
+					description: "d",
+					prompt_version_status: "active",
+					created_at: "2026-01-01T00:00:00Z",
+					string: straddling,
+				},
+			],
+		};
+		const text = await callTool(
+			"list_partial_versions",
+			{ prompt_partial_id: "pp1" },
+			"partials",
+		);
+		assert.ok(!text.includes("operator"), text);
+		assert.ok(text.includes("[REDA"), text);
+	});
+});
+
+describe("S6-12: audit request_body", () => {
+	const record = (overrides: Record<string, unknown>) => ({
+		total: 1,
+		records: [
+			{
+				timestamp: "2026-01-01T00:00:00Z",
+				method: "POST",
+				uri: "/v1/integrations",
+				resource_type: "integration",
+				...overrides,
+			},
+		],
+	});
+	const listAudit = tool("list_audit_logs", (server) =>
+		registerAuditTools(server, {
+			audit: new AuditService("test-key", BASE_URL),
+		} as never),
+	);
+	const params = {
+		start_time: "2026-01-01T00:00:00Z",
+		end_time: "2026-01-02T00:00:00Z",
+		organisation_id: "org",
+	};
+
+	it("masks the write-only provider key in a create_integration body", async () => {
+		upstream = record({
+			request_body:
+				'{"name":"n","slug":"s","ai_provider_id":"openai","key":"PROVIDER_CANARY"}',
+		});
+		const text = await listAudit(params);
+		assert.ok(!text.includes("PROVIDER_CANARY"), text);
+		const body = JSON.parse(
+			JSON.parse(text).audit_logs[0].request_body as string,
+		);
+		assert.deepEqual(body, {
+			name: "n",
+			slug: "s",
+			ai_provider_id: "openai",
+			key: MASK,
+		});
+	});
+
+	it("masks credential-named fields on any path, and key on provider and virtual key writes", async () => {
+		upstream = record({
+			uri: "/v1/providers",
+			resource_type: "provider",
+			request_body:
+				'{"name":"n","key":"PROVIDER_CANARY","configurations":{"api_key":"CANARY2"},"note":"keep"}',
+		});
+		const text = await listAudit(params);
+		assert.ok(!text.includes("PROVIDER_CANARY"), text);
+		assert.ok(!text.includes("CANARY2"), text);
+		assert.ok(text.includes("keep"), text);
+
+		upstream = record({
+			uri: "/v1/virtual-keys",
+			resource_type: "virtual_key",
+			request_body: '{"key":"PROVIDER_CANARY"}',
+		});
+		assert.ok(!(await listAudit(params)).includes("PROVIDER_CANARY"));
+
+		upstream = record({
+			uri: "/v1/workspaces",
+			resource_type: "workspace",
+			request_body:
+				'{"name":"n","password":"CANARY3","key":"not-a-credential"}',
+		});
+		const other = await listAudit(params);
+		assert.ok(!other.includes("CANARY3"), other);
+		assert.ok(other.includes("not-a-credential"), other);
+	});
+
+	it("masks a body that is not valid JSON on a credential-writing path", async () => {
+		upstream = record({ request_body: '{"key":"PROVIDER_CANARY"' });
+		const text = await listAudit(params);
+		assert.ok(!text.includes("PROVIDER_CANARY"), text);
+		assert.equal(JSON.parse(text).audit_logs[0].request_body, MASK);
+	});
+
+	it("leaves a harmless body exactly as it was", async () => {
+		const body = '{ "name": "n",\n "tags": ["a"] }';
+		upstream = record({
+			uri: "/v1/workspaces",
+			resource_type: "workspace",
+			request_body: body,
+		});
+		const text = await listAudit(params);
+		assert.equal(JSON.parse(text).audit_logs[0].request_body, body);
+		assert.equal(
+			redactAuditRequestBody("plain text", "/v1/workspaces", "workspace"),
+			"plain text",
+		);
+	});
+
+	it("does not return the first of a repeated member", () => {
+		const out = redactAuditRequestBody(
+			'{"key":"PROVIDER_CANARY","key":"[REDACTED]"}',
+			"/v1/integrations",
+			"integration",
+		);
+		assert.ok(!String(out).includes("PROVIDER_CANARY"), String(out));
+	});
+
+	it("handles an empty, missing and already-parsed body", () => {
+		assert.equal(
+			redactAuditRequestBody(undefined, "/v1/integrations", ""),
+			undefined,
+		);
+		assert.equal(redactAuditRequestBody("", "/v1/integrations", ""), "");
+		assert.deepEqual(
+			redactAuditRequestBody(
+				{ key: "PROVIDER_CANARY", name: "n" },
+				"/v1/providers",
+				undefined,
+			),
+			{ key: MASK, name: "n" },
+		);
+	});
+});

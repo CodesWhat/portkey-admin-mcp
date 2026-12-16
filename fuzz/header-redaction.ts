@@ -573,6 +573,22 @@ class Builder {
 	 * valid JSON with nothing to mask. It comes back exactly as it was.
 	 */
 	opaqueConfig(): string {
+		return this.unjoined(this.opaqueConfigCandidate());
+	}
+
+	/**
+	 * A `{` or `[` after a comma reads as a config id joined to an inline config
+	 * (`pc-demo, {"api_key":...}`), which is masked whole, so a value left
+	 * readable can't hold one.
+	 */
+	private unjoined(value: string): string {
+		const comma = value.indexOf(",");
+		return comma !== -1 && /[{[]/.test(value.slice(comma))
+			? "pc-joined"
+			: value;
+	}
+
+	private opaqueConfigCandidate(): string {
 		switch (this.int(0, 6)) {
 			case 0:
 				return `pc-${this.text(8)}`;
@@ -630,7 +646,7 @@ class Builder {
 			case "configId": {
 				const name = this.spell(CONFIG_NAME);
 				for (let i = 0; i < count; i++) {
-					const id = `pc-${this.text(8)}`;
+					const id = this.unjoined(`pc-${this.text(8)}`);
 					values.push(id);
 					expected.push(id);
 				}

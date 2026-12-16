@@ -20,6 +20,7 @@ import { Logger } from "../lib/logger.js";
 import {
 	redactResultValues,
 	redactStringValues,
+	withActiveRedactValues,
 } from "../lib/redact-values.js";
 import { isRecord } from "../lib/type-guards.js";
 import { guardValidationErrors } from "../lib/validation-errors.js";
@@ -1007,7 +1008,11 @@ function wrapToolCallback(
 			return enforceToolResultLimit(
 				toolName,
 				redactResultValues(
-					normalizeToolResult((await callback(...args)) as CallToolResult),
+					normalizeToolResult(
+						(await withActiveRedactValues(redactValues, () =>
+							callback(...args),
+						)) as CallToolResult,
+					),
 					redactValues,
 				),
 				args[0],

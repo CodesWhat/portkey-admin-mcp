@@ -285,7 +285,7 @@ class Planter {
 
 // What ends a URL authority: whitespace other than the tab, LF and CR the URL
 // parser strips, and the characters that start a path, query or fragment.
-const AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"']/;
+const AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"]/;
 const AFTER_SCHEME_COLON = /:[/\\\t\n\r]*$/;
 
 // True when `out` is `orig` with each URL's userinfo, and only that, swapped

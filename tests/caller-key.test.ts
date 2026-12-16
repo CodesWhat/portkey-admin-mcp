@@ -61,7 +61,7 @@ const MANAGED_ENV_KEYS = [
 	"RATE_LIMIT_ENABLED",
 ] as const;
 
-type UpstreamMode = "ok" | "echo-401" | "echo-200";
+type UpstreamMode = "ok" | "echo-401" | "echo-200" | "echo-operator";
 
 interface UpstreamCall {
 	path: string;
@@ -107,8 +107,14 @@ async function startUpstream(): Promise<Upstream> {
 					);
 					return;
 				}
+				// echo-operator plays an upstream record that carries the operator's
+				// key even though the request used a caller's key.
 				const name =
-					state.mode === "echo-200" ? `ws-${key}` : `ws-${label(key)}`;
+					state.mode === "echo-200"
+						? `ws-${key}`
+						: state.mode === "echo-operator"
+							? `ws-${ENV_KEY}`
+							: `ws-${label(key)}`;
 				res.writeHead(200, { "content-type": "application/json" });
 				res.end(
 					JSON.stringify({
@@ -552,6 +558,26 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 					assert.ok(
 						!rejected.text.includes(ENV_KEY),
 						"the error leaked the key",
+					);
+				},
+			);
+		});
+
+		it("scrubs the operator key from a caller-key result when an upstream record carries it", async () => {
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					upstream.mode = "echo-operator";
+					const reply = await callTool({ callerKey: "caller-only-key-0009" });
+					assert.equal(reply.status, 200, reply.text);
+					assert.deepEqual(
+						upstream.calls.map((call) => call.key),
+						["caller-only-key-0009"],
+					);
+					assert.match(resultText(reply), /ws-\[REDACTED\]/);
+					assert.ok(
+						!reply.text.includes(ENV_KEY),
+						"the result leaked the operator key to a caller",
 					);
 				},
 			);
