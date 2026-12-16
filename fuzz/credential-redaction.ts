@@ -7,6 +7,7 @@ import {
 	redactCredentials,
 } from "../src/lib/credential-redaction.js";
 import { diffJson } from "../src/lib/json-diff.js";
+import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 
 // Coverage-guided fuzz target for src/lib/credential-redaction.ts
 // (redactCredentials, isRedactedKey and diffRedacted). The fuzz input builds a
@@ -18,7 +19,9 @@ import { diffJson } from "../src/lib/json-diff.js";
 //
 // Invariants:
 //   - No planted secret survives JSON.stringify of redactCredentials output,
-//     and none appears in the diffRedacted output for a before/after pair.
+//     and none appears in the diffRedacted output for a before/after pair. No
+//     8-character window of a secret survives either, unless the document
+//     holds it outside the secrets. Each secret ends in 12 random characters.
 //   - The username and password planted in a URL under a URL-named key (any
 //     run of slashes or backslashes after a special scheme's colon) don't
 //     survive either.
@@ -32,8 +35,11 @@ import { diffJson } from "../src/lib/json-diff.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-const BEFORE_MARKER = /S3C-B\d+-E/g;
-const AFTER_MARKER = /S3C-A\d+-E/g;
+const RUN_ALPHABET =
+	"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const RUN_LENGTH = 12;
+const BEFORE_MARKER = /S3C-B\d+-[A-Za-z0-9]{12}-E/g;
+const AFTER_MARKER = /S3C-A\d+-[A-Za-z0-9]{12}-E/g;
 
 // Words whose normalised key (lower-cased, separators removed) the module
 // matches by substring, so any prefix, suffix, case or separator works.
@@ -113,7 +119,19 @@ class Planter {
 
 	private secret(): string {
 		this.counter += 1;
-		return `S3C-B${this.counter}-E`;
+		return `S3C-B${this.counter}-${this.randomRun()}-E`;
+	}
+
+	// 12 random alphanumeric characters, so no 8-character window of a secret
+	// is a fixed string the surrounding text could hold.
+	private randomRun(): string {
+		let out = "";
+		for (let i = 0; i < RUN_LENGTH; i++) {
+			out += RUN_ALPHABET.charAt(
+				this.input.consumeIntegralInRange(0, RUN_ALPHABET.length - 1),
+			);
+		}
+		return out;
 	}
 
 	private pick<T>(items: readonly T[]): T {
@@ -228,8 +246,8 @@ class Planter {
 	// scheme needs its `//`.
 	private urlWithUserinfo(): string {
 		const id = this.userinfo.length;
-		const user = `UINFO-U${id}-E`;
-		const pass = `UINFO-P${id}-E`;
+		const user = `UINFO-U${id}-${this.randomRun()}-E`;
+		const pass = `UINFO-P${id}-${this.randomRun()}-E`;
 		this.userinfo.push(user, pass);
 		const [scheme, slashes] = this.input.consumeBoolean()
 			? [this.pick(SPECIAL_SCHEMES), this.pick(SLASH_RUNS)]
@@ -342,9 +360,18 @@ function assertShape(out: unknown, orig: unknown): void {
 	}
 }
 
-function assertNoSecrets(text: string, secrets: readonly string[], at: string) {
+// `original` is the text the output came from and `planted` every secret in
+// it, so a window the document already held outside the secrets is no leak.
+function assertNoSecrets(
+	text: string,
+	secrets: readonly string[],
+	at: string,
+	original: string,
+	planted: readonly string[],
+) {
+	const context = withoutSecrets(original, planted);
 	for (const secret of secrets) {
-		assert.ok(!text.includes(secret), `${secret} survived in ${at}: ${text}`);
+		assertNoSecretWindow(text, secret, context, at);
 	}
 }
 
@@ -365,8 +392,21 @@ export function fuzz(data: Buffer): void {
 	const beforeSecrets = beforeText.match(BEFORE_MARKER) ?? [];
 	const out = redactCredentials(before);
 	assert.equal(JSON.stringify(before), beforeText, "input was mutated");
-	assertNoSecrets(JSON.stringify(out), beforeSecrets, "redactCredentials");
-	assertNoSecrets(JSON.stringify(out), planter.userinfo, "URL userinfo");
+	const beforePlanted = [...beforeSecrets, ...planter.userinfo];
+	assertNoSecrets(
+		JSON.stringify(out),
+		beforeSecrets,
+		"redactCredentials",
+		beforeText,
+		beforePlanted,
+	);
+	assertNoSecrets(
+		JSON.stringify(out),
+		planter.userinfo,
+		"URL userinfo",
+		beforeText,
+		beforePlanted,
+	);
 	assert.deepStrictEqual(redactCredentials(out), out, "not idempotent");
 	assertShape(out, JSON.parse(beforeText));
 
@@ -382,10 +422,13 @@ export function fuzz(data: Buffer): void {
 	}
 	const afterSecrets = JSON.stringify(after).match(AFTER_MARKER) ?? [];
 	const changes = diffRedacted(before, after);
+	const diffPlanted = [...beforeSecrets, ...afterSecrets, ...planter.userinfo];
 	assertNoSecrets(
 		JSON.stringify(changes),
-		[...beforeSecrets, ...afterSecrets, ...planter.userinfo],
+		diffPlanted,
 		"diffRedacted",
+		`${beforeText}\n${JSON.stringify(after)}`,
+		diffPlanted,
 	);
 	const plain = diffJson(before, after);
 	assert.equal(changes.length, plain.length, "diffRedacted changed the diff");

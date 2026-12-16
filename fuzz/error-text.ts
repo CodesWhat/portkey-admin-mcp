@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { FuzzedDataProvider } from "@jazzer.js/core";
 import { redactErrorText } from "../src/lib/error-text-redaction.js";
+import { assertNoSecretWindows } from "./lib/secret-windows.js";
 
 // Coverage-guided fuzz target for src/lib/error-text-redaction.ts
 // (redactErrorText). The fuzz input plants a random credential-like secret,
@@ -11,7 +12,8 @@ import { redactErrorText } from "../src/lib/error-text-redaction.js";
 // text sits inside random surrounding text.
 //
 // Invariants:
-//   - The planted secret never survives, in any form.
+//   - No planted secret survives, in any form, and no 8-character window of
+//     one does either (a window the surrounding text already holds is skipped).
 //   - The output is never longer than the input plus 10 characters for each
 //     `:`, `=` and `@` and each `bearer` in it. Each mask replaces a match
 //     that holds one of those, and adds at most the marker's length.
@@ -145,9 +147,15 @@ export function fuzz(data: Buffer): void {
 	const before = text(input, PLAIN, 60);
 	const after = text(input, PLAIN, 60);
 	const middle = input.consumeBoolean() ? ` ${text(input, PLAIN, 30)} ` : " ";
-	const second = input.consumeBoolean() ? planted(input, secret(input)) : "";
+	const secondValue = input.consumeBoolean() ? secret(input) : "";
+	const second = secondValue ? planted(input, secondValue) : "";
 	const source = `${before} ${planted(input, value)}${middle}${second} ${after}`;
 	const out = redactErrorText(source);
-	assert.ok(!out.includes(value), `secret survived: ${JSON.stringify(out)}`);
+	assertNoSecretWindows(
+		out,
+		[value, secondValue].filter((s) => s !== ""),
+		source,
+		"error text",
+	);
 	assertBounded(source, out);
 }

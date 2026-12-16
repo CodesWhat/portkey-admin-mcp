@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { FuzzedDataProvider } from "@jazzer.js/core";
 import { redactAuditRequestBody } from "../src/lib/credential-redaction.js";
+import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 
 // Coverage-guided fuzz target for redactAuditRequestBody in
 // src/lib/credential-redaction.ts, and through it hasDuplicateJsonMembers,
@@ -314,16 +315,26 @@ function parses(text: string): { ok: true; value: unknown } | { ok: false } {
 	}
 }
 
+// `original` is the body that went in. A window it holds outside the secrets
+// under check doesn't count as a leak. That includes the text of a secret that
+// is allowed to survive (a bare `key` off a write route), which can share a
+// window with a checked one when the input is degenerate.
 function assertSecretsGone(
 	out: string,
 	secrets: readonly string[],
 	at: string,
+	original: string,
 ): void {
 	const reparsed = parses(out);
 	const flat = reparsed.ok ? JSON.stringify(reparsed.value) : "";
+	// The raw body can spell a string with escapes that the output decodes, so
+	// the parsed body counts as context too.
+	const parsedIn = parses(original);
+	const flatIn = parsedIn.ok ? JSON.stringify(parsedIn.value) : "";
+	const context = `${withoutSecrets(original, secrets)}\n${withoutSecrets(flatIn, secrets)}`;
 	for (const secret of secrets) {
-		assert.ok(!out.includes(secret), `${secret} survived in ${at}: ${out}`);
-		assert.ok(!flat.includes(secret), `${secret} survived parsed in ${at}`);
+		assertNoSecretWindow(out, secret, context, at);
+		assertNoSecretWindow(flat, secret, context, `${at} (parsed)`);
 	}
 }
 
@@ -361,8 +372,8 @@ export function fuzz(data: Buffer): void {
 		if (!parsed.ok) {
 			assert.equal(out, write ? "[REDACTED]" : raw);
 		} else if (typeof out === "string") {
-			assertSecretsGone(out, builder.credentialSecrets, "cut body");
-			if (write) assertSecretsGone(out, builder.keySecrets, "cut body");
+			assertSecretsGone(out, builder.credentialSecrets, "cut body", raw);
+			if (write) assertSecretsGone(out, builder.keySecrets, "cut body", raw);
 		}
 		return;
 	}
@@ -370,8 +381,10 @@ export function fuzz(data: Buffer): void {
 	const out = redactAuditRequestBody(text, uri, resourceType);
 	assert.equal(typeof out, "string", "a JSON body came back as a non-string");
 	const outText = out as string;
-	assertSecretsGone(outText, builder.credentialSecrets, "audit body");
-	if (write) assertSecretsGone(outText, builder.keySecrets, "audit body");
+	assertSecretsGone(outText, builder.credentialSecrets, "audit body", text);
+	if (write) {
+		assertSecretsGone(outText, builder.keySecrets, "audit body", text);
+	}
 
 	const parsedIn = parses(text);
 	assert.ok(parsedIn.ok, `builder wrote invalid JSON: ${text}`);
