@@ -100,6 +100,11 @@ export function takeListItems(
 	return replaceListItems(payload, list, list.items.slice(0, count));
 }
 
+/** The size of each prefix of a list, and how many items it tabulated. */
+export type PrefixTextSizer = ((count: number) => number) & {
+	readonly measured: number;
+};
+
 /**
  * Bytes a text block of `JSON.stringify(render(prefix))` takes on the wire for
  * each count of leading items, counted the way the result cap counts a text
@@ -114,13 +119,20 @@ export function takeListItems(
  * JSON.stringify, which leaves no lone surrogate or raw control character for
  * the escaping to treat differently across a boundary.
  *
+ * `maxBytes` is the cap the caller compares sizes against. The running totals
+ * stop at the first count over it, since a longer prefix is never smaller and
+ * can't fit, so a huge list of tiny items costs a table the size of the cap and
+ * not of the list. A count past that point reads as Infinity. `measured` is
+ * how many items got a table entry.
+ *
  * Returns undefined when the text around the list can't be found exactly once,
  * and the caller measures candidates one by one.
  */
 export function prefixTextSizer(
 	items: readonly unknown[],
 	render: (list: unknown) => unknown,
-): ((count: number) => number) | undefined {
+	maxBytes: number = Number.POSITIVE_INFINITY,
+): PrefixTextSizer | undefined {
 	const marker = `__list_prefix_${Math.random().toString(36).slice(2)}__`;
 	const whole = JSON.stringify(render(marker));
 	if (typeof whole !== "string") return undefined;
@@ -137,22 +149,31 @@ export function prefixTextSizer(
 		rawBase += Buffer.byteLength(piece);
 		escapedBase += Buffer.byteLength(JSON.stringify(piece)) - 2;
 	}
-	// Running totals including each item's trailing comma, which is one byte
-	// either way. The last item's comma is taken back off below.
-	const raw = new Float64Array(items.length + 1);
-	const escaped = new Float64Array(items.length + 1);
+	// Running totals of raw and escaped bytes together, including each item's
+	// trailing comma, which is one byte either way. The last item's comma is
+	// taken back off below. The table stops at the first count whose size is
+	// over `maxBytes`: a longer prefix is never smaller, so nothing past it can
+	// fit and the search never asks for it.
+	const totals: number[] = [0];
+	let running = 0;
 	for (let index = 0; index < items.length; index += 1) {
 		const text = JSON.stringify(items[index]) ?? "null";
-		raw[index + 1] = (raw[index] as number) + Buffer.byteLength(text) + 1;
-		escaped[index + 1] =
-			(escaped[index] as number) +
+		running +=
+			Buffer.byteLength(text) +
 			(Buffer.byteLength(JSON.stringify(text)) - 2) +
-			1;
+			2;
+		totals.push(running);
+		if (rawBase + escapedBase + running - 2 > maxBytes) break;
 	}
-	return (count) =>
-		rawBase +
-		escapedBase +
-		(count > 0 ? (raw[count] as number) + (escaped[count] as number) - 2 : 0);
+	// A count past the table is over the cap, so it reads as infinitely large.
+	const sizer = (count: number): number => {
+		if (count <= 0) return rawBase + escapedBase;
+		const total = totals[count];
+		return total === undefined
+			? Number.POSITIVE_INFINITY
+			: rawBase + escapedBase + total - 2;
+	};
+	return Object.assign(sizer, { measured: totals.length - 1 });
 }
 
 /** Paging arguments for a follow-up call. */

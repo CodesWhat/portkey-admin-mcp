@@ -245,7 +245,28 @@ function safeStringify(value: unknown): string | undefined {
 // between the `//` and the last `@` before the first `/`, `?`, `#`, whitespace,
 // quote or angle bracket. An `@` in a path or query, and a bare `user@host`
 // with no scheme, don't match.
-const URL_AUTHORITY_END = /[\s/?#<>"']/;
+//
+// The WHATWG URL parser skips any run of `/` and `\` after the colon of a
+// special scheme, so `https:///u:p@h`, `https:////u:p@h`, `http:\\u:p@h` and
+// even `http:u:p@h` all carry userinfo. For those schemes the authority starts
+// after that whole run. Any other scheme needs its `//`, with nothing skipped:
+// `file:///home/a@b` is a path, not userinfo.
+//
+// The parser also strips ASCII tab, LF and CR from anywhere in its input, so
+// `https:/\t/u:p@h`, `ht\ttps:u:p@h` and `https://u:p\t@h` read as plain URLs.
+// Those three never end an authority, sit inside a scheme, and join the slash
+// run.
+const URL_AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"']/;
+const URL_STRIPPED_CHAR = /[\t\n\r]/;
+const URL_STRIPPED_CHARS = /[\t\n\r]/g;
+const SLASH_RUN_CHAR = /[/\\\t\n\r]/;
+const SPECIAL_SCHEMES: ReadonlySet<string> = new Set([
+	"http",
+	"https",
+	"ws",
+	"wss",
+	"ftp",
+]);
 const SCHEME_CHAR = /[a-z\d+.-]/i;
 const SCHEME_START = /[a-z]/i;
 // The longest scheme the walk back from `://` will look at.
@@ -263,36 +284,64 @@ function maskUrlUserinfo(value: string): string {
 	let out = "";
 	let copied = 0;
 	let from = 0;
+	// The text from some earlier authority start up to here holds no `@`, so a
+	// later colon whose authority starts inside it has nothing to find. Without
+	// this, `http:http:http:...` would rescan the whole tail at every colon.
+	let noAtThrough = -1;
 	for (;;) {
-		const sep = value.indexOf("://", from);
-		if (sep === -1) break;
-		from = sep + 3;
+		const colon = value.indexOf(":", from);
+		if (colon === -1) break;
+		from = colon + 1;
 		// Walk back over at most MAX_SCHEME_LENGTH scheme characters to the
 		// earliest letter, which starts the longest valid scheme. A digit glued
 		// in front of it (`2https://`) is not part of the scheme. The walk is
 		// bounded, so the whole scan stays linear.
-		let start = sep;
-		while (
-			sep - start < MAX_SCHEME_LENGTH &&
-			start > copied &&
-			SCHEME_CHAR.test(value.charAt(start - 1))
-		) {
+		// A tab, LF or CR the URL parser would strip is walked over without
+		// counting toward the limit (`ht\ttps` reads as `https`). The walk still
+		// stops at the first character that is neither, so the walks of two
+		// colons never overlap.
+		let start = colon;
+		let letters = 0;
+		while (start > copied) {
+			const ch = value.charAt(start - 1);
+			if (!URL_STRIPPED_CHAR.test(ch)) {
+				if (letters >= MAX_SCHEME_LENGTH || !SCHEME_CHAR.test(ch)) break;
+				letters++;
+			}
 			start--;
 		}
-		while (start < sep && !SCHEME_START.test(value.charAt(start))) start++;
-		if (start === sep) continue;
-		let end = from;
+		while (start < colon && !SCHEME_START.test(value.charAt(start))) start++;
+		if (start === colon) continue;
+		let authority = from;
+		const scheme = value.slice(start, colon).replace(URL_STRIPPED_CHARS, "");
+		if (SPECIAL_SCHEMES.has(scheme.toLowerCase())) {
+			while (
+				authority < value.length &&
+				SLASH_RUN_CHAR.test(value.charAt(authority))
+			) {
+				authority++;
+			}
+		} else if (value.startsWith("//", from)) {
+			authority = from + 2;
+		} else {
+			continue;
+		}
+		if (authority <= noAtThrough) continue;
+		let end = authority;
 		while (end < value.length && !URL_AUTHORITY_END.test(value.charAt(end))) {
 			end++;
 		}
-		const at = value.slice(from, end).lastIndexOf("@");
-		if (at === -1) continue;
-		out += `${value.slice(copied, from)}${REDACTED}@`;
-		copied = from + at + 1;
+		const at = value.slice(authority, end).lastIndexOf("@");
+		if (at === -1) {
+			noAtThrough = end;
+			continue;
+		}
+		out += `${value.slice(copied, authority)}${REDACTED}@`;
+		copied = authority + at + 1;
 		// Resume right after the masked `@`, not at `end`: a `,` or `;` doesn't end
 		// the authority, so a second URL can start inside this run
-		// (`http://a:b@c,http://d:e@f`). The run holds no `/`, so the next `://` is
-		// at or past its end and no character is scanned twice.
+		// (`http://a:b@c,http://d:e@f`). Colons before `copied` sit in the masked
+		// userinfo, so the scan moves on and no character is scanned twice.
 		from = copied;
 	}
 	return copied === 0 ? value : out + value.slice(copied);
