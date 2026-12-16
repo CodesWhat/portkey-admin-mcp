@@ -12,7 +12,8 @@ import {
 	redactCredentials,
 	redactLogHeaders,
 } from "../src/lib/credential-redaction.js";
-import { createMcpServer } from "../src/lib/mcp-server.js";
+import { redactErrorText } from "../src/lib/error-text-redaction.js";
+import { createMcpServer, resolveRedactValues } from "../src/lib/mcp-server.js";
 import { redactStringValues } from "../src/lib/redact-values.js";
 import { AuditService } from "../src/services/audit.service.js";
 import { LoggingService } from "../src/services/logging.service.js";
@@ -537,5 +538,205 @@ describe("S6-12: audit request_body", () => {
 			),
 			{ key: MASK, name: "n" },
 		);
+	});
+});
+
+// MT43 equivalent mutants (stryker, error-text-redaction.ts), none killable.
+// Each was patched into a /tmp copy and probed against the original over a
+// generated corpus of strings with every output compared.
+//   37:6 ConditionalExpression -> true, and 37:6 Regex -> /[^:=]/. Both only
+//     change when NAME_VALUE runs, and NAME_VALUE needs a `:` or `=` plus a name
+//     character, so a text it can't match in is untouched either way.
+//   51:6 and 51:31 MethodExpression -> endsWith. A matched value is a quoted
+//     string, which starts and ends with its quote, or a bare run that holds no
+//     quote at all, so startsWith and endsWith agree on every value.
+//   58:6 ConditionalExpression -> true and 61:6 ConditionalExpression -> true.
+//     The BEARER_VALUE and URL_USERINFO replaces need "bearer" or "@" in the
+//     text to match, so skipping the guard only costs a scan.
+//   61:22 StringLiteral -> "". `includes("")` is always true, the same as 61:6.
+describe("MT43 redactErrorText", () => {
+	it("masks a single-quoted value whole", () => {
+		assert.equal(
+			redactErrorText("api_key='top secret value' next"),
+			"api_key='[REDACTED]' next",
+		);
+	});
+
+	it("masks a credential scheme followed by more than one space", () => {
+		assert.equal(
+			redactErrorText("authorization: Bearer  tok123456789 end"),
+			"authorization: [REDACTED] end",
+		);
+		assert.equal(
+			redactErrorText("got Bearer  abcdefghij1234 back"),
+			"got Bearer [REDACTED] back",
+		);
+	});
+
+	it("masks the userinfo of a URL", () => {
+		assert.equal(
+			redactErrorText("failed https://user:pw@host/x"),
+			"failed https://[REDACTED]@host/x",
+		);
+		assert.equal(redactErrorText("ftp://a@b"), "ftp://[REDACTED]@b");
+	});
+
+	it("reads a name that ends in a separator", () => {
+		assert.equal(redactErrorText("monkey-=abcdef12"), "monkey-=[REDACTED]");
+	});
+
+	it("leaves a headers name alone and judges a key name by its end", () => {
+		assert.equal(redactErrorText("headers=abc"), "headers=abc");
+		assert.equal(redactErrorText("custom_headers=abc"), "custom_headers=abc");
+		assert.equal(redactErrorText("customHeaders: abc"), "customHeaders: abc");
+		assert.equal(redactErrorText("monkey=abc"), "monkey=[REDACTED]");
+		assert.equal(redactErrorText("keyboard=abc"), "keyboard=abc");
+	});
+});
+
+// MT43 equivalent mutants (stryker, credential-redaction.ts at 3552ce5), none
+// killable. Each was patched into a /tmp copy and probed against the original.
+//   94:24 StringLiteral -> "". `includes("")` is always true, so isTokenCredential
+//     runs for every key. It was only skipped as an optimisation, and a key with
+//     no "token" in it never matches.
+//   568:48 ArrayDeclaration, 570:15 BooleanLiteral -> true, 571:22 EqualityOperator
+//     -> `<=`, 575:11 ConditionalExpression -> true and EqualityOperator -> `<=`,
+//     581:35 StringLiteral -> "", 594:13 and 597:13 BooleanLiteral -> true, and
+//     599:13 ConditionalExpression -> true, all in hasDuplicateJsonMembers. The
+//     text already parsed, so a string's closing quote is always found, and
+//     `charAt(length)` is the empty string, which no branch reads. `atName` is
+//     only read when the innermost container is an object, and every route into
+//     one (`{`, `,` in an object, a name) sets it first. Parsing a name with no
+//     backslash gives the same string as slicing the quotes off.
+//   639:6 and 894:6 ConditionalExpression -> false. A JSON string, number or
+//     literal goes through redactCredentials unchanged, and an unmasked copy that
+//     serialises the same vouches for the text, so the text comes back either way.
+//   645:6, 646:6, 896:6 and 899:6 ConditionalExpression -> false. The redacted
+//     copy is capped in depth, so it always serialises, and when it equals the
+//     text the next comparison returns the same string.
+//   808:9 ConditionalExpression -> true. A header-map key whose value is neither a
+//     string, array nor object falls through to redactLogNode, which returns it.
+//   851:7 -> false or `>`, and 855:7 -> false or `>`, 852:55, 860:29 and 861:34
+//     ArithmeticOperator -> `depth - 1`. maskBareKeyMembers is always followed by
+//     redactCredentials, which replaces any container at MAX_REDACTION_DEPTH, so
+//     a later or missing cap here changes nothing the caller sees.
+describe("MT43 duplicate member detection", () => {
+	const audit = (raw: string) =>
+		redactAuditRequestBody(raw, "/v1/workspaces", "workspace");
+
+	it("returns the text as it was when no name repeats in one object", () => {
+		for (const raw of [
+			'{ "a": [ { "x": 1 }, { "x": 2 } ], "b": 1 }',
+			'{ "a": "a", "b": "a" }',
+			'{ "a": "b", "b": 1 }',
+			'{ "a": { "x": 1 }, "x": 2 }',
+			'{ "x": 1, "a": [ "b", "x" ] }',
+			'[ { "k": 1 }, { "k": 2 } ]',
+			'{ "a": [ 1, 2 ], "b": [ 3 ] }',
+		]) {
+			assert.equal(audit(raw), raw);
+		}
+	});
+
+	it("returns the redacted copy when a name repeats", () => {
+		const cases: Array<[string, string]> = [
+			['{ "o": { "k": 1, "k": 2 } }', '{"o":{"k":2}}'],
+			['{ "a": { "b": 1 }, "a": 2 }', '{"a":2}'],
+			['[ { "k": 1, "k": 2 } ]', '[{"k":2}]'],
+			['{ "k": 1, "arr": [ 1 ], "k": 2 }', '{"k":2,"arr":[1]}'],
+			['{ "\\u0061": 1, "a": 2 }', '{"a":2}'],
+		];
+		for (const [raw, expected] of cases) {
+			assert.equal(audit(raw), expected);
+		}
+	});
+});
+
+describe("MT43 config headers and audit bodies", () => {
+	it("masks a config id only when an inline config follows a comma", () => {
+		const header = (value: unknown) =>
+			(
+				redactCredentialHeaders({ "x-portkey-config": value }) as Record<
+					string,
+					unknown
+				>
+			)["x-portkey-config"];
+		assert.equal(header("pc-a{b,c"), "pc-a{b,c");
+		assert.equal(header('pc-demo, {"api_key":"S"}'), MASK);
+		assert.equal(header(undefined), undefined);
+		assert.equal(header(5), 5);
+	});
+
+	it("masks a top-level array body, on a provider write too", () => {
+		assert.equal(
+			redactAuditRequestBody(
+				'[{"api_key":"SECRETVALUE1"}]',
+				"/v1/workspaces",
+				"workspace",
+			),
+			`[{"api_key":"${MASK}"}]`,
+		);
+		assert.equal(
+			redactAuditRequestBody(
+				'[{"key":"K1","name":"n"},[{"key":"K2"}]]',
+				"/v1/integrations",
+				"integration",
+			),
+			`[{"key":"${MASK}","name":"n"},[{"key":"${MASK}"}]]`,
+		);
+	});
+
+	it("keeps a non-container body and treats a missing route as no write", () => {
+		const url = JSON.stringify("https://user:pw@host/x");
+		assert.equal(redactAuditRequestBody(url, "/v1/workspaces", "w"), url);
+		assert.equal(
+			redactAuditRequestBody("{ bad", undefined, undefined),
+			"{ bad",
+		);
+		assert.equal(
+			redactAuditRequestBody('{ "key": "v" }', undefined, undefined),
+			'{ "key": "v" }',
+		);
+	});
+
+	it("masks user:pass@ only under a URL-named log key", () => {
+		assert.deepEqual(
+			redactLogHeaders({
+				note: "see https://user:pw@h/x",
+				url: "https://user:pw@h/x",
+				nested: { url: { a: 1 } },
+			}),
+			{
+				note: "see https://user:pw@h/x",
+				url: `https://${MASK}@h/x`,
+				nested: { url: { a: 1 } },
+			},
+		);
+	});
+});
+
+// MT43 equivalent mutants (stryker, redact-values.ts), none killable. Each was
+// patched into a /tmp copy and probed against the original.
+//   47:7 ConditionalExpression -> true. With no escape to add, the extra needle
+//     is the value's own spelling, and the plain needle after it finds nothing
+//     left to remove.
+//   54:7 LogicalOperator -> `||` and ConditionalExpression -> true, and 54:25
+//     ConditionalExpression -> true. Each only adds a needle that repeats the
+//     encoded or plain one, so the second pass over the text finds nothing. A
+//     form spelling equal to the value is also equal to the encoded one.
+//   140:33 ConditionalExpression -> false. An empty active set makes
+//     redactStringValues build no needles and return the text as it was.
+describe("MT43 resolveRedactValues", () => {
+	it("keeps an operator key at the caller-key minimum and lists a matching key once", () => {
+		const exact = "k".repeat(16);
+		process.env.PORTKEY_API_KEY = exact;
+		assert.deepEqual(resolveRedactValues(undefined), [exact]);
+		assert.deepEqual(resolveRedactValues(exact), [exact]);
+		assert.deepEqual(resolveRedactValues("c".repeat(20)), [
+			"c".repeat(20),
+			exact,
+		]);
+		process.env.PORTKEY_API_KEY = "k".repeat(15);
+		assert.deepEqual(resolveRedactValues(undefined), []);
 	});
 });
