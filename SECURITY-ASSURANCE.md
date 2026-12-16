@@ -160,7 +160,11 @@ including mixed case.
 The same masking reaches places outside a tool result. The `changes` diff in a
 `dry_run` of `update_config` or `update_guardrail` scrubs each value under its
 own key, so userinfo in a replaced URL is masked in `before` and `after` as well
-as in `current`. Log reads mask an inline `x-portkey-config` value that opens
+as in `current`. URL userinfo is found the way a WHATWG URL parser finds it:
+for `http`, `https`, `ws`, `wss` and `ftp` the authority starts after any run of
+`/` and `\` (none included), and tab, LF and CR are skipped, so
+`https:///user:pass@host` and `https:\t//user:pass@host` are masked too.
+Log reads mask an inline `x-portkey-config` value that opens
 with `{` or `[` but isn't valid JSON as `[REDACTED]`, even with zero-width
 characters before the brace. Request logs and the oversize-response error scrub
 the key from the request path and cap it at 512 characters. A write payload
