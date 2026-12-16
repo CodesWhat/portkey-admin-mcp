@@ -250,7 +250,7 @@ export class ConfigsService extends BaseService {
 			...response,
 			data: response.data.map((version) => ({
 				...version,
-				config: JSON.parse(version.config || "{}") as ConfigDetails,
+				config: parseConfigValue(version.config),
 			})),
 		};
 	}

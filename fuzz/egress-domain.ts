@@ -21,7 +21,8 @@ import { EgressAllowlistDomainSchema } from "../src/schemas/contracts/egress-all
 //     "", "a..b", "*.", "a.." and "*.*.a") is refused.
 //   - Anything with a scheme, path, credentials or port has a ":" "/" "@" or
 //     similar outside those two shapes, so it is refused, as is text with an
-//     inner space, a trailing newline or non-ASCII characters.
+//     inner space or non-ASCII characters. Leading and trailing whitespace,
+//     a trailing newline included, is trimmed before the checks.
 //
 // Invariants:
 //   - safeParse never throws and never returns a thrown error, whatever the
