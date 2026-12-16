@@ -315,10 +315,28 @@ function parses(text: string): { ok: true; value: unknown } | { ok: false } {
 	}
 }
 
+// The decoded body with every checked secret blanked from its string values
+// and member names, serialized again. Blanking the raw text instead can't
+// remove a secret spelled with random escapes, so unescaped runs of it would
+// stay in the context and hide a short partial leak.
+function blankDecoded(value: unknown, secrets: readonly string[]): unknown {
+	if (typeof value === "string") return withoutSecrets(value, secrets);
+	if (Array.isArray(value)) return value.map((v) => blankDecoded(v, secrets));
+	if (value !== null && typeof value === "object") {
+		const out: Record<string, unknown> = {};
+		for (const [name, inner] of Object.entries(value)) {
+			out[withoutSecrets(name, secrets)] = blankDecoded(inner, secrets);
+		}
+		return out;
+	}
+	return value;
+}
+
 // `original` is the body that went in. A window it holds outside the secrets
 // under check doesn't count as a leak. That includes the text of a secret that
 // is allowed to survive (a bare `key` off a write route), which can share a
-// window with a checked one when the input is degenerate.
+// window with a checked one when the input is degenerate. The context comes
+// from the parsed body, or from the literal text when the body doesn't parse.
 function assertSecretsGone(
 	out: string,
 	secrets: readonly string[],
@@ -327,11 +345,10 @@ function assertSecretsGone(
 ): void {
 	const reparsed = parses(out);
 	const flat = reparsed.ok ? JSON.stringify(reparsed.value) : "";
-	// The raw body can spell a string with escapes that the output decodes, so
-	// the parsed body counts as context too.
 	const parsedIn = parses(original);
-	const flatIn = parsedIn.ok ? JSON.stringify(parsedIn.value) : "";
-	const context = `${withoutSecrets(original, secrets)}\n${withoutSecrets(flatIn, secrets)}`;
+	const context = parsedIn.ok
+		? JSON.stringify(blankDecoded(parsedIn.value, secrets))
+		: withoutSecrets(original, secrets);
 	for (const secret of secrets) {
 		assertNoSecretWindow(out, secret, context, at);
 		assertNoSecretWindow(flat, secret, context, `${at} (parsed)`);
