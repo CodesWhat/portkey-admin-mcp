@@ -215,7 +215,7 @@ and passes that exact artifact to an OIDC-enabled npm publish job with provenanc
 The MCP Registry publish also uses GitHub OIDC.
 
 The request parsers and the redaction code also get coverage-guided fuzzing
-with Jazzer.js. The 26 targets in `fuzz/` cover the request-path and path
+with Jazzer.js. The 27 targets in `fuzz/` cover the request-path and path
 segment guards, the Host and Origin allow-list, the private-host guard and
 `PORTKEY_BASE_URL` parsing, the caller-key header parser, credential and header
 redaction, how a key name is split into words, the walk that refuses a write
@@ -226,8 +226,9 @@ parsers, tool-domain selection, the tool allow and exclude lists, discover-mode
 search, list truncation, bounded response reading, upstream error bodies, the
 free-text scrub of credentials in error messages, the audit `request_body`
 redaction (repeated and escaped member names included), the
-normalised tool result, and every registered tool's handling of malformed
-arguments.
+normalised tool result, every registered tool's handling of malformed
+arguments, and the input schemas (pagination digit strings, path ids, tool
+choice) with the cap and scrub on validation errors.
 Each throws when an invariant breaks: an accepted path carries no dot segment,
 no host or origin the WHATWG URL parser rejects is accepted, the private-host
 guard agrees with a `net.BlockList` of the documented ranges, no planted secret
