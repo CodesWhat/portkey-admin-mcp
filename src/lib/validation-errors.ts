@@ -127,14 +127,31 @@ function rootServer(server: McpServer): McpServer {
 /**
  * Wrap `validateToolInput` and `validateToolOutput` on a server so the errors
  * they throw are scrubbed and bounded. A server without the methods, such as
- * a recording stub, is left alone. Wrapping happens once per server.
+ * a recording stub that isn't an McpServer, is left alone. A real McpServer
+ * that lacks either method throws, because the SDK moved the hooks and the
+ * errors would otherwise go out unscrubbed and unbounded without a sound.
+ *
+ * Wrapping happens once per server, and the first call's `redactValues` are
+ * the ones used. That holds because a server never serves two caller keys:
+ * HTTP mode builds a new server for every request with that request's key
+ * (src/lib/http-app.ts:552-555, createMcpHandler's factory), and stdio has the
+ * one operator key (src/index.ts:28). Discover mode's registry server is built
+ * inside the same createMcpServer call, with the same values.
  */
 export function guardValidationErrors(
 	view: McpServer,
 	redactValues: readonly string[] = [],
 ): void {
 	const server = rootServer(view);
+	if (!(server instanceof McpServer)) return;
 	const target = server as unknown as ValidatingServer;
+	for (const name of ["validateToolInput", "validateToolOutput"] as const) {
+		if (typeof target[name] !== "function") {
+			throw new Error(
+				`The MCP SDK's McpServer has no ${name} method. Error scrubbing and bounding for tool validation hooks into it, so this SDK version needs src/lib/validation-errors.ts updated before it can be used.`,
+			);
+		}
+	}
 	if (guarded.has(server)) return;
 	guarded.add(server);
 

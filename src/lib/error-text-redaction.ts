@@ -15,7 +15,7 @@ import { isRedactedKey, REDACTED } from "./credential-redaction.js";
 // the scan to word starts, so one long run of name characters is tried once
 // instead of from every position.
 const NAME_VALUE =
-	/(?<![\w.-])(["']?)([A-Za-z][\w.-]{0,63})\1(\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|(?:Bearer\s+)?[^\s,;&"'}\])]+)/gi;
+	/(?<![\w.-])(["']?)([A-Za-z][\w.-]{0,63})\1(\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|(?:(?:Bearer|Basic|Digest|Token|Negotiate)\s+)?[^\s,;&"'}\])]+)/gi;
 const BEARER_VALUE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi;
 

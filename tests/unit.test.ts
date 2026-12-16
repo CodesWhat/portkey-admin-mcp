@@ -999,6 +999,23 @@ describe("parseErrorResponse", () => {
 				"connect to https://[REDACTED]@host.example/x failed",
 			],
 			[
+				{ error: "Authorization: Basic Q0FOQVJZ8abcdef== rejected" },
+				"Authorization: [REDACTED] rejected",
+			],
+			[
+				{ error: "Authorization=Basic Q0FOQVJZ9abc" },
+				"Authorization=[REDACTED]",
+			],
+			[
+				{ error: "authorization: Digest CANARY10response rejected" },
+				"authorization: [REDACTED] rejected",
+			],
+			[
+				{ error: "authorization: bearer CANARY11abcdefgh rejected" },
+				"authorization: [REDACTED] rejected",
+			],
+			[{ error: "invalid key: abc" }, "invalid key: [REDACTED]"],
+			[
 				{ detail: "got Bearer CANARY7abcdefgh back" },
 				"got Bearer [REDACTED] back",
 			],

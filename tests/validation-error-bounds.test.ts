@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpServer } from "../src/lib/mcp-server.js";
+import { guardValidationErrors } from "../src/lib/validation-errors.js";
 
 const ORIGINAL_ENV = { ...process.env };
 const OPERATOR_KEY = "pk-sr6b-operator-key-value-0123456789";
@@ -69,6 +71,63 @@ async function callTool(
 		await Promise.allSettled([client.close(), server.close()]);
 	}
 }
+
+describe("validation hooks the guard depends on", () => {
+	it("exist on McpServer.prototype", () => {
+		const prototype = McpServer.prototype as unknown as Record<string, unknown>;
+		assert.equal(typeof prototype.validateToolInput, "function");
+		assert.equal(typeof prototype.validateToolOutput, "function");
+	});
+
+	it("throws at registration when the SDK no longer has one", () => {
+		for (const name of ["validateToolInput", "validateToolOutput"]) {
+			const server = Object.create(McpServer.prototype) as McpServer;
+			Object.defineProperty(server, name, { value: undefined });
+			assert.throws(
+				() => guardValidationErrors(server),
+				new RegExp(`no ${name} method`),
+			);
+		}
+	});
+
+	it("leaves a plain recording stub alone", () => {
+		assert.doesNotThrow(() => guardValidationErrors({} as McpServer));
+	});
+});
+
+describe("two callers with their own keys", () => {
+	it("each scrubs only its own key", async () => {
+		const keyA = "pk-sr6b-caller-a-key-value-0123456789";
+		const keyB = "pk-sr6b-caller-b-key-value-9876543210";
+		process.env.PORTKEY_TOOL_MODE = "full";
+		const call = async (portkeyApiKey: string) => {
+			const { server } = createMcpServer({
+				toolDomains: ["secret-references"],
+				portkeyApiKey,
+			});
+			const client = new Client({ name: "sr6b-test", version: "1.0.0" });
+			const [clientTransport, serverTransport] =
+				InMemoryTransport.createLinkedPair();
+			try {
+				await server.connect(serverTransport);
+				await client.connect(clientTransport);
+				const result = (await client.callTool({
+					name: "list_secret_references",
+					arguments: { tags: { [keyA]: 1, [keyB]: 1 } },
+				})) as { content: Array<{ text?: string }> };
+				return result.content.map((item) => item.text ?? "").join("\n");
+			} finally {
+				await Promise.allSettled([client.close(), server.close()]);
+			}
+		};
+		const forA = await call(keyA);
+		const forB = await call(keyB);
+		assert.ok(!forA.includes(keyA), forA);
+		assert.ok(forA.includes(keyB), forA);
+		assert.ok(!forB.includes(keyB), forB);
+		assert.ok(forB.includes(keyA), forB);
+	});
+});
 
 for (const mode of ["full", "discover"] as const) {
 	describe(`validation errors in ${mode} mode`, () => {
