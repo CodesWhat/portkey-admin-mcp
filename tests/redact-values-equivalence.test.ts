@@ -90,6 +90,16 @@ function refRedactString(text: string, values: readonly string[]): string {
 				redacted = redacted.split(lowerHex).join(REDACTED_VALUE);
 			}
 		}
+		// The URLSearchParams spelling (`~` as %7E, a space as `+`), with the
+		// same lowercase-hex variant.
+		const form = new URLSearchParams({ k: value }).toString().slice(2);
+		if (form !== value && form !== encoded) {
+			redacted = redacted.split(form).join(REDACTED_VALUE);
+			const formLower = refLowerHex(form);
+			if (formLower !== form) {
+				redacted = redacted.split(formLower).join(REDACTED_VALUE);
+			}
+		}
 		redacted = redacted.split(value).join(REDACTED_VALUE);
 	}
 	return redacted;

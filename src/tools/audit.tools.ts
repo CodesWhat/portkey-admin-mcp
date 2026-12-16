@@ -1,6 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactAuditRequestHeaders } from "../lib/credential-redaction.js";
+import {
+	redactAuditRequestBody,
+	redactAuditRequestHeaders,
+} from "../lib/credential-redaction.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
@@ -112,7 +115,11 @@ export function registerAuditTools(
 					action: log.action,
 					client_ip: log.client_ip,
 					country: log.country,
-					request_body: log.request_body,
+					request_body: redactAuditRequestBody(
+						log.request_body,
+						log.uri,
+						log.resource_type,
+					),
 					query_params: log.query_params,
 					request_headers: redactAuditRequestHeaders(log.request_headers),
 				})),

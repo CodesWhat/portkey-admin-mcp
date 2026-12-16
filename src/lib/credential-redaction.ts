@@ -243,7 +243,7 @@ function safeStringify(value: unknown): string | undefined {
 
 // `scheme://user:pass@host` anywhere in a string: the userinfo is everything
 // between the `//` and the last `@` before the first `/`, `?`, `#`, whitespace,
-// quote or angle bracket. An `@` in a path or query, and a bare `user@host`
+// double quote or angle bracket. An `@` in a path or query, and a bare `user@host`
 // with no scheme, don't match.
 //
 // The WHATWG URL parser skips any run of `/` and `\` after the colon of a
@@ -256,7 +256,10 @@ function safeStringify(value: unknown): string | undefined {
 // `https:/\t/u:p@h`, `ht\ttps:u:p@h` and `https://u:p\t@h` read as plain URLs.
 // Those three never end an authority, sit inside a scheme, and join the slash
 // run.
-const URL_AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"']/;
+//
+// An apostrophe doesn't end it: the WHATWG parser accepts `'` in userinfo, so
+// `https://u:pa'ss@h` carries the whole password.
+const URL_AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"]/;
 const URL_STRIPPED_CHAR = /[\t\n\r]/;
 const URL_STRIPPED_CHARS = /[\t\n\r]/g;
 const SLASH_RUN_CHAR = /[/\\\t\n\r]/;
@@ -347,8 +350,20 @@ function maskUrlUserinfo(value: string): string {
 	return copied === 0 ? value : out + value.slice(copied);
 }
 
+/**
+ * A URL field of a record the server hands back (an integration's `url`, say),
+ * with the `user:pass@` of any URL in it masked. Anything that isn't a string
+ * comes back as it was.
+ */
+export function redactUrlUserinfo<T>(value: T): T {
+	return (typeof value === "string" ? maskUrlUserinfo(value) : value) as T;
+}
+
 function maskCustomHostUserinfo(value: string): string {
-	return value.replace(
+	// The URL scan first: it reads the empty authority run (`https:///u:p@h`)
+	// that the scheme-less rule below can't. That rule then covers a host with
+	// no scheme (`user:pass@host`) or a bare `//`, and leaves a masked value as is.
+	return maskUrlUserinfo(value).replace(
 		CUSTOM_HOST_USERINFO,
 		(_match, prefix: string | undefined) => `${prefix ?? ""}${REDACTED}@`,
 	);
@@ -484,6 +499,63 @@ function isPortkeyConfigHeaderName(name: string): boolean {
 const INLINE_CONFIG_START = /^[\s\u200B-\u200D\u2060\uFEFF]*[{[]/;
 
 /**
+ * True when a repeated or comma-joined header holds an inline config after a
+ * comma (`pc-demo, {"api_key":"..."}`): something that isn't a lone config id
+ * and has `{` or `[` anywhere after a comma.
+ */
+function joinsInlineConfig(value: string): boolean {
+	const comma = value.indexOf(",");
+	return comma !== -1 && /[{[]/.test(value.slice(comma));
+}
+
+/**
+ * True when a JSON text has an object that names the same member twice. Parsing
+ * keeps the last one, so a redacted copy built from the parse can look equal to
+ * the text while the first member, and whatever credential it held, is only in
+ * the text. Reads text that already parsed, so every string is closed and every
+ * container balanced. One pass, no recursion.
+ */
+function hasDuplicateJsonMembers(text: string): boolean {
+	// One entry per open container: the member names seen so far for an object,
+	// null for an array.
+	const containers: Array<Set<string> | null> = [];
+	// True where the next string is a member name.
+	let atName = false;
+	for (let index = 0; index < text.length; index += 1) {
+		const char = text.charAt(index);
+		if (char === '"') {
+			let end = index + 1;
+			while (end < text.length && text.charAt(end) !== '"') {
+				end += text.charAt(end) === "\\" ? 2 : 1;
+			}
+			const names = containers[containers.length - 1];
+			if (names && atName) {
+				const literal = text.slice(index, end + 1);
+				const name = literal.includes("\\")
+					? (JSON.parse(literal) as string)
+					: literal.slice(1, -1);
+				if (names.has(name)) return true;
+				names.add(name);
+				atName = false;
+			}
+			index = end;
+		} else if (char === "{") {
+			containers.push(new Set());
+			atName = true;
+		} else if (char === "[") {
+			containers.push(null);
+			atName = false;
+		} else if (char === "}" || char === "]") {
+			containers.pop();
+			atName = false;
+		} else if (char === ",") {
+			atName = containers[containers.length - 1] != null;
+		}
+	}
+	return false;
+}
+
+/**
  * Masks credentials inside an inline `x-portkey-config` value. A JSON object or
  * array (as a string or already parsed) goes through `redactCredentials`. An
  * array of values, which is how a repeated header arrives, is masked element by
@@ -511,14 +583,22 @@ function redactPortkeyConfigValue(value: unknown, depth: number): unknown {
 		// A config id or slug stays readable. Text that opens like an inline
 		// config but doesn't parse (a truncated value, say) can't be searched for
 		// `api_key` values, so it is masked whole.
-		return INLINE_CONFIG_START.test(value) ? REDACTED : value;
+		// A config id joined to an inline config by a comma, which is how a
+		// repeated header can arrive, is masked whole too.
+		return INLINE_CONFIG_START.test(value) || joinsInlineConfig(value)
+			? REDACTED
+			: value;
 	}
 	if (!isPlainObject(parsed) && !Array.isArray(parsed)) return value;
 	// The redacted copy is capped in depth, so it always serialises. The original
-	// may be too deep to, and then the copy is the answer.
+	// may be too deep to, and then the copy is the answer. A repeated member
+	// parses as its last value, so the text only vouches for itself when nothing
+	// repeats.
 	const redacted = safeStringify(redactCredentials(parsed));
 	if (redacted === undefined) return REDACTED;
-	return redacted === safeStringify(parsed) ? value : redacted;
+	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(value)
+		? value
+		: redacted;
 }
 
 /**
@@ -628,7 +708,11 @@ function redactCredentialHeadersAt(headers: unknown, depth: number): unknown {
 	const original = safeStringify(parsed);
 	// Too deep to serialise, so too deep to vouch for.
 	if (redacted === undefined || original === undefined) return REDACTED;
-	return redacted === original ? headers : redacted;
+	// A repeated member parses as its last value, so equal serialisations only
+	// vouch for the text when no member repeats.
+	return redacted === original && !hasDuplicateJsonMembers(headers)
+		? headers
+		: redacted;
 }
 
 const LOG_HEADER_MAP_KEYS = new Set([
@@ -652,7 +736,8 @@ function isLogHeaderMapKey(key: string): boolean {
  * string that isn't valid JSON (a truncated map, say) can't be searched, so it
  * comes back as `[REDACTED]` whole. Every `body` is left alone, whatever it
  * holds. The walk stops at `MAX_REDACTION_DEPTH`, and an object or array down
- * there is replaced by `[REDACTED]`.
+ * there is replaced by `[REDACTED]`. A string under a URL-named key (`url`,
+ * `request_url`, `endpoint`) loses the `user:pass@` of any URL in it.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	return redactLogNode(log, 0);
@@ -676,6 +761,9 @@ function redactLogNode(node: unknown, depth: number): unknown {
 					return [key, redactCredentialHeadersAt(value, depth + 1)];
 				}
 			}
+			if (typeof value === "string" && isUrlFieldKey(key)) {
+				return [key, maskUrlUserinfo(value)];
+			}
 			return [key, redactLogNode(value, depth + 1)];
 		}),
 	);
@@ -692,6 +780,75 @@ function redactLogNode(node: unknown, depth: number): unknown {
  */
 export function redactAuditRequestHeaders(raw: unknown): unknown {
 	return redactAuditHeadersAt(raw, 0);
+}
+
+// Audited routes whose write bodies carry a write-only provider key under the
+// bare name `key`: integrations, providers and virtual keys. They're matched as
+// substrings of the normalised URI or resource type.
+const PROVIDER_KEY_WRITE_PHRASES = ["integration", "provider", "virtualkey"];
+
+function isProviderKeyWrite(uri: unknown, resourceType: unknown): boolean {
+	return [uri, resourceType].some((value) => {
+		if (typeof value !== "string") return false;
+		const normalized = normalizeKey(value);
+		return PROVIDER_KEY_WRITE_PHRASES.some((phrase) =>
+			normalized.includes(phrase),
+		);
+	});
+}
+
+/** Masks every value under a bare `key` member, wherever it sits. */
+function maskBareKeyMembers(value: unknown, depth = 0): unknown {
+	if (Array.isArray(value)) {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return value.map((item) => maskBareKeyMembers(item, depth + 1));
+	}
+	if (value && typeof value === "object") {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return Object.fromEntries(
+			Object.entries(value).map(([name, inner]) => [
+				name,
+				normalizeKey(name) === "key"
+					? maskAllLeaves(inner, depth + 1)
+					: maskBareKeyMembers(inner, depth + 1),
+			]),
+		);
+	}
+	return value;
+}
+
+/**
+ * Masks credentials in an audit record's `request_body`, which Portkey returns
+ * as a JSON string. A valid JSON body goes through `redactCredentials`, and on
+ * an integration, provider or virtual key write, where the provider key travels
+ * as a bare `key`, every `key` member is masked too. A body that holds nothing
+ * to mask, and repeats no member name, comes back exactly as it was. A body that
+ * isn't valid JSON can't be searched, so on one of those writes it comes back as
+ * `[REDACTED]` whole, and elsewhere as it was. An empty body and a body that
+ * arrives already parsed are handled as is.
+ */
+export function redactAuditRequestBody(
+	raw: unknown,
+	uri: unknown,
+	resourceType: unknown,
+): unknown {
+	const providerWrite = isProviderKeyWrite(uri, resourceType);
+	const scrub = (value: unknown): unknown =>
+		redactCredentials(providerWrite ? maskBareKeyMembers(value) : value);
+	if (typeof raw !== "string") return scrub(raw);
+	if (raw === "") return raw;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return providerWrite ? REDACTED : raw;
+	}
+	if (!Array.isArray(parsed) && !isPlainObject(parsed)) return raw;
+	const redacted = safeStringify(scrub(parsed));
+	if (redacted === undefined) return REDACTED;
+	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(raw)
+		? raw
+		: redacted;
 }
 
 function redactAuditHeadersAt(raw: unknown, depth: number): unknown {

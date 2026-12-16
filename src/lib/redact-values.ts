@@ -10,6 +10,7 @@
  * blocks are scrubbed too, except base64 `data` and `blob` fields. Each value
  * is also scrubbed in its JSON-escaped and percent-encoded spellings.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { isRecord } from "./type-guards.js";
 
@@ -45,6 +46,18 @@ function prepareNeedles(values: readonly string[]): Needles {
 		const encoded = encodeURIComponent(value);
 		if (encoded !== value) {
 			needles.push({ text: encoded, pattern: percentEncodedPattern(encoded) });
+		}
+		// URLSearchParams spells it differently: it escapes `~!'()`, which
+		// encodeURIComponent leaves literal, and writes a space as `+`. A key
+		// echoed through a query string comes back this way.
+		const form = new URLSearchParams({ k: value }).toString().slice(2);
+		if (form !== value && form !== encoded) {
+			// A form spelling with no escape (`a+b`) has no hex to match in either case.
+			needles.push(
+				form.includes("%")
+					? { text: form, pattern: percentEncodedPattern(form) }
+					: { text: form },
+			);
 		}
 		needles.push({ text: value });
 	}
@@ -103,6 +116,30 @@ export function redactStringValues(
 	values: readonly string[],
 ): string {
 	return scrubText(text, prepareNeedles(values));
+}
+
+/**
+ * The exact values the running tool call will have scrubbed from its result.
+ * A tool that cuts a string down (a preview) calls `redactActiveValues` on the
+ * whole source first, so a key straddling the cut can't leave a fragment the
+ * result scrubber no longer recognises.
+ */
+const activeRedactValues = new AsyncLocalStorage<readonly string[]>();
+
+/** Runs `run` with `values` as the active set, whatever it awaits. */
+export function withActiveRedactValues<T>(
+	values: readonly string[],
+	run: () => T,
+): T {
+	return activeRedactValues.run(values, run);
+}
+
+/** `text` with the active values scrubbed, or as it was when none are active. */
+export function redactActiveValues(text: string): string {
+	const values = activeRedactValues.getStore();
+	return values === undefined || values.length === 0
+		? text
+		: redactStringValues(text, values);
 }
 
 /**

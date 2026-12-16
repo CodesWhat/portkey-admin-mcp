@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactUrlUserinfo } from "../lib/credential-redaction.js";
 import { CurrentPageSchema, pageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type {
@@ -306,7 +307,7 @@ function formatMcpIntegration(integration: McpIntegration): {
 		owner_id: integration.owner_id,
 		workspace_id: integration.workspace_id,
 		status: integration.status,
-		url: integration.url,
+		url: redactUrlUserinfo(integration.url),
 		auth_type: integration.auth_type,
 		transport: integration.transport,
 		type: integration.type,

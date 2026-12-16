@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactActiveValues } from "../lib/redact-values.js";
 import {
 	BillingMetadataSchema,
 	CurrentPageSchema,
@@ -780,7 +781,12 @@ export function registerPromptsTools(
 								: typeof tmpl === "object" && tmpl !== null && "string" in tmpl
 									? (tmpl as { string: string }).string
 									: JSON.stringify(tmpl);
-						return str.substring(0, 200) + (str.length > 200 ? "..." : "");
+						// Scrub the whole template first: a key cut off at the boundary
+						// would leave a fragment the result scrubber can't match.
+						const scrubbed = redactActiveValues(str);
+						return (
+							scrubbed.substring(0, 200) + (scrubbed.length > 200 ? "..." : "")
+						);
 					})(),
 				})),
 			});

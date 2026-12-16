@@ -150,7 +150,9 @@ auth identity, never on the Portkey key.
 
 The operator's own `PORTKEY_API_KEY` gets the same scrubbing whenever a request
 runs on it: stdio, HTTP without caller keys, and the `PORTKEY_CALLER_KEYS=true`
-fallback. An operator key shorter than 16 characters, or the missing-key
+fallback. A request that runs on a caller key scrubs the operator key too, in
+results and in transport error logs, since an upstream record can hold it. An
+operator key shorter than 16 characters, or the missing-key
 placeholder, is skipped, because scrubbing a short value would mangle results.
 The operator key is trimmed once where it is read, and a blank value counts as
 unset, so the key that is sent and the key that is scrubbed are the same string.
@@ -166,7 +168,13 @@ for `http`, `https`, `ws`, `wss` and `ftp` the authority starts after any run of
 `https:///user:pass@host` and `https:\t//user:pass@host` are masked too.
 Log reads mask an inline `x-portkey-config` value that opens
 with `{` or `[` but isn't valid JSON as `[REDACTED]`, even with zero-width
-characters before the brace. Request logs and the oversize-response error scrub
+characters before the brace, and one that holds `{` or `[` after a comma
+(`pc-demo, {"api_key":"..."}`). A header or config string whose JSON repeats a
+member name is re-serialised rather than returned as is. `get_log` masks
+userinfo in URL-named fields such as `request.url`, the MCP integration and
+server tools do the same for their `url` fields, and `list_audit_logs` masks
+credential-named fields in `request_body`, including the provider `key` of an
+integration, provider or virtual key write. Request logs and the oversize-response error scrub
 the key from the request path and cap it at 512 characters. A write payload
 nested deeper than 64 levels is refused before the `[REDACTED]` marker check
 rather than walked.

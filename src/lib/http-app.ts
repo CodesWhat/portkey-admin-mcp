@@ -39,6 +39,7 @@ import {
 	createMcpServer,
 	logToolFilter,
 	parseConfiguredToolDomains,
+	resolveRedactValues,
 	resolveToolDomains,
 } from "./mcp-server.js";
 import { redactStringValues } from "./redact-values.js";
@@ -187,7 +188,9 @@ function callerKeyValues(
 ): readonly string[] {
 	if (!config.callerKeys) return [];
 	const callerKey = parseCallerKeyHeader(req.headers[CALLER_KEY_HEADER]);
-	return callerKey.status === "valid" ? [callerKey.key] : [];
+	return resolveRedactValues(
+		callerKey.status === "valid" ? callerKey.key : undefined,
+	);
 }
 
 function respondJsonRpcInternalError(
@@ -574,7 +577,7 @@ function createMcpRequestHandler(
 			return closePromise;
 		};
 		activeRequests.add(close);
-		const redactValues = portkeyApiKey === undefined ? [] : [portkeyApiKey];
+		const redactValues = resolveRedactValues(portkeyApiKey);
 		try {
 			await toNodeHandler(handler, {
 				onerror: (error) => {

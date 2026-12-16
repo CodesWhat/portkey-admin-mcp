@@ -2447,7 +2447,8 @@ describe("list_audit_logs masks credential headers", () => {
 				"x-portkey-trace-id": "trace-1",
 			}),
 		);
-		assert.equal(record?.request_body, '{"api_key":"BODY-KEPT"}');
+		// The body is masked by credential-named field too (SR6, S6-12).
+		assert.equal(record?.request_body, '{"api_key":"[REDACTED]"}');
 		assert.deepEqual(
 			JSON.parse(result.content[0]?.text ?? "{}"),
 			JSON.parse(JSON.stringify(result.structuredContent)),

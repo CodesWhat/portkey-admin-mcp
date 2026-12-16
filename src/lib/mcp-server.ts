@@ -493,26 +493,27 @@ export interface CreateMcpServerOptions {
 }
 
 /**
- * The key a server's PortkeyService sends upstream, which is the one value its
- * tool results must never carry: the caller's key when one was given, otherwise
- * the operator's PORTKEY_API_KEY, read the same way getSharedPortkeyService
- * reads it. A caller's key is always scrubbed. An operator key under the
- * caller-key minimum is left out, since scrubbing a short value would mangle
- * every result.
+ * The keys a server's tool results and diagnostics must never carry: the
+ * caller's key when one was given, and the operator's PORTKEY_API_KEY, read the
+ * same way getSharedPortkeyService reads it. A caller's key is always scrubbed.
+ * The operator key is scrubbed too, because an upstream record can hold it even
+ * when the request ran on a caller's key. An operator key under the caller-key
+ * minimum is left out, since scrubbing a short value would mangle every result.
  */
-function resolveRedactValues(portkeyApiKey: string | undefined): string[] {
-	if (portkeyApiKey !== undefined) {
-		return [portkeyApiKey];
-	}
+export function resolveRedactValues(
+	portkeyApiKey: string | undefined,
+): string[] {
+	const values = portkeyApiKey === undefined ? [] : [portkeyApiKey];
 	const key = readOperatorApiKey();
 	if (
-		key === undefined ||
-		key.length < MIN_CALLER_KEY_LENGTH ||
-		key === MISSING_API_KEY_PLACEHOLDER
+		key !== undefined &&
+		key.length >= MIN_CALLER_KEY_LENGTH &&
+		key !== MISSING_API_KEY_PLACEHOLDER &&
+		key !== portkeyApiKey
 	) {
-		return [];
+		values.push(key);
 	}
-	return [key];
+	return values;
 }
 
 /**
