@@ -22,6 +22,7 @@ import {
 	redactStringValues,
 } from "../lib/redact-values.js";
 import { isRecord } from "../lib/type-guards.js";
+import { guardValidationErrors } from "../lib/validation-errors.js";
 import {
 	AccessPolicySchema,
 	CreateAccessPolicyResponseSchema,
@@ -1289,6 +1290,9 @@ export function registerAllTools(
 		count: 0,
 		onRegistered: options.onToolRegistered,
 	};
+	// The SDK's input and output validation runs outside the wrapped callback,
+	// so its errors need the same scrubbing and a size bound of their own.
+	guardValidationErrors(server, options.redactValues);
 	const safeServer = createSafeToolServer(
 		server,
 		{
