@@ -13,6 +13,8 @@ import {
 	MAX_VALIDATION_ERROR_CHARS,
 	MAX_VALIDATION_ISSUES,
 } from "../src/lib/validation-errors.js";
+import { BaseService } from "../src/services/base.service.js";
+import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 
 // Coverage-guided fuzz target for the input schemas in src/lib/schemas.ts and
 // the validation error guard in src/lib/validation-errors.ts. The tool-input
@@ -53,6 +55,15 @@ import {
 //
 // The target is async, so scripts/fuzz.mjs runs it without --sync. Non-ASCII
 // text is built from code units, so the source stays plain ASCII.
+
+// BaseService.encodePathSegment is protected, so a subclass reaches it.
+class SegmentEncoder extends BaseService {
+	encode(value: string): string {
+		return this.encodePathSegment(value);
+	}
+}
+
+const SEGMENT_ENCODER = new SegmentEncoder("fuzz-key");
 
 const SECRETS = [
 	"pk-live-Zk3fuzzKeyvalueQ9x8w7v6u",
@@ -338,15 +349,24 @@ function checkPathId(input: FuzzedDataProvider): void {
 	assert.equal(parsed.data, value, `${label}: value changed`);
 	let encoded: string;
 	try {
-		encoded = encodeURIComponent(parsed.data);
+		encoded = SEGMENT_ENCODER.encode(parsed.data);
 	} catch (error) {
 		// Only a lone surrogate makes the encoder throw.
 		assert.ok(error instanceof URIError, `${label}: unexpected encode error`);
 		return;
 	}
-	assert.equal(
-		new URL(`http://host.test/a/${encoded}/c`).pathname,
-		`/a/${encoded}/c`,
+	assert.ok(
+		!/[/\\?#]/.test(encoded),
+		`${label}: encoded id holds a delimiter: ${encoded}`,
+	);
+	assert.ok(
+		!/^(?:\.|%2e){1,2}$/i.test(encoded),
+		`${label}: encoded id is a dot segment: ${encoded}`,
+	);
+	const url = new URL(`https://h/base/${encoded}/x`);
+	assert.deepEqual(
+		url.pathname.split("/"),
+		["", "base", encoded, "x"],
 		`${label}: encoded id is not one path segment`,
 	);
 }
@@ -642,13 +662,16 @@ async function checkGuard(input: FuzzedDataProvider): Promise<void> {
 		outcome.message.length <= MAX_VALIDATION_ERROR_CHARS + "...".length,
 		`message is ${outcome.message.length} characters`,
 	);
-	// The scrub runs before the clip, so a key never survives, unless removing
-	// one copy happens to splice a new copy together from the text around it.
-	if (
-		!referenceClip(message.split(secret).join("[REDACTED]")).includes(secret)
-	) {
-		assert.ok(!outcome.message.includes(secret), "the key survived");
-	}
+	// The scrub runs before the clip, so no 8-character window of the key may
+	// survive, except one the surrounding text had before the key was planted.
+	// The context is the message and every issue with the key blanked out.
+	const original = [message, ...(known ?? []).map(referenceIssue)].join("\n");
+	assertNoSecretWindow(
+		outcome.message,
+		secret,
+		withoutSecrets(original, [secret]),
+		"the guarded message",
+	);
 }
 
 export async function fuzz(data: Buffer): Promise<void> {
