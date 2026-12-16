@@ -77,7 +77,7 @@ export function registerAuditTools(
 		"list_audit_logs",
 		{
 			description:
-				"List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED]. Use it for compliance or incident review of individual events; use analytics instead for aggregates.",
+				"List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) and in request_body (including the provider key on integration, provider, and virtual key writes) are returned as [REDACTED]. Use it for compliance or incident review of individual events; use analytics instead for aggregates.",
 			inputSchema: AUDIT_TOOL_SCHEMAS.listAuditLogs,
 		},
 		async (params) => {
