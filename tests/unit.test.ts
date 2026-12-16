@@ -966,6 +966,116 @@ describe("parseErrorResponse", () => {
 		assert.equal(err.status_code, 500);
 		assert.equal(err.message, "HTTP error! status: 500");
 	});
+
+	it("scrubs a credential an upstream detail string echoes (SR6 S6-2)", async () => {
+		const res = fakeResponse(422, {
+			detail: "Provider rejected api_key=PROVIDER_CANARY",
+		});
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Provider rejected api_key=[REDACTED]");
+	});
+
+	it("scrubs credentials from message and string error bodies (SR6 S6-2)", async () => {
+		const cases: Array<[unknown, string]> = [
+			[
+				{ error: { message: "bad apikey: CANARY1 given" } },
+				"bad apikey: [REDACTED] given",
+			],
+			[
+				{ message: 'upstream said {"password":"CANARY2","user":"bob"}' },
+				'upstream said {"password":"[REDACTED]","user":"bob"}',
+			],
+			[
+				{ error: "Authorization: Bearer CANARY3abcdefgh rejected" },
+				"Authorization: [REDACTED] rejected",
+			],
+			[{ error: "secret=CANARY4&other=1" }, "secret=[REDACTED]&other=1"],
+			[
+				{ data: { message: "sent key: CANARY5, retry" } },
+				"sent key: [REDACTED], retry",
+			],
+			[
+				{ detail: "connect to https://bob:CANARY6@host.example/x failed" },
+				"connect to https://[REDACTED]@host.example/x failed",
+			],
+			[
+				{ error: "Authorization: Basic Q0FOQVJZ8abcdef== rejected" },
+				"Authorization: [REDACTED] rejected",
+			],
+			[
+				{ error: "Authorization=Basic Q0FOQVJZ9abc" },
+				"Authorization=[REDACTED]",
+			],
+			[
+				{ error: "authorization: Digest CANARY10response rejected" },
+				"authorization: [REDACTED] rejected",
+			],
+			[
+				{ error: "authorization: bearer CANARY11abcdefgh rejected" },
+				"authorization: [REDACTED] rejected",
+			],
+			[{ error: "invalid key: abc" }, "invalid key: [REDACTED]"],
+			[
+				{ detail: "got Bearer CANARY7abcdefgh back" },
+				"got Bearer [REDACTED] back",
+			],
+		];
+		for (const [body, expected] of cases) {
+			const err = await parseErrorResponse(fakeResponse(400, body));
+			assert.equal(err.message, expected);
+			assert.ok(!err.message.includes("CANARY"), err.message);
+		}
+	});
+
+	it("leaves a message with no credential unchanged (SR6 S6-2)", async () => {
+		const messages = [
+			"Invalid workspace",
+			"Config not found: pc-abc123",
+			"max_tokens must be less than 4096",
+			"Invalid headers: missing X-Foo",
+			"Visit https://example.com/path?x=1 for help",
+		];
+		for (const message of messages) {
+			const err = await parseErrorResponse(fakeResponse(400, { message }));
+			assert.equal(err.message, message);
+		}
+	});
+
+	it("keeps a credential out of the FetchError and the error log (SR6 S6-2)", async () => {
+		const originalFetch = globalThis.fetch;
+		const originalApiKey = process.env.PORTKEY_API_KEY;
+		const originalLoggerError = Logger.error;
+		const logs: Array<{ message: string; extra?: object }> = [];
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ detail: "Provider rejected api_key=PROVIDER_CANARY" },
+				{ status: 422 },
+			)) as typeof globalThis.fetch;
+		Logger.error = ((message: string, extra?: object) => {
+			logs.push({ message, extra });
+		}) as typeof Logger.error;
+		process.env.PORTKEY_API_KEY = "test-dummy-key";
+		try {
+			await assert.rejects(
+				() => new TestBaseServiceClient().requestGet("/resource"),
+				(error: unknown) => {
+					assert.ok(error instanceof FetchError);
+					assert.equal(error.message, "Provider rejected api_key=[REDACTED]");
+					return true;
+				},
+			);
+			assert.ok(logs.length > 0);
+			assert.ok(!JSON.stringify(logs).includes("PROVIDER_CANARY"));
+		} finally {
+			globalThis.fetch = originalFetch;
+			Logger.error = originalLoggerError;
+			if (originalApiKey === undefined) {
+				delete process.env.PORTKEY_API_KEY;
+			} else {
+				process.env.PORTKEY_API_KEY = originalApiKey;
+			}
+		}
+	});
 });
 
 // ---------------------------------------------------------------------------

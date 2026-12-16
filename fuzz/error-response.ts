@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { FuzzedDataProvider } from "@jazzer.js/core";
+import { redactErrorText } from "../src/lib/error-text-redaction.js";
 import {
 	DEFAULT_MAX_UPSTREAM_BODY_BYTES,
 	FetchError,
@@ -38,7 +39,8 @@ import { BaseService } from "../src/services/base.service.js";
 //     not); only strings count; a non-empty string error is the message unless
 //     the top level has a message, and is searched at the top level, so a
 //     string detail is the message when neither is set; errorCode wins over
-//     code; an empty message falls back to "HTTP error! status: N" with the code in brackets; a
+//     code; an empty message falls back to "HTTP error! status: N" with the code in brackets; the
+//     message then has credential-looking name=value text masked (redactErrorText); a
 //     finite top-level status_code wins over the HTTP status; a body over the
 //     limit, a body that is not JSON and a body that cannot be read each give
 //     the HTTP status and a fixed message that never carries a byte of the
@@ -468,11 +470,12 @@ function fromText(status: number, text: string): PortkeyApiError {
 			typeof reported === "number" && Number.isFinite(reported)
 				? reported
 				: status,
-		message:
+		message: redactErrorText(
 			str(err.message) ||
-			errorText ||
-			str(err.detail) ||
-			`HTTP error! status: ${status}${code ? ` (${code})` : ""}`,
+				errorText ||
+				str(err.detail) ||
+				`HTTP error! status: ${status}${code ? ` (${code})` : ""}`,
+		),
 		slug: str(err.slug),
 		code,
 		type: str(err.type),
@@ -512,7 +515,9 @@ function assertContract(
 	assert.equal(typeof result.message, "string", "message is not a string");
 	assert.ok(result.message.length > 0, "message is empty");
 	assert.ok(Number.isFinite(result.status_code), "status_code is not finite");
-	const bound = Math.min(bodyLength, maxBytes) + 96;
+	// The message scrub can grow a short `key=x` to `key=[REDACTED]`, which is
+	// under three times its length.
+	const bound = 3 * Math.min(bodyLength, maxBytes) + 96;
 	for (const name of STRING_FIELDS) {
 		const field = result[name];
 		assert.ok(

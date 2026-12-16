@@ -2,6 +2,8 @@
  * HTTP fetch utilities with timeout support
  */
 
+import { redactErrorText } from "./error-text-redaction.js";
+
 export class FetchError extends Error {
 	constructor(
 		message: string,
@@ -214,11 +216,15 @@ export async function parseErrorResponse(
 				typeof statusCode === "number" && Number.isFinite(statusCode)
 					? statusCode
 					: response.status,
-			message:
+			// The text comes from the upstream, which can echo a credential of
+			// its own (a provider key in a 422 detail), so it is scrubbed here
+			// and every caller, the log line included, gets the scrubbed text.
+			message: redactErrorText(
 				asString(err.message) ||
-				errorText ||
-				asString(err.detail) ||
-				`HTTP error! status: ${response.status}${code ? ` (${code})` : ""}`,
+					errorText ||
+					asString(err.detail) ||
+					`HTTP error! status: ${response.status}${code ? ` (${code})` : ""}`,
+			),
 			slug: asString(err.slug),
 			code,
 			type: asString(err.type),
