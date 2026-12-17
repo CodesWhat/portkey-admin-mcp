@@ -293,9 +293,11 @@ export function parseToolExcludelist(
  * intended. A write tool named while read-only is on is a known name: the
  * read-only filter drops it at registration.
  */
-export function resolveToolNameFilter(): ToolNameFilter {
-	const allowTools = parseToolAllowlist();
-	const excludeTools = parseToolExcludelist();
+export function resolveToolNameFilter(
+	env: NodeJS.ProcessEnv = process.env,
+): ToolNameFilter {
+	const allowTools = parseToolNameList(env.PORTKEY_TOOLS);
+	const excludeTools = parseToolNameList(env.PORTKEY_TOOLS_EXCLUDE);
 	const catalog = getToolCatalog();
 	const problems: string[] = [];
 	for (const [envName, names] of [

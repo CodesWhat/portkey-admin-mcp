@@ -1089,6 +1089,21 @@ describe("tool name filters (properties)", () => {
 		setFilterEnv(savedEnv);
 	});
 
+	it("resolves an explicit environment without reading or changing the process environment", () => {
+		setFilterEnv({
+			PORTKEY_TOOLS: "list_configs",
+			PORTKEY_TOOLS_EXCLUDE: "get_log",
+		});
+
+		assert.deepEqual(resolveToolNameFilter({ PORTKEY_TOOLS: "get_prompt" }), {
+			allowTools: ["get_prompt"],
+		});
+		assert.deepEqual(resolveToolNameFilter(), {
+			allowTools: ["list_configs"],
+			excludeTools: ["get_log"],
+		});
+	});
+
 	it("parses tool name lists like split, trim, drop empties, dedupe", () => {
 		const entry = fc.oneof(
 			fc.constantFrom("get_log", "list_configs", "x", "A", "a"),
