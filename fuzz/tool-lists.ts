@@ -224,11 +224,6 @@ function listText(input: FuzzedDataProvider): string {
 	return out + pick(PADS, input);
 }
 
-// Environment values cannot hold a NUL and keep their identity.
-function envSafe(value: string): string {
-	return value.split(u(0)).join("");
-}
-
 // The documented rules written again: split on commas, trim, drop empties,
 // keep the first of each repeat.
 function reference(raw: string): string[] | undefined {
@@ -280,24 +275,16 @@ function checkParse(raw: string, input: FuzzedDataProvider): void {
 	);
 }
 
-function setEnv(allow: string | undefined, exclude: string | undefined): void {
-	for (const [name, value] of [
-		["PORTKEY_TOOLS", allow],
-		["PORTKEY_TOOLS_EXCLUDE", exclude],
-	] as const) {
-		if (value === undefined) delete process.env[name];
-		else process.env[name] = envSafe(value);
-	}
-}
-
 interface Resolved {
 	allowTools?: string[];
 	excludeTools?: string[];
 }
 
-function outcome(): { value: Resolved } | { error: unknown } {
+function outcome(
+	env: NodeJS.ProcessEnv,
+): { value: Resolved } | { error: unknown } {
 	try {
-		return { value: resolveToolNameFilter() };
+		return { value: resolveToolNameFilter(env) };
 	} catch (error) {
 		return { error };
 	}
@@ -309,10 +296,13 @@ function checkResolve(
 	allowRaw: string | undefined,
 	excludeRaw: string | undefined,
 ): Resolved | undefined {
-	setEnv(allowRaw, excludeRaw);
-	// The environment can change a value it stores, so the reference reads back.
-	const allow = reference(process.env.PORTKEY_TOOLS ?? "");
-	const exclude = reference(process.env.PORTKEY_TOOLS_EXCLUDE ?? "");
+	// Repeated process.env writes retain distinct values in glibc's setenv.
+	const env = {
+		PORTKEY_TOOLS: allowRaw,
+		PORTKEY_TOOLS_EXCLUDE: excludeRaw,
+	};
+	const allow = reference(allowRaw ?? "");
+	const exclude = reference(excludeRaw ?? "");
 	const problems: string[] = [];
 	for (const [variable, names] of [
 		["PORTKEY_TOOLS", allow],
@@ -322,7 +312,7 @@ function checkResolve(
 		if (unknown.length > 0) problems.push(`${variable}: ${unknown.join(", ")}`);
 	}
 
-	const result = outcome();
+	const result = outcome(env);
 	if (problems.length > 0) {
 		assert.ok("error" in result, `accepted unknown names: ${problems}`);
 		assert.ok(result.error instanceof Error);

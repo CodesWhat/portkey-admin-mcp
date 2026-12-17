@@ -65,6 +65,8 @@ release until that reference and the release notes say so.
 
 ### Tests
 
+- The `tool-lists` fuzz target passes generated settings directly to the tool name filter. This avoids native memory growth from repeatedly replacing values in the process environment on Linux.
+
 - CI builds the `.mcpb` a second time, from a fresh stage, and fails if its sha256 differs from the first build.
 - CI smoke-tests the unpacked `.mcpb` (starts it, lists tools, checks no dev or test files ship) and fails on any production npm audit finding.
 - Four more Jazzer.js fuzz targets, each in the weekly `Fuzz` workflow: `caller-key` (the `x-portkey-api-key` check), `redact-values` (exact-value scrubbing of tool results, raw and percent-encoded, with binary `data` and `blob` fields left alone), `time-range` (the runbook `time_range` grammar) and `path-segment` (the dot-segment guard against the URL parser).
