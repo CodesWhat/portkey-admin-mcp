@@ -716,6 +716,8 @@ jobs:
 
   publish-registry:
     needs: [release-ref, ci, publish-npm]
+    # Keep opt-in prereleases on npm's rc dist-tag and GitHub Prereleases.
+    if: ${{ !contains(needs.release-ref.outputs.tag, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: release

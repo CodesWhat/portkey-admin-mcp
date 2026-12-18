@@ -15,7 +15,7 @@ Use the guide from your installed release when operating 0.14.x. See
 - Transport: Streamable HTTP (`/mcp`)
 - Request handling: stateless for modern and legacy clients
 - Redis: shared rate limiting only
-- Auth: `bearer` (`clerk` still works but is deprecated: removed in 0.17.0, no earlier than 2027-01-31)
+- Auth: `bearer`
 
 Each POST is independent. GET replay, session IDs and DELETE session operations are retired in 0.15.0. After an interrupted mutation, inspect Portkey state before retrying; see the recovery guide. Forward `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` through any proxy. No idle change-notification streams are advertised.
 
@@ -24,7 +24,6 @@ Each POST is independent. GET replay, session IDs and DELETE session operations 
 - Portkey Admin API key with required scopes
 - Redis instance URL (for example Upstash Redis or another managed Redis service)
 - Vercel project connected to this repository
-- Only if you already run Clerk auth: a Clerk app for JWT auth. Clerk mode is deprecated (removed in 0.17.0, no earlier than 2027-01-31); new deployments should use bearer
 
 ## 2. Verify Repo Files
 
@@ -68,18 +67,7 @@ The rate-limit URL also accepts `MCP_REDIS_URL` then `REDIS_URL` as fallbacks.
 The shared limiter applies an IP bucket before authentication and a separate
 principal-plus-IP bucket after authentication.
 
-Auth option A (deprecated, removed in 0.17.0, no earlier than 2027-01-31; use bearer): Clerk JWT
-
-- `MCP_AUTH_MODE=clerk`
-- `CLERK_ISSUER=https://<your-clerk-domain>`
-- `CLERK_AUDIENCE=<your-audience>` (required)
-- `CLERK_JWKS_URL=...` (optional; auto-derived from issuer if omitted)
-- At least one identity constraint: `CLERK_ALLOWED_SUBJECTS` or
-  `CLERK_ALLOWED_ORGANIZATION_IDS`. `CLERK_ALLOWED_ROLES` and
-  `CLERK_REQUIRED_PERMISSIONS` can narrow the policy but can't satisfy this on
-  their own. Every configured constraint must match.
-
-Auth option B (internal shared token):
+Required HTTP authentication:
 
 - `MCP_AUTH_MODE=bearer`
 - `MCP_AUTH_TOKEN=<long-random-secret>`
@@ -127,10 +115,6 @@ MCP_TEST_BEARER_TOKEN=<token-if-using-bearer> \
 npm run test:http
 ```
 
-If using Clerk auth, provide a valid Clerk JWT in:
-
-- `MCP_TEST_AUTH_HEADER='Authorization: Bearer <clerk-jwt>'`
-
 ## 6. Public Repo Security Checklist
 
 Treat this as required before making the repo public.
@@ -143,7 +127,7 @@ Treat this as required before making the repo public.
 
 2. Assume key leakage can happen
 
-- Rotate leaked keys immediately in Portkey/Clerk/Redis.
+- Rotate leaked keys immediately in Portkey or Redis.
 - Prefer short-lived or scoped credentials where supported.
 
 3. Keep auth enabled in production

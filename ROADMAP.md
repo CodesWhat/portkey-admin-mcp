@@ -43,11 +43,11 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next release
 
-0.17.0 is staged on `dev/0.16` for release on or after January 31, 2027.
-The [unreleased changelog](./CHANGELOG.md#unreleased) records what has landed.
-The remaining work is to remove Clerk auth mode (deprecated in 0.16.10),
-verify the final changes, and prepare the release and its documentation.
-See the [release runbook](./docs/RELEASE.md) for publication and verification.
+0.17.0-rc.1 contains the changes planned for 0.17.0, including the removal
+of Clerk auth mode. The candidate uses npm's `rc` dist-tag for opt-in testing.
+Stable 0.17.0 is scheduled on or after January 31, 2027. See the
+[changelog](./CHANGELOG.md#0170-rc1) for changes and the
+[release runbook](./docs/RELEASE.md) for publication and verification.
 
 ## Published 0.16.18
 

@@ -24,10 +24,6 @@ const CALLER_KEY_HEADER = "x-portkey-api-key";
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
-	"CLERK_ALLOWED_SUBJECTS",
-	"CLERK_AUDIENCE",
-	"CLERK_ISSUER",
-	"CLERK_JWKS_URL",
 	"MCP_ALLOW_UNAUTHENTICATED_HTTP",
 	"MCP_AUTH_MODE",
 	"MCP_AUTH_TOKEN",
@@ -1825,13 +1821,6 @@ describe("FZ8 seeded base URL and tool-domain corpus", {
 // Stryker showed no test was reading.
 // ---------------------------------------------------------------------------
 
-const CLERK_ENV = {
-	MCP_AUTH_MODE: "clerk",
-	CLERK_ALLOWED_SUBJECTS: "user_mt26",
-	CLERK_AUDIENCE: "mt26-audience",
-	CLERK_ISSUER: "https://clerk.example.com",
-};
-
 async function assertJsonRpcError(
 	response: Response,
 	expected: { status: number; code: number; message: string },
@@ -1910,18 +1899,6 @@ describe("MT26 http-app response and startup guards", {
 				}
 			},
 		);
-	});
-
-	it("tells Clerk deployments to send a Clerk JWT", async () => {
-		await withListeningApp(CLERK_ENV, async ({ baseUrl }) => {
-			const html = await (await fetch(`${baseUrl}/`)).text();
-			assert.ok(
-				html.includes(
-					"Send Authorization: Bearer &lt;Clerk JWT&gt; (verified via CLERK_ISSUER/JWKS).",
-				),
-			);
-			assert.ok(html.includes("<code>clerk</code>"));
-		});
 	});
 
 	it("answers wrong-method and wrong-content-type /mcp requests with JSON-RPC errors", async () => {
@@ -2114,32 +2091,6 @@ describe("MT26 http-app response and startup guards", {
 					new RegExp(`Invalid ${key} value: not-a-number`),
 				);
 			});
-		}
-	});
-
-	it("warns about the deprecated Clerk mode at startup and not for bearer", async () => {
-		for (const [env, expected] of [
-			[CLERK_ENV, 1],
-			[{}, 0],
-		] as const) {
-			const warnings = mock.method(Logger, "warn", () => {});
-			try {
-				await withEnvironment({ ...env }, async () => {
-					const runtime = createHttpAppRuntime();
-					try {
-						const deprecations = warnings.mock.calls.filter((call) =>
-							String(call.arguments[0]).includes(
-								"MCP_AUTH_MODE=clerk is deprecated",
-							),
-						);
-						assert.equal(deprecations.length, expected, JSON.stringify(env));
-					} finally {
-						await runtime.closeHttpApp();
-					}
-				});
-			} finally {
-				warnings.mock.restore();
-			}
 		}
 	});
 
