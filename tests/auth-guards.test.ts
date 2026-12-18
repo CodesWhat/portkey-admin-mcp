@@ -1,9 +1,21 @@
 /**
  * Guards in src/lib/auth.ts on the bearer and none paths that the broader
  * suites let through when mutated: env normalization, the explicit-override
- * parser, a bare "Bearer" header, and a mismatched credential whose rejection
- * the older test only checked from inside next() (where the throw is swallowed
- * by the middleware's own try/catch).
+ * parser, a bare "Bearer" header, and a mismatched credential.
+ *
+ * The equivalent mutants below are from MT37.
+ *
+ * - 31, 207, 208 and 470 the `"utf8"` argument of a hash update to "":
+ *   getPrincipalOwnerKey, both digests in timingSafeEqual and the bearer
+ *   principal id. An empty input encoding falls back to utf8, and a scratch
+ *   comparison on ASCII and non-ASCII strings gave equal digests.
+ * - 196 `scheme?.toLowerCase` to `scheme.toLowerCase` in extractBearerToken:
+ *   `"".split(/\s+/)` is `[""]`, so the split of a trimmed header always has a
+ *   first element and `scheme` is never undefined.
+ * - 197 `token?.trim()` to `token` and 202 `token.trim()` to `token`: the header
+ *   was trimmed and split on `\s+`, which is the whitespace `trim()` strips, so
+ *   `token` is either undefined or a run with no whitespace in it. Trimming it
+ *   again changes nothing, and `!token` and `!token?.trim()` agree.
  */
 import assert from "node:assert/strict";
 import crypto from "node:crypto";

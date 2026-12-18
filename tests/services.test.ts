@@ -1,7 +1,21 @@
+// MT38: the scoped Stryker run over src/services left 72 survivors in 13
+// files. 71 are killed by the "MT38" describes and the prompt migration and
+// promotion cases in this file: list calls with no params, query names for
+// every filter, null JSON bodies, the `{ success: true }` returns, the
+// access-policy object name, and the update bodies handed to put and
+// updatePrompt. One is recorded as equivalent:
+//
+// - health.service.ts:54 `if (this.inFlight === probe)` -> `true`. ping() only
+//   reaches `this.inFlight = probe` when inFlight is null, and a second caller
+//   that arrives while a probe runs returns the existing promise before it can
+//   assign. Nothing else writes inFlight, so when the finally block runs
+//   inFlight is always still `probe`; the guard can't be false and no input
+//   tells the two apart.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { FetchError } from "../src/lib/fetch.js";
 import { Logger } from "../src/lib/logger.js";
+import { AccessPoliciesService } from "../src/services/access-policies.service.js";
 import { AnalyticsService } from "../src/services/analytics.service.js";
 import {
 	BaseService,
@@ -1248,6 +1262,35 @@ describe("prompt promotion into an existing target", () => {
 		});
 		assert.equal((capturedBody(0) as Record<string, unknown>).patch, true);
 	});
+
+	it("hands updatePrompt no tool_choice key when the source has none", async () => {
+		const service = new PromptsService("test-key", BASE_URL);
+		const sent: Array<Record<string, unknown>> = [];
+		const original = service.updatePrompt.bind(service);
+		service.updatePrompt = (promptId, data, options) => {
+			sent.push(data as Record<string, unknown>);
+			return original(promptId, data, options);
+		};
+		enqueue({ ...source, tool_choice: null });
+		enqueue({
+			object: "list",
+			total: 1,
+			data: [{ id: "target-1", name: "support-prod", slug: "support-prod" }],
+		});
+		enqueue({
+			id: "target-1",
+			slug: "support-prod",
+			prompt_version_id: "target-v2",
+		});
+		await service.promotePrompt({
+			source_prompt_id: "source-1",
+			target_collection_id: "collection-2",
+			target_env: "prod",
+		});
+
+		assert.equal(sent.length, 1);
+		assert.equal("tool_choice" in (sent[0] ?? {}), false);
+	});
 });
 
 describe("PromptsService request and response guards", () => {
@@ -1555,6 +1598,21 @@ describe("PromptsService request and response guards", () => {
 				{ template_metadata: { app: "other" } },
 			],
 			["equal parameters by value", { parameters: { locale: "en" } }],
+			[
+				"same description",
+				{ prompt_version_description: "Old" },
+				{ version_description: "Old" },
+			],
+			[
+				"same raw template on",
+				{ is_raw_template: 1 },
+				{ is_raw_template: true },
+			],
+			[
+				"same raw template off",
+				{ is_raw_template: 0 },
+				{ is_raw_template: false },
+			],
 		];
 		for (const [label, current, requested] of unchanged) {
 			const result = await dryRunMigration(current, requested);
@@ -3527,3 +3585,373 @@ describe("MCP sub-resource paging", () => {
 		assert.deepEqual(q(4), {});
 	});
 });
+
+describe("AccessPoliciesService list normalization", () => {
+	it("passes a list response without a data array through unchanged", async () => {
+		enqueue({ object: "list", total: 0 });
+		const result = await new AccessPoliciesService(
+			"test-key",
+			BASE_URL,
+		).listAccessPolicies({ workspace_id: "ws-main" });
+
+		assert.deepEqual(result, { object: "list", total: 0 });
+		assert.equal(capturedUrl(0).pathname, "/v1/policies/access");
+		assert.equal(capturedUrl(0).searchParams.get("workspace_id"), "ws-main");
+	});
+
+	it("normalizes numeric flags and the truncated object name on each listed policy", async () => {
+		enqueue({
+			object: "list",
+			total: 1,
+			data: [
+				{
+					id: "6d1f7f0e-8f4d-4d5e-9a4b-1c2d3e4f5a6b",
+					object: "acces",
+					enabled: 1,
+				},
+			],
+		});
+		const result = await new AccessPoliciesService(
+			"test-key",
+			BASE_URL,
+		).listAccessPolicies();
+
+		assert.equal(result.data?.[0]?.enabled, true);
+		assert.equal(result.data?.[0]?.object, "access");
+	});
+});
+
+describe("MT38 list query contracts", () => {
+	function query(index: number): Record<string, string> {
+		return Object.fromEntries(capturedUrl(index).searchParams);
+	}
+
+	it("sends no query string when a list is called without params", async () => {
+		await new CollectionsService("test-key", BASE_URL).listCollections();
+		await new ConfigsService("test-key", BASE_URL).listConfigs();
+		await new GuardrailsService("test-key", BASE_URL).listGuardrails();
+		await new KeysService("test-key", BASE_URL).listVirtualKeys();
+		await new KeysService("test-key", BASE_URL).listApiKeys();
+		await new LabelsService("test-key", BASE_URL).listLabels();
+		await new LabelsService("test-key", BASE_URL).getLabel("label-1");
+		await new McpIntegrationsService(
+			"test-key",
+			BASE_URL,
+		).listMcpIntegrations();
+		await new McpServersService("test-key", BASE_URL).listMcpServers();
+		await new McpServersService("test-key", BASE_URL).listMcpServerCapabilities(
+			"server-1",
+		);
+		await new McpServersService("test-key", BASE_URL).listMcpServerUserAccess(
+			"server-1",
+		);
+		await new PartialsService("test-key", BASE_URL).listPromptPartials();
+		await new UsersService("test-key", BASE_URL).listUsers();
+		await new UsersService("test-key", BASE_URL).listUserInvites();
+
+		assertRoutes([
+			["GET", "/v1/collections"],
+			["GET", "/v1/configs"],
+			["GET", "/v1/guardrails"],
+			["GET", "/v1/virtual-keys"],
+			["GET", "/v1/api-keys"],
+			["GET", "/v1/labels"],
+			["GET", "/v1/labels/label-1"],
+			["GET", "/v1/mcp-integrations"],
+			["GET", "/v1/mcp-servers"],
+			["GET", "/v1/mcp-servers/server-1/capabilities"],
+			["GET", "/v1/mcp-servers/server-1/user-access"],
+			["GET", "/v1/prompts/partials"],
+			["GET", "/v1/admin/users"],
+			["GET", "/v1/admin/users/invites"],
+		]);
+		for (let index = 0; index < capturedFetches.length; index++) {
+			assert.equal(capturedUrl(index).search, "", `call ${index}`);
+		}
+	});
+
+	it("sends every collection, label and partial filter by its own name", async () => {
+		await new CollectionsService("test-key", BASE_URL).listCollections({
+			workspace_id: "ws-1",
+			current_page: 2,
+			page_size: 10,
+			search: "support",
+		});
+		const labels = new LabelsService("test-key", BASE_URL);
+		await labels.listLabels({
+			organisation_id: "org-1",
+			workspace_id: "ws-1",
+			search: "prod",
+			current_page: 1,
+			page_size: 5,
+		});
+		await labels.getLabel("label/one", {
+			organisation_id: "org-1",
+			workspace_id: "ws-1",
+		});
+		await new PartialsService("test-key", BASE_URL).listPromptPartials({
+			collection_id: "c-1",
+		});
+
+		assert.deepEqual(query(0), {
+			workspace_id: "ws-1",
+			current_page: "2",
+			page_size: "10",
+			search: "support",
+		});
+		assert.deepEqual(query(1), {
+			organisation_id: "org-1",
+			workspace_id: "ws-1",
+			search: "prod",
+			current_page: "1",
+			page_size: "5",
+		});
+		assert.deepEqual(query(2), {
+			organisation_id: "org-1",
+			workspace_id: "ws-1",
+		});
+		assert.deepEqual(query(3), { collection_id: "c-1" });
+	});
+
+	it("sends the config, guardrail, key and user paging filters by their own names", async () => {
+		await new ConfigsService("test-key", BASE_URL).listConfigs({
+			page_size: 10,
+			current_page: 2,
+		});
+		await new GuardrailsService("test-key", BASE_URL).listGuardrails({
+			workspace_id: "ws-1",
+			organisation_id: "org-1",
+			page_size: 10,
+			current_page: 2,
+		});
+		const keys = new KeysService("test-key", BASE_URL);
+		await keys.listVirtualKeys({ page_size: 10, current_page: 2 });
+		await keys.listApiKeys({
+			page_size: 10,
+			current_page: 2,
+			workspace_id: "ws-1",
+		});
+		const users = new UsersService("test-key", BASE_URL);
+		await users.listUsers({
+			page_size: 10,
+			current_page: 2,
+			role: "admin",
+			email: "a@example.com",
+		});
+		await users.listUserInvites({
+			page_size: 10,
+			current_page: 2,
+			role: "member",
+			email: "a@example.com",
+			status: "pending",
+		});
+
+		assert.deepEqual(query(0), { page_size: "10", current_page: "2" });
+		assert.deepEqual(query(1), {
+			workspace_id: "ws-1",
+			organisation_id: "org-1",
+			page_size: "10",
+			current_page: "2",
+		});
+		assert.deepEqual(query(2), { page_size: "10", current_page: "2" });
+		assert.deepEqual(query(3), {
+			page_size: "10",
+			current_page: "2",
+			workspace_id: "ws-1",
+		});
+		assert.deepEqual(query(4), {
+			pageSize: "10",
+			currentPage: "2",
+			role: "admin",
+			email: "a@example.com",
+		});
+		assert.deepEqual(query(5), {
+			pageSize: "10",
+			currentPage: "2",
+			role: "member",
+			email: "a@example.com",
+			status: "pending",
+		});
+	});
+
+	it("sends every MCP integration and server filter, with tags as JSON", async () => {
+		await new McpIntegrationsService("test-key", BASE_URL).listMcpIntegrations({
+			current_page: 1,
+			page_size: 20,
+			organisation_id: "org-1",
+			type: "workspace",
+			workspace_id: "ws-1",
+			search: "git",
+			tags: { team: "core" },
+		});
+		await new McpServersService("test-key", BASE_URL).listMcpServers({
+			current_page: 1,
+			page_size: 20,
+			workspace_id: "ws-1",
+			id: "server-1",
+			search: "git",
+			tags: { team: "core" },
+		});
+		await new McpIntegrationsService("test-key", BASE_URL).listMcpIntegrations({
+			page_size: 20,
+		});
+		await new McpServersService("test-key", BASE_URL).listMcpServers({
+			page_size: 20,
+		});
+
+		assert.deepEqual(query(0), {
+			current_page: "1",
+			page_size: "20",
+			organisation_id: "org-1",
+			type: "workspace",
+			workspace_id: "ws-1",
+			search: "git",
+			tags: '{"team":"core"}',
+		});
+		assert.deepEqual(query(1), {
+			current_page: "1",
+			page_size: "20",
+			workspace_id: "ws-1",
+			id: "server-1",
+			search: "git",
+			tags: '{"team":"core"}',
+		});
+		assert.deepEqual(query(2), { page_size: "20" });
+		assert.deepEqual(query(3), { page_size: "20" });
+	});
+
+	it("leaves page off an MCP sub-resource list when no current_page is given", async () => {
+		const servers = new McpServersService("test-key", BASE_URL);
+		await servers.listMcpServerCapabilities("s1", { page_size: 5 });
+		await servers.listMcpServerUserAccess("s1", { search: "ann" });
+
+		assert.deepEqual(query(0), { page_size: "5" });
+		assert.deepEqual(query(1), { search: "ann" });
+	});
+});
+
+describe("MT38 response contracts", () => {
+	it("falls back to the bare ids when the create response has no data envelope", async () => {
+		const service = new ConfigsService("test-key", BASE_URL);
+		enqueue({ id: "config-9", version_id: "version-9" });
+		assert.deepEqual(await service.createConfig({ name: "N", config: {} }), {
+			id: "config-9",
+			version_id: "version-9",
+		});
+		enqueue({ data: { id: "config-8" }, version_id: "version-8" });
+		const mixed = await service.createConfig({ name: "N", config: {} });
+		assert.equal(mixed.id, "config-8");
+		assert.equal(mixed.version_id, "version-8");
+		assert.equal("note" in mixed, false);
+	});
+
+	it("falls back to the bare version_id when the update response has no data envelope", async () => {
+		const service = new ConfigsService("test-key", BASE_URL);
+		enqueue({ version_id: "version-7" });
+		assert.deepEqual(await service.updateConfig("c", { name: "x" }), {
+			success: true,
+			version_id: "version-7",
+		});
+	});
+
+	it("survives a null JSON body on create, update and resend", async () => {
+		const configs = new ConfigsService("test-key", BASE_URL);
+		enqueue(null);
+		const created = await configs.createConfig({ name: "N", config: {} });
+		assert.equal(created.id, undefined);
+		assert.equal(created.version_id, undefined);
+		assert.match(
+			String(created.note),
+			/did not include both id and version_id/,
+		);
+
+		enqueue(null);
+		const updated = await configs.updateConfig("c", { name: "x" });
+		assert.equal(updated.success, true);
+		assert.equal(updated.version_id, undefined);
+		assert.match(String(updated.note), /did not include a version_id/);
+
+		enqueue(null);
+		assert.deepEqual(
+			await new UsersService("test-key", BASE_URL).resendUserInvite("i1"),
+			{ success: true },
+		);
+	});
+
+	it("returns success true from the virtual key, API key and workspace updates", async () => {
+		assert.deepEqual(
+			await new KeysService("test-key", BASE_URL).updateVirtualKey("vk-1", {
+				name: "Renamed",
+			} as never),
+			{ success: true },
+		);
+		assert.deepEqual(
+			await new KeysService("test-key", BASE_URL).updateApiKey("key-1", {
+				name: "Renamed",
+			} as never),
+			{ success: true },
+		);
+		assert.deepEqual(
+			await new WorkspacesService("test-key", BASE_URL).updateWorkspace(
+				"ws-1",
+				{ name: "Renamed" } as never,
+			),
+			{ success: true },
+		);
+	});
+
+	it("leaves a policy's object name alone unless it is the truncated one", async () => {
+		const service = new AccessPoliciesService("test-key", BASE_URL);
+		enqueue({
+			object: "list",
+			total: 2,
+			data: [
+				{ id: "6d1f7f0e-8f4d-4d5e-9a4b-1c2d3e4f5a6b", object: "access" },
+				{ id: "7d1f7f0e-8f4d-4d5e-9a4b-1c2d3e4f5a6b" },
+			],
+		});
+		const result = await service.listAccessPolicies();
+		assert.equal(result.data?.[0]?.object, "access");
+		assert.equal("object" in (result.data?.[1] ?? {}), false);
+
+		// An unrecognised object name must reach the schema as sent, not be
+		// rewritten into a valid one.
+		enqueue({
+			object: "list",
+			total: 1,
+			data: [{ id: "6d1f7f0e-8f4d-4d5e-9a4b-1c2d3e4f5a6b", object: "policy" }],
+		});
+		await assert.rejects(service.listAccessPolicies());
+	});
+
+	it("keeps version_description off the partial update body when none is given", async () => {
+		const service = new PartialsService("test-key", BASE_URL);
+		const spied = service as unknown as {
+			put: (path: string, body: Record<string, unknown>) => Promise<unknown>;
+		};
+		const bodies: Array<Record<string, unknown>> = [];
+		const original = spied.put.bind(service);
+		spied.put = (path, body) => {
+			bodies.push(body);
+			return original(path, body);
+		};
+		await service.updatePromptPartial("p1", { string: "Hi" } as never);
+		await service.updatePromptPartial("p1", {
+			string: "Hi",
+			description: "Two",
+		} as never);
+
+		assert.equal("version_description" in (bodies[0] ?? {}), false);
+		assert.deepEqual(bodies[1], { string: "Hi", version_description: "Two" });
+	});
+});
+
+// CV34 branches recorded as unreachable. The scratch lcov run (dev/0.16,
+// ea88621) showed these as the only uncovered branches in src/services:
+//
+// - prompts.service.ts `sourceVersion.parameters ?? {}` in promotePrompt:
+//   sourceVersion is `getPrompt().current_version`, and the getPrompt
+//   normalizer already writes `parameters: raw.parameters ?? {}`, so the value
+//   is never undefined by the time promotePrompt reads it.
+// - base.service.ts `halves[0] ?? ""`: documented in the MT31 comment in
+//   base-services.test.ts (`split("::")` never returns an empty array).

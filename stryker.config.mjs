@@ -14,6 +14,60 @@
 // TypeScript 7 no longer ships that API, so it throws. The rewrite only matters
 // for tsconfig files that extend or reference files outside the project, and ours
 // doesn't, so skipping it is safe. tsx still reads tsconfig.json from the sandbox.
+// Files to mutate, grouped into the shards the weekly workflow runs as separate
+// jobs. The full list takes well over the 150 minute job timeout in one run
+// (the core group alone is about 90 minutes, mcp-server.ts about 40 and
+// tools/index.ts about 90), so mutation.yml reads this object to build its
+// matrix. Order inside a group is kept; a plain `npm run test:mutation` still
+// mutates every shard's files. The services shard holds the 24 service files
+// other than base.service.ts, which stays in core. Scoped runs took about 12
+// minutes for 23 files and 2 minutes for analytics, so it should run in about
+// 14 minutes.
+export const mutationShards = {
+	core: [
+		"src/lib/auth.ts",
+		"src/lib/security.ts",
+		"src/lib/http-app.ts",
+		"src/lib/credential-redaction.ts",
+		"src/lib/limits.ts",
+		"src/lib/request-path.ts",
+		"src/lib/path-segment.ts",
+		"src/services/base.service.ts",
+		"src/lib/redact-values.ts",
+		"src/lib/caller-key.ts",
+		"src/lib/base-url.ts",
+		"src/tools/discover.ts",
+	],
+	server: ["src/lib/mcp-server.ts"],
+	tools: ["src/tools/index.ts"],
+	services: [
+		"src/services/access-policies.service.ts",
+		"src/services/analytics.service.ts",
+		"src/services/audit.service.ts",
+		"src/services/collections.service.ts",
+		"src/services/configs.service.ts",
+		"src/services/deployments.service.ts",
+		"src/services/egress-allowlist.service.ts",
+		"src/services/guardrails.service.ts",
+		"src/services/health.service.ts",
+		"src/services/integrations.service.ts",
+		"src/services/keys.service.ts",
+		"src/services/labels.service.ts",
+		"src/services/limits.service.ts",
+		"src/services/logging.service.ts",
+		"src/services/mcp-integrations.service.ts",
+		"src/services/mcp-servers.service.ts",
+		"src/services/organisation.service.ts",
+		"src/services/partials.service.ts",
+		"src/services/prompts.service.ts",
+		"src/services/providers.service.ts",
+		"src/services/secret-references.service.ts",
+		"src/services/tracing.service.ts",
+		"src/services/users.service.ts",
+		"src/services/workspaces.service.ts",
+	],
+};
+
 export default {
 	tsconfigFile: "tsconfig.stryker-skip.json",
 	testRunner: "tap",
@@ -36,16 +90,7 @@ export default {
 			"./scripts/stryker-child-coverage.mjs",
 		],
 	},
-	mutate: [
-		"src/lib/auth.ts",
-		"src/lib/security.ts",
-		"src/lib/http-app.ts",
-		"src/lib/credential-redaction.ts",
-		"src/lib/limits.ts",
-		"src/lib/request-path.ts",
-		"src/lib/path-segment.ts",
-		"src/services/base.service.ts",
-	],
+	mutate: Object.values(mutationShards).flat(),
 	// tests/http-server.test.ts runs src/server.ts in a child process. The child
 	// inherits the active mutant through the environment, so it can kill mutants.
 	// Coverage needed help: scripts/stryker-child-coverage.mjs reports what the

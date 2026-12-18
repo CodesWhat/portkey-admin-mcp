@@ -1,3 +1,32 @@
+// MT34 (scoped Stryker run 49510922192 on dev/0.16 at a47e2dd) left 14
+// survivors in src/lib/mcp-server.ts, 12 Survived and 2 NoCoverage. 10 are
+// killed in the "mcp-server.ts MT34 mutation survivors" block at the bottom of
+// this file. These 4 cannot change observable behaviour, so they have no test.
+// Line numbers are those of that run.
+//
+// - 385:66 `: []` in the PORTKEY_TOOL_DOMAINS entry of the zero-tools warning
+//   (NoCoverage): the warning needs a count of zero with no name list active,
+//   because assertToolsRegistered throws first when one is. With no domain
+//   allowlist the selection is every domain, narrowed at most by read-only
+//   mode, and that always leaves read tools (the first read-only test in this
+//   file asserts a non-empty set across all domains). Discover mode with no
+//   filter counts the whole catalog. So domains is never undefined here.
+// - 385:56 `","` to `""` in `domains.join(",")`: the only domain with no read
+//   tools is tracing, so the only selection that reaches the warning is the
+//   single domain ["tracing"] under read-only mode, and a one-element join
+//   never uses its separator. A second domain would add read tools and the
+//   count would no longer be zero. normalizeToolDomains drops duplicates, so
+//   "tracing,tracing" is still one element.
+// - 386:48 `: []` in the PORTKEY_READ_ONLY entry of the same warning
+//   (NoCoverage): with read-only off, nothing narrows a domain allowlist below
+//   its full tool set, and every domain registers at least one tool (the
+//   http-app-guards domain test asserts it). So a zero count always has
+//   read-only on.
+// - 422:31 `?? []` to `?? ["Stryker was here"]` in the dropped-write-tools
+//   filter: it runs when read-only is on and PORTKEY_TOOLS is unset, which
+//   leaves the exclude list alone. The mutant filters a one-element list whose
+//   name is not in the catalog, catalog.get returns undefined for it, and
+//   `undefined === false` is false, so the result is the same empty array.
 import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -12,6 +41,7 @@ import {
 	parseToolExcludelist,
 	resolveToolDomains,
 } from "../src/lib/mcp-server.js";
+import { MISSING_API_KEY_PLACEHOLDER } from "../src/services/base.service.js";
 import { normalizeToolDomains, TOOL_DOMAIN_NAMES } from "../src/tools/index.js";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -399,6 +429,66 @@ describe("read-only tool registration", () => {
 			info.mock.restore();
 		}
 	});
+
+	it("warns once when the domain and read-only selection leaves no tools", () => {
+		clearFilters();
+		const info = mock.method(Logger, "info", () => {});
+		const warn = mock.method(Logger, "warn", () => {});
+		try {
+			process.env.PORTKEY_TOOL_DOMAINS = "tracing";
+			process.env.PORTKEY_READ_ONLY = "true";
+			logToolFilter();
+			assert.equal(warn.mock.callCount(), 1);
+			const [message, extra] = warn.mock.calls[0]?.arguments ?? [];
+			assert.match(String(message), /exposes no tools/);
+			assert.match(String(message), /PORTKEY_TOOL_DOMAINS=tracing/);
+			assert.match(String(message), /PORTKEY_READ_ONLY=true/);
+			assert.deepEqual(extra, {
+				metadata: {
+					toolCount: 0,
+					selection: ["PORTKEY_TOOL_DOMAINS=tracing", "PORTKEY_READ_ONLY=true"],
+				},
+			});
+			assert.equal(info.mock.callCount(), 0);
+
+			// Discover mode counts the registry behind call_tool, so it is zero too.
+			warn.mock.resetCalls();
+			process.env.PORTKEY_TOOL_MODE = "discover";
+			logToolFilter();
+			assert.equal(warn.mock.callCount(), 1);
+			assert.match(
+				String(warn.mock.calls[0]?.arguments[0]),
+				/PORTKEY_TOOL_MODE=discover/,
+			);
+			delete process.env.PORTKEY_TOOL_MODE;
+
+			// A selection that still has tools stays quiet.
+			warn.mock.resetCalls();
+			for (const [domains, readOnly] of [
+				[undefined, undefined],
+				["prompts", "true"],
+				["tracing", undefined],
+			] as const) {
+				clearFilters();
+				if (domains) process.env.PORTKEY_TOOL_DOMAINS = domains;
+				if (readOnly) process.env.PORTKEY_READ_ONLY = readOnly;
+				logToolFilter();
+			}
+			assert.equal(warn.mock.callCount(), 0);
+
+			// A name list that empties the set still throws instead of warning.
+			clearFilters();
+			process.env.PORTKEY_TOOL_DOMAINS = "tracing";
+			process.env.PORTKEY_READ_ONLY = "true";
+			process.env.PORTKEY_TOOLS = "list_prompts";
+			assert.throws(() => logToolFilter(), /leave no tools registered/);
+			assert.equal(warn.mock.callCount(), 0);
+		} finally {
+			delete process.env.PORTKEY_TOOL_MODE;
+			info.mock.restore();
+			warn.mock.restore();
+		}
+	});
 });
 
 describe("PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE", () => {
@@ -616,6 +706,14 @@ describe("PORTKEY_TOOLS and PORTKEY_TOOLS_EXCLUDE", () => {
 			() => logToolFilter(),
 			/PORTKEY_TOOLS leave no tools registered/,
 		);
+	});
+
+	it("does not fail closed when read-only and a domain alone leave no tools", () => {
+		// The tracing domain has no read-only tools. No name list is active, so
+		// the empty result is a domain/read-only choice, not a list typo.
+		setFilters({ domains: "tracing", readOnly: "true" });
+		assert.doesNotThrow(() => createMcpServer());
+		assert.doesNotThrow(() => logToolFilter());
 	});
 
 	it("adds the subset sentence to the instructions only when a list is active", async () => {
@@ -971,5 +1069,230 @@ describe("HTTP runtime facade", () => {
 		serverModule.setServerReady(false);
 		await serverModule.closeHttpApp();
 		await serverModule.closeHttpApp();
+	});
+});
+
+describe("mcp-server.ts MT34 mutation survivors", () => {
+	function clearFilters(): void {
+		delete process.env.PORTKEY_TOOL_DOMAINS;
+		delete process.env.MCP_TOOL_DOMAINS;
+		delete process.env.PORTKEY_READ_ONLY;
+		delete process.env.PORTKEY_TOOLS;
+		delete process.env.PORTKEY_TOOLS_EXCLUDE;
+		delete process.env.PORTKEY_TOOL_MODE;
+	}
+
+	it("embeds the workflow guide in the planning prompt as text/markdown", async () => {
+		await withConnectedServer(async (client) => {
+			const rendered = await client.getPrompt({
+				name: "plan_portkey_admin_workflow",
+				arguments: { task: "audit keys" },
+			});
+			const embedded = rendered.messages[0]?.content;
+			assert.equal(embedded?.type, "resource");
+			if (embedded?.type === "resource") {
+				assert.equal(embedded.resource.mimeType, "text/markdown");
+				assert.equal(embedded.resource.uri, GUIDE_URI);
+				assert.ok("text" in embedded.resource);
+				if ("text" in embedded.resource) {
+					assert.ok(
+						embedded.resource.text.startsWith(
+							"# Portkey Admin MCP Workflow Guide",
+						),
+					);
+				}
+			}
+		});
+	});
+
+	it("names only the domain variable when a list outside the domains empties the set", async () => {
+		clearFilters();
+		process.env.PORTKEY_API_KEY = "test-dummy-key";
+		process.env.PORTKEY_TOOL_DOMAINS = "workspaces";
+		process.env.PORTKEY_TOOLS = "list_prompts";
+		const expected = {
+			message:
+				"PORTKEY_TOOLS leave no tools registered after combining with PORTKEY_TOOL_DOMAINS. Widen the lists or the other filters",
+		};
+		assert.throws(() => logToolFilter(), expected);
+		assert.throws(() => createMcpServer(), expected);
+
+		// Read-only on adds its own variable, joined with "and".
+		process.env.PORTKEY_READ_ONLY = "true";
+		process.env.PORTKEY_TOOLS = "create_prompt";
+		const withReadOnly = {
+			message:
+				"PORTKEY_TOOLS leave no tools registered after combining with PORTKEY_TOOL_DOMAINS and PORTKEY_READ_ONLY. Widen the lists or the other filters",
+		};
+		assert.throws(() => logToolFilter(), withReadOnly);
+		assert.throws(() => createMcpServer(), withReadOnly);
+	});
+
+	it("words the zero-tools warning exactly, with the selection joined by commas", () => {
+		clearFilters();
+		const warn = mock.method(Logger, "warn", () => {});
+		try {
+			process.env.PORTKEY_TOOL_DOMAINS = "tracing";
+			process.env.PORTKEY_READ_ONLY = "true";
+			logToolFilter();
+			assert.equal(warn.mock.callCount(), 1);
+			assert.equal(
+				warn.mock.calls[0]?.arguments[0],
+				"The server exposes no tools: the active selection (PORTKEY_TOOL_DOMAINS=tracing, PORTKEY_READ_ONLY=true) leaves nothing registered. Widen PORTKEY_TOOL_DOMAINS or turn off PORTKEY_READ_ONLY",
+			);
+
+			warn.mock.resetCalls();
+			process.env.PORTKEY_TOOL_MODE = "discover";
+			logToolFilter();
+			assert.equal(warn.mock.callCount(), 1);
+			assert.equal(
+				warn.mock.calls[0]?.arguments[0],
+				"The server exposes no tools: the active selection (PORTKEY_TOOL_DOMAINS=tracing, PORTKEY_READ_ONLY=true, PORTKEY_TOOL_MODE=discover) leaves nothing registered. Widen PORTKEY_TOOL_DOMAINS or turn off PORTKEY_READ_ONLY",
+			);
+		} finally {
+			warn.mock.restore();
+		}
+	});
+
+	it("logs the discover-mode line on its own when no other filter is on", async () => {
+		clearFilters();
+		process.env.PORTKEY_API_KEY = "test-dummy-key";
+		const { server: fullServer } = createMcpServer();
+		const fullClient = new Client({ name: "mt34-full", version: "1.0.0" });
+		const [fullClientTransport, fullServerTransport] =
+			InMemoryTransport.createLinkedPair();
+		let registered: number;
+		try {
+			await fullServer.connect(fullServerTransport);
+			await fullClient.connect(fullClientTransport);
+			registered = (await fullClient.listTools()).tools.length;
+		} finally {
+			await Promise.allSettled([fullClient.close(), fullServer.close()]);
+		}
+		assert.ok(registered > 3);
+
+		const info = mock.method(Logger, "info", () => {});
+		const warn = mock.method(Logger, "warn", () => {});
+		try {
+			process.env.PORTKEY_TOOL_MODE = "discover";
+			logToolFilter();
+			assert.equal(warn.mock.callCount(), 0);
+			assert.equal(info.mock.callCount(), 1);
+			const [message, extra] = info.mock.calls[0]?.arguments ?? [];
+			assert.equal(
+				message,
+				`Discover mode is on (PORTKEY_TOOL_MODE): clients see 3 tools and reach the ${registered} registered tools through call_tool`,
+			);
+			assert.deepEqual(extra, {
+				metadata: {
+					toolCount: registered,
+					toolMode: "discover",
+					exposedToolCount: 3,
+				},
+			});
+		} finally {
+			info.mock.restore();
+			warn.mock.restore();
+		}
+	});
+
+	it("lists every write tool that read-only mode left out of PORTKEY_TOOLS, comma separated", () => {
+		clearFilters();
+		const info = mock.method(Logger, "info", () => {});
+		try {
+			process.env.PORTKEY_READ_ONLY = "true";
+			process.env.PORTKEY_TOOLS = "create_prompt,delete_api_key,list_prompts";
+			logToolFilter();
+			assert.equal(info.mock.callCount(), 1);
+			const [message, extra] = info.mock.calls[0]?.arguments ?? [];
+			assert.ok(
+				String(message).endsWith(
+					". Read-only mode left out write tools named in PORTKEY_TOOLS: create_prompt, delete_api_key",
+				),
+				String(message),
+			);
+			assert.deepEqual(
+				(extra as { metadata: { droppedWriteTools: string[] } }).metadata
+					.droppedWriteTools,
+				["create_prompt", "delete_api_key"],
+			);
+		} finally {
+			info.mock.restore();
+		}
+	});
+
+	describe("operator key scrubbing", () => {
+		const MARKER = "Stryker was here";
+
+		// get_model_pricing reads the public catalog without authenticating, so it
+		// reaches upstream even when PORTKEY_API_KEY is unset or is the placeholder,
+		// and its body comes back through the same scrubber as every other tool.
+		async function pricingText(
+			operatorKey: string | undefined,
+			body: Record<string, string>,
+		): Promise<string> {
+			clearFilters();
+			if (operatorKey === undefined) {
+				delete process.env.PORTKEY_API_KEY;
+			} else {
+				process.env.PORTKEY_API_KEY = operatorKey;
+			}
+			const fetchMock = mock.method(
+				globalThis,
+				"fetch",
+				async () =>
+					new Response(JSON.stringify(body), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+			const { server } = createMcpServer({ toolDomains: ["integrations"] });
+			const client = new Client({ name: "mt34-operator", version: "1.0.0" });
+			const [clientTransport, serverTransport] =
+				InMemoryTransport.createLinkedPair();
+			try {
+				await server.connect(serverTransport);
+				await client.connect(clientTransport);
+				const result = await client.callTool({
+					name: "get_model_pricing",
+					arguments: { provider: "openai", model: "gpt-4o" },
+				});
+				assert.notEqual(result.isError, true, JSON.stringify(result));
+				assert.equal(fetchMock.mock.callCount(), 1);
+				return JSON.stringify(result);
+			} finally {
+				await Promise.allSettled([client.close(), server.close()]);
+				fetchMock.mock.restore();
+			}
+		}
+
+		it("scrubs a long operator key, which is the control for the cases below", async () => {
+			const key = "operator-key-long-enough-to-scrub";
+			const text = await pricingText(key, { echoed: key, marker: MARKER });
+			assert.ok(!text.includes(key), text);
+			assert.match(text, /\[REDACTED\]/);
+			assert.ok(text.includes(MARKER), text);
+		});
+
+		it("does not treat the missing-key placeholder as a credential to scrub", async () => {
+			assert.ok(MISSING_API_KEY_PLACEHOLDER.length >= 16);
+			const text = await pricingText(MISSING_API_KEY_PLACEHOLDER, {
+				echoed: MISSING_API_KEY_PLACEHOLDER,
+			});
+			assert.ok(text.includes(MISSING_API_KEY_PLACEHOLDER), text);
+			assert.doesNotMatch(text, /\[REDACTED\]/);
+		});
+
+		it("scrubs nothing when the operator key is unset or under the minimum length", async () => {
+			for (const key of [undefined, "short-key", "k".repeat(15)]) {
+				const text = await pricingText(key, {
+					echoed: key ?? "unset",
+					marker: MARKER,
+				});
+				assert.ok(text.includes(MARKER), `${key}: ${text}`);
+				assert.ok(text.includes(key ?? "unset"), `${key}: ${text}`);
+				assert.doesNotMatch(text, /\[REDACTED\]/, String(key));
+			}
+		});
 	});
 });

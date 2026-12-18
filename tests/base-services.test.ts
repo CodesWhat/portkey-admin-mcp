@@ -190,6 +190,29 @@ describe("BaseService construction", () => {
 		);
 	});
 
+	it("treats an empty or whitespace-only PORTKEY_BASE_URL as unset", () => {
+		process.env.PORTKEY_API_KEY = "environment-key";
+		for (const blank of ["", " ", "\t \n"]) {
+			process.env.PORTKEY_BASE_URL = blank;
+			const service = new TestBaseService();
+			assert.equal(service.exposedBaseUrl, "https://api.portkey.ai/v1");
+		}
+	});
+
+	it("keeps a set PORTKEY_BASE_URL as-is and lets an explicit override win", () => {
+		process.env.PORTKEY_API_KEY = "environment-key";
+		process.env.PORTKEY_BASE_URL = "https://gateway.example.com/v1";
+		assert.equal(
+			new TestBaseService().exposedBaseUrl,
+			"https://gateway.example.com/v1",
+		);
+		assert.equal(
+			new TestBaseService(undefined, "https://override.example.com/v1")
+				.exposedBaseUrl,
+			"https://override.example.com/v1",
+		);
+	});
+
 	it("accepts explicit private HTTP gateways only with both opt-ins", () => {
 		delete process.env.PORTKEY_ALLOW_PRIVATE_BASE_URL;
 		delete process.env.PORTKEY_ALLOW_INSECURE_HTTP;
@@ -452,6 +475,18 @@ describe("PortkeyService lifecycle", () => {
 		assert.equal(service.health instanceof HealthService, true);
 	});
 
+	it("constructs with an empty or whitespace-only PORTKEY_BASE_URL and shares the default-URL cache entry", () => {
+		process.env.PORTKEY_API_KEY = "container-key";
+		delete process.env.PORTKEY_BASE_URL;
+		const unset = getSharedPortkeyService("blank-url-key");
+
+		for (const blank of ["", "   "]) {
+			process.env.PORTKEY_BASE_URL = blank;
+			assert.doesNotThrow(() => new PortkeyService());
+			assert.equal(getSharedPortkeyService("blank-url-key"), unset);
+		}
+	});
+
 	it("rejects an unsafe environment base URL before constructing clients", () => {
 		process.env.PORTKEY_API_KEY = "container-key";
 		process.env.PORTKEY_BASE_URL = "http://169.254.169.254/latest/meta-data";
@@ -472,12 +507,12 @@ describe("PortkeyService lifecycle", () => {
 		assert.notEqual(otherBaseUrl, first);
 	});
 
-	it("rejects an empty base URL even after a default client is cached", () => {
+	it("rejects a malformed base URL even after a default client is cached", () => {
 		delete process.env.PORTKEY_BASE_URL;
 		const cached = getSharedPortkeyService("shared-key-empty-url");
 		assert.equal(getSharedPortkeyService("shared-key-empty-url"), cached);
 
-		process.env.PORTKEY_BASE_URL = "";
+		process.env.PORTKEY_BASE_URL = "not a URL";
 		assert.throws(
 			() => getSharedPortkeyService("shared-key-empty-url"),
 			/Invalid base URL/,
@@ -545,6 +580,59 @@ describe("BaseService guard mutants", () => {
 			},
 		};
 	}
+
+	it("keeps the key and an unbounded upstream-chosen ID out of the logged path", async () => {
+		const key = "caller+key/ABCD=EFGH~1234";
+		const svc = new TestBaseService(key, BASE_URL);
+		// migrate_prompt builds its next path from an ID an upstream list returned.
+		const hostileId = `${encodeURIComponent(key)}-${"z".repeat(5000)}`;
+		const path = `/prompts/${hostileId}`;
+		const { calls, restore } = captureLogs();
+		try {
+			enqueue({ ok: true });
+			await svc.read(path);
+			enqueue({ error: { message: "nope" } }, 404);
+			await assert.rejects(svc.read(path));
+		} finally {
+			restore();
+		}
+		const logged = [...calls.debug, ...calls.info, ...calls.error];
+		assert.equal(logged.length, 4);
+		for (const { extra } of logged) {
+			const loggedPath = String(extra.path);
+			assert.ok(!loggedPath.includes(key), loggedPath);
+			assert.ok(!loggedPath.includes(encodeURIComponent(key)), loggedPath);
+			assert.match(loggedPath, /^\/prompts\/\[REDACTED\]-z+\.\.\.$/);
+			assert.ok(loggedPath.length <= 512 + 3, "logged path not capped");
+		}
+		// An ordinary path is logged as it was.
+		const ordinary = captureLogs();
+		try {
+			enqueue({ ok: true });
+			await svc.read("/prompts/pp-abc123");
+		} finally {
+			ordinary.restore();
+		}
+		assert.equal(ordinary.calls.info[0]?.extra.path, "/prompts/pp-abc123");
+	});
+
+	it("MT41 logs a path of 512 characters whole and cuts one of 513", async () => {
+		const svc = new TestBaseService("test-key", BASE_URL);
+		const whole = `/prompts/${"a".repeat(512 - "/prompts/".length)}`;
+		const longer = `${whole}a`;
+		const { calls, restore } = captureLogs();
+		try {
+			enqueue({ ok: true });
+			await svc.read(whole);
+			enqueue({ ok: true });
+			await svc.read(longer);
+		} finally {
+			restore();
+		}
+		const infos = calls.info.map(({ extra }) => String(extra.path));
+		assert.equal(whole.length, 512);
+		assert.deepEqual(infos, [whole, `${whole}...`]);
+	});
 
 	it("accepts a hash fragment in the built path without refusing the request", async () => {
 		const svc = new TestBaseService("test-key", BASE_URL);
@@ -1003,6 +1091,162 @@ describe("validateUrl override flags and hints", () => {
 				value,
 			);
 		}
+	});
+});
+
+// MT31 (Stryker run 49460719673 on dev/0.16) left 20 survivors in
+// src/services/base.service.ts. The tests in "BaseService API key redaction"
+// kill the ones at 317, 327, 329, 330, 332, 333 and 335. The rest cannot change
+// behaviour. Line numbers are those of that run.
+//
+// - 98 `halves[0] ?? ""` to a sentinel string (never covered): `split("::")`
+//   always returns at least one element, so `halves[0]` is never undefined and
+//   the fallback never runs. The `halves[1] ?? ""` on the next line is a
+//   different case and is covered.
+// - 140 (four mutants) and 143 (seven mutants), the `::` and `::1` early
+//   returns and every mutation of their conditions: a host that skips them
+//   falls through to the IPv4-compatible check at the end. `::` and `::1`, and
+//   every other address whose first seven groups are zero, have a zero sixth
+//   group, so the embedded address is 0.x.y.z and isPrivateIpv4 is true for
+//   any first octet of 0. The early returns and the fall-through give the same
+//   answer for every input, so `ipv6[7] === 1` flipped to true or to `!== 1`
+//   cannot differ either. A scratch differential over every 8-group vector
+//   from `0 1 ffff 100 fc00 fe80` confirmed it for all eleven mutants.
+//
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left the same 12
+// survivors in this file, still equivalent (now one line further down, after
+// the import #377 added). That run predates #377's change to redactApiKey, which
+// now calls redactStringValues. Its mutants were applied by hand: an empty value
+// list, a sentinel value, returning the text as it is, and the placeholder
+// guard forced either way. The tests in "BaseService API key redaction" kill
+// all five.
+describe("BaseService API key redaction", () => {
+	const KEY = "sk-live-mt31-secret";
+
+	it("trims a padded PORTKEY_API_KEY, sends the bare key and redacts it from an upstream error", async () => {
+		// fetch strips whitespace from a header value, so upstream echoes the bare
+		// key. The service must hold the bare key for both sending and scrubbing.
+		process.env.PORTKEY_API_KEY = `  ${KEY}\n`;
+		const service = new TestBaseService(undefined, BASE_URL);
+		assert.equal(service.exposedApiKey, KEY);
+		enqueue({ error: { message: `Invalid key ${KEY}` } }, 401);
+
+		await assert.rejects(service.read("/resources"), (error: unknown) => {
+			assert.equal((error as Error).message, "Invalid key [REDACTED]");
+			return true;
+		});
+		assert.equal(capturedHeaders(0)["x-portkey-api-key"], KEY);
+	});
+
+	it("treats a whitespace-only PORTKEY_API_KEY as unset", () => {
+		process.env.PORTKEY_API_KEY = " \t\n";
+		assert.throws(
+			() => new TestBaseService(),
+			/PORTKEY_API_KEY environment variable is not set/,
+		);
+	});
+
+	it("redacts the API key from the message, slug, code and type of an upstream error", async () => {
+		const service = new TestBaseService(KEY, BASE_URL);
+		enqueue(
+			{
+				error: {
+					message: `Invalid key ${KEY}`,
+					slug: `slug-${KEY}`,
+					code: `code-${KEY}`,
+					type: `type-${KEY}`,
+				},
+			},
+			401,
+		);
+
+		await assert.rejects(service.read("/resources"), (error: unknown) => {
+			const fetchError = error as {
+				message: string;
+				response: {
+					message: string;
+					slug?: string;
+					code?: string;
+					type?: string;
+				};
+			};
+			assert.equal(fetchError.message, "Invalid key [REDACTED]");
+			assert.equal(fetchError.response.message, "Invalid key [REDACTED]");
+			assert.equal(fetchError.response.slug, "slug-[REDACTED]");
+			assert.equal(fetchError.response.code, "code-[REDACTED]");
+			assert.equal(fetchError.response.type, "type-[REDACTED]");
+			return true;
+		});
+	});
+
+	it("redacts every spelling of a key with +, / and = from the error and the HTTP failure log", async () => {
+		const key = "caller+key/ABCD=EFGH~1234";
+		const encoded = encodeURIComponent(key);
+		const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, (hex) =>
+			hex.toLowerCase(),
+		);
+		const jsonEscaped = JSON.stringify(key).slice(1, -1);
+		// A key with a quote and a backslash, so its JSON-escaped spelling differs.
+		const quoted = 'caller"key\\ABCD-EFGH-1234';
+		for (const [apiKey, echoes] of [
+			[key, [key, encoded, lowerHex]],
+			[quoted, [quoted, JSON.stringify(quoted).slice(1, -1)]],
+		] as const) {
+			const service = new TestBaseService(apiKey, BASE_URL);
+			enqueue(
+				{
+					error: {
+						message: `bad key ${echoes.join(" | ")} ; x=${encodeURIComponent(apiKey)}`,
+					},
+				},
+				401,
+			);
+			const original = Logger.error;
+			const logged: Array<Record<string, unknown>> = [];
+			Logger.error = ((_message: string, extra?: Record<string, unknown>) => {
+				logged.push(extra ?? {});
+			}) as typeof Logger.error;
+			let thrown = "";
+			try {
+				await assert.rejects(service.read("/resources"), (error: unknown) => {
+					thrown = (error as Error).message;
+					return true;
+				});
+			} finally {
+				Logger.error = original;
+			}
+			assert.equal(logged.length, 1);
+			const line = String(logged[0]?.error);
+			assert.match(line, /\[REDACTED\]/);
+			for (const spelling of [
+				apiKey,
+				encodeURIComponent(apiKey),
+				...echoes,
+				...(apiKey === key ? [jsonEscaped, lowerHex] : []),
+			]) {
+				assert.ok(!line.includes(spelling), `log line kept ${spelling}`);
+				assert.ok(!thrown.includes(spelling), `error kept ${spelling}`);
+			}
+		}
+	});
+
+	it("leaves the missing-credential placeholder as it is in an unauthenticated error", async () => {
+		const service = new TestBaseService(MISSING_API_KEY_PLACEHOLDER, BASE_URL);
+		enqueue(
+			{ error: { message: `not found: ${MISSING_API_KEY_PLACEHOLDER}` } },
+			404,
+		);
+
+		await assert.rejects(
+			service.readPublic("/model-configs/pricing/openai/gpt-5"),
+			(error: unknown) => {
+				assert.equal(
+					(error as Error).message,
+					`not found: ${MISSING_API_KEY_PLACEHOLDER}`,
+				);
+				return true;
+			},
+		);
 	});
 });
 

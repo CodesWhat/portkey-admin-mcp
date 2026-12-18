@@ -1,0 +1,3 @@
+list_workspaces get_log
+list_configs
+get_log	list_configs

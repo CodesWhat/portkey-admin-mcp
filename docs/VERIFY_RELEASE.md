@@ -37,10 +37,11 @@ Release source archives are byte-for-byte identical to the npm tarball.
 ## Verify release assets
 
 Each GitHub Release carries the npm tarball
-(`portkey-admin-mcp-<version>.tgz`) and a CycloneDX SBOM of its production
-dependencies (`portkey-admin-mcp-<version>.cdx.json`). Both have GitHub
-artifact attestations. Download the assets, then verify them with the GitHub
-CLI:
+(`portkey-admin-mcp-<version>.tgz`), a CycloneDX SBOM of its production
+dependencies (`portkey-admin-mcp-<version>.cdx.json`) and the Claude Desktop
+extension (`portkey-admin-mcp-<version>.mcpb`). The tarball and the extension
+have GitHub artifact attestations, and the SBOM has one that names the tarball
+as its subject. Download the assets, then verify them with the GitHub CLI:
 
 ```bash
 gh release download v<version> --repo CodesWhat/portkey-admin-mcp --pattern 'portkey-admin-mcp-*'
@@ -51,12 +52,35 @@ jq -e --slurpfile sbom portkey-admin-mcp-<version>.cdx.json \
   verified-sbom-attestations.json
 ```
 
-The first verify checks the SLSA build provenance. The second checks the SBOM
-attestation, which names the tarball as its subject, so verify the `.tgz` and
+The first verify checks the SLSA build provenance, and the same command works
+on the `.mcpb` extension (`gh attestation verify
+portkey-admin-mcp-<version>.mcpb --repo CodesWhat/portkey-admin-mcp`). The
+second checks the SBOM attestation, which names the tarball as its subject, so verify the `.tgz` and
 not the `.cdx.json`. The signed SBOM is carried inside that attestation, so the
 `jq` step checks that the downloaded `.cdx.json` matches it; a swapped release
 asset fails there. Releases published before the attestations were added have
 neither asset.
+
+## Rebuild the extension and compare
+
+The `.mcpb` is reproducible: two builds of the same commit give the same
+sha256, and CI checks that on every run. The build stamps staged files with
+`SOURCE_DATE_EPOCH` when it is set and otherwise with the commit time of the
+checked-out commit, and it pins `TZ=UTC` for packing. To check a release asset
+against the source, check out the tag, build, and compare:
+
+```bash
+git clone --branch v<version> https://github.com/CodesWhat/portkey-admin-mcp.git
+cd portkey-admin-mcp
+npm ci --ignore-scripts
+npm run build:mcpb
+shasum -a 256 dist-mcpb/portkey-admin-mcp-<version>.mcpb
+shasum -a 256 portkey-admin-mcp-<version>.mcpb
+```
+
+The two hashes should match. Run the build from a checkout of the tag, because
+the commit time comes from git. A different commit, or a different
+`SOURCE_DATE_EPOCH`, gives a different hash.
 
 ## Verify project metadata
 

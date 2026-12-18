@@ -47,6 +47,11 @@ describe("diffJson", () => {
 		]);
 	});
 
+	// CV35: compareKeys never returns its final 0 (equal keys), so that branch has
+	// no test. It only sorts Object.keys() output and a Set of those keys, and
+	// neither holds the same key twice. The line that declares diffJson also
+	// shows as uncovered in node's report. That is a source-map artifact of the
+	// function header, not code that doesn't run.
 	it("orders object changes by key regardless of insertion order", () => {
 		const a = diffJson({ z: 1, a: 1 }, { a: 2, z: 2 });
 		const b = diffJson({ a: 1, z: 1 }, { z: 2, a: 2 });
@@ -188,6 +193,69 @@ describe("diffRedacted", () => {
 			{ path: "mode", op: "replace", before: "simple", after: "semantic" },
 		]);
 	});
+
+	it("masks userinfo in a changed URL string on both sides, as redactCredentials does", () => {
+		assert.deepEqual(
+			diffRedacted(
+				{
+					webhook_url: "https://u1:p1@hook.example/a",
+					custom_host: "u2:p2@gateway.example",
+				},
+				{
+					webhook_url: "https://u4:p4@hook.example/b",
+					custom_host: "u5:p5@gateway.example",
+				},
+			),
+			[
+				{
+					path: "custom_host",
+					op: "replace",
+					before: "[REDACTED]@gateway.example",
+					after: "[REDACTED]@gateway.example",
+				},
+				{
+					path: "webhook_url",
+					op: "replace",
+					before: "https://[REDACTED]@hook.example/a",
+					after: "https://[REDACTED]@hook.example/b",
+				},
+			],
+		);
+	});
+});
+
+describe("diffJson redact key", () => {
+	it("passes the object key a value sits under, and undefined at the root and for array elements", () => {
+		const seen: Array<[unknown, string | undefined]> = [];
+		diffJson(
+			{ a: [1], b: 1 },
+			{ a: [2, 3], b: 2 },
+			{
+				redact: (value, key) => {
+					seen.push([value, key]);
+					return value;
+				},
+			},
+		);
+		assert.deepEqual(seen, [
+			[1, undefined],
+			[2, undefined],
+			[3, undefined],
+			[1, "b"],
+			[2, "b"],
+		]);
+		const root: Array<[unknown, string | undefined]> = [];
+		diffJson("x", "y", {
+			redact: (value, key) => {
+				root.push([value, key]);
+				return value;
+			},
+		});
+		assert.deepEqual(root, [
+			["x", undefined],
+			["y", undefined],
+		]);
+	});
 });
 
 describe("keys that share a name with an inherited property", () => {
@@ -282,6 +350,52 @@ describe("keys that share a name with an inherited property", () => {
 		}
 	});
 
+	it("MT41 keeps an undefined array element past the shared length", () => {
+		assert.deepEqual(diffJson([1], [1, undefined]), [
+			{ path: "[1]", op: "add", after: undefined },
+		]);
+		assert.deepEqual(diffJson([1, undefined], [1]), [
+			{ path: "[1]", op: "remove", before: undefined },
+		]);
+		assert.deepEqual(diffJson([1, 2], [1, 5, undefined, 7]), [
+			{ path: "[1]", op: "replace", before: 2, after: 5 },
+			{ path: "[2]", op: "add", after: undefined },
+			{ path: "[3]", op: "add", after: 7 },
+		]);
+	});
+
+	it("MT41 masks nothing when only a mask is given", () => {
+		assert.deepEqual(diffJson({ a: 1 }, { a: 2 }, { mask: () => "M" }), [
+			{ path: "a", op: "replace", before: 1, after: 2 },
+		]);
+		assert.deepEqual(
+			diffJson(
+				{ a: 1 },
+				{ a: 2 },
+				{ mask: () => "M", isSensitiveKey: () => true },
+			),
+			[{ path: "a", op: "replace", before: "M", after: "M" }],
+		);
+	});
+
+	it("MT41 orders many keys by code unit whatever order they arrive in", () => {
+		const count = 400;
+		const names = Array.from(
+			{ length: count },
+			(_, index) => `k${String((index * 7919) % count).padStart(4, "0")}`,
+		);
+		const before: Record<string, number> = {};
+		const after: Record<string, number> = {};
+		for (const [index, name] of names.entries()) {
+			before[name] = index;
+			after[name] = index + 1;
+		}
+		const paths = diffJson(before, after).map((change) => change.path);
+
+		assert.equal(paths.length, count);
+		assert.deepEqual(paths, [...names].sort());
+	});
+
 	it("diffRedacted reports the same inherited-name adds and removes", () => {
 		assert.deepEqual(diffRedacted({}, { toString: 1, valueOf: 2 }), [
 			{ path: "toString", op: "add", after: 1 },
@@ -302,3 +416,20 @@ describe("keys that share a name with an inherited property", () => {
 		);
 	});
 });
+
+// MT41 (scoped local run on 0fb7ce9) over the lines PF1 changed in
+// src/lib/json-diff.ts left 10 survivors. 2 are killed in the "MT41" tests
+// above (`Math.min` to `Math.max` over the shared array length, and the
+// `?? false` default for a key with no isSensitiveKey). These 8 cannot change
+// observable behaviour, so they have no test. Line numbers are those of that
+// run.
+//
+// - 43 `a < b` to `a <= b`, and 44 `a > b` to `>=`, `<=`, true and false, in
+//   compareKeys: it only ever compares two different keys, since the key sets
+//   are unique. The result for `a === b` is never read, and V8's sort acts on
+//   a comparator result only as negative or not (the 400-key test above still
+//   orders the same under a comparator that never returns 1).
+// - 48 `.filter(...)` and `.sort(compareKeys)` dropped from definedKeys, and
+//   49 the filter's condition to true: a key holding undefined reads as
+//   undefined through ownValue, so walk treats it as absent either way, and
+//   the caller sorts the merged key list again.

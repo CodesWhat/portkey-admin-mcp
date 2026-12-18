@@ -142,11 +142,32 @@ export interface ListConfigsParams {
 	current_page?: number;
 }
 
-function parseConfigValue(
+export const CONFIG_NOT_JSON_MESSAGE =
+	"Portkey returned a config that is not valid JSON";
+export const CONFIG_NOT_OBJECT_MESSAGE =
+	"Portkey returned a config that is not a JSON object";
+
+// A config can hold provider credentials. Newer V8 JSON.parse errors quote a
+// slice of the input, so a parse failure is replaced by a fixed message and
+// the original error is neither echoed nor kept as `cause`.
+export function parseConfigValue(
 	value: string | ConfigDetails | null | undefined,
 ): ConfigDetails {
 	if (typeof value === "string") {
-		return JSON.parse(value || "{}") as ConfigDetails;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(value || "{}");
+		} catch {
+			throw new Error(CONFIG_NOT_JSON_MESSAGE);
+		}
+		if (
+			typeof parsed !== "object" ||
+			parsed === null ||
+			Array.isArray(parsed)
+		) {
+			throw new Error(CONFIG_NOT_OBJECT_MESSAGE);
+		}
+		return parsed as ConfigDetails;
 	}
 	return value ?? ({} as ConfigDetails);
 }
@@ -229,7 +250,7 @@ export class ConfigsService extends BaseService {
 			...response,
 			data: response.data.map((version) => ({
 				...version,
-				config: JSON.parse(version.config || "{}") as ConfigDetails,
+				config: parseConfigValue(version.config),
 			})),
 		};
 	}

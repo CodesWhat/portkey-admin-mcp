@@ -50,12 +50,14 @@ export type * from "./workspaces.service.js";
 export { WorkspacesService } from "./workspaces.service.js";
 
 import { createHmac, randomBytes } from "node:crypto";
+import { resolveBaseUrlEnv } from "../lib/base-url.js";
 import { AccessPoliciesService } from "./access-policies.service.js";
 import { AnalyticsService } from "./analytics.service.js";
 import { AuditService } from "./audit.service.js";
 import {
 	DEFAULT_BASE_URL,
 	MISSING_API_KEY_PLACEHOLDER,
+	readOperatorApiKey,
 } from "./base.service.js";
 import { CollectionsService } from "./collections.service.js";
 import { ConfigsService } from "./configs.service.js";
@@ -82,7 +84,7 @@ import { WorkspacesService } from "./workspaces.service.js";
 const SERVICE_CACHE_HMAC_KEY = randomBytes(32);
 
 function resolvePortkeyApiKey(apiKey?: string): string {
-	const resolvedApiKey = apiKey ?? process.env.PORTKEY_API_KEY;
+	const resolvedApiKey = apiKey ?? readOperatorApiKey();
 	if (!resolvedApiKey) {
 		throw new Error(
 			"Portkey API key is required. Either pass it to the PortkeyService constructor " +
@@ -93,7 +95,7 @@ function resolvePortkeyApiKey(apiKey?: string): string {
 }
 
 function resolveSharedPortkeyApiKey(apiKey?: string): string {
-	return apiKey ?? process.env.PORTKEY_API_KEY ?? MISSING_API_KEY_PLACEHOLDER;
+	return apiKey ?? readOperatorApiKey() ?? MISSING_API_KEY_PLACEHOLDER;
 }
 
 function getSharedServiceCacheKey(apiKey: string): string {
@@ -105,7 +107,7 @@ function getSharedServiceCacheKey(apiKey: string): string {
 		.digest("hex");
 	return JSON.stringify({
 		apiKey: keyDigest,
-		baseUrl: process.env.PORTKEY_BASE_URL ?? DEFAULT_BASE_URL,
+		baseUrl: resolveBaseUrlEnv() ?? DEFAULT_BASE_URL,
 	});
 }
 
@@ -142,7 +144,7 @@ export class PortkeyService {
 
 	constructor(apiKey?: string) {
 		const resolvedApiKey = resolvePortkeyApiKey(apiKey);
-		const resolvedBaseUrl = process.env.PORTKEY_BASE_URL ?? DEFAULT_BASE_URL;
+		const resolvedBaseUrl = resolveBaseUrlEnv() ?? DEFAULT_BASE_URL;
 		this.accessPolicies = new AccessPoliciesService(
 			resolvedApiKey,
 			resolvedBaseUrl,

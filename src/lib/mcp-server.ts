@@ -5,9 +5,17 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
-	getSharedPortkeyService,
-	type PortkeyService,
-} from "../services/index.js";
+	MISSING_API_KEY_PLACEHOLDER,
+	readOperatorApiKey,
+} from "../services/base.service.js";
+import { getSharedPortkeyService, PortkeyService } from "../services/index.js";
+import {
+	createToolRegistry,
+	DISCOVER_TOOL_NAMES,
+	registerDiscoverTools,
+	TOOL_MODES,
+	type ToolMode,
+} from "../tools/discover.js";
 import {
 	getToolCatalog,
 	isToolDomain,
@@ -16,7 +24,10 @@ import {
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../tools/index.js";
+import { MIN_CALLER_KEY_LENGTH } from "./caller-key.js";
+import { parseStrictBooleanFlag } from "./config.js";
 import { Logger } from "./logger.js";
+import { registerRunbookPrompts } from "./runbook-prompts.js";
 
 const PACKAGE_JSON_URL_CANDIDATES = [
 	new URL("../../package.json", import.meta.url),
@@ -44,6 +55,9 @@ const READ_ONLY_INSTRUCTIONS =
 	" This server is in read-only mode, so write tools are not available and only read tools such as list_* and get_* can be called.";
 const TOOL_LIST_INSTRUCTIONS =
 	" Only a subset of tools is enabled on this server, so a tool you expect may not be available.";
+const DISCOVER_INSTRUCTIONS =
+	" This server is in discover mode and lists only search_tools, describe_tool and call_tool: use search_tools to find a tool, describe_tool for its input schema, then call_tool to run it.";
+const MAX_TOOL_INPUT_ELEMENTS = 10_000;
 const WORKFLOW_GUIDE_URI = "portkey-admin://docs/workflow-guide";
 const WORKFLOW_GUIDE_RESOURCE = `# Portkey Admin MCP Workflow Guide
 
@@ -214,21 +228,30 @@ export function resolveToolDomains(
 export function parseReadOnlyMode(
 	rawValue: string | undefined = process.env.PORTKEY_READ_ONLY,
 ): boolean {
+	return parseStrictBooleanFlag("PORTKEY_READ_ONLY", rawValue);
+}
+
+/**
+ * Parse PORTKEY_TOOL_MODE. Unset or empty is `full`; `discover` swaps the tool
+ * list for search_tools, describe_tool and call_tool. Anything else throws so a
+ * typo can't quietly leave the full 226-tool list on a small context window.
+ */
+export function parseToolMode(
+	rawValue: string | undefined = process.env.PORTKEY_TOOL_MODE,
+): ToolMode {
 	const trimmed = rawValue?.trim();
 	if (!trimmed) {
-		return false;
+		return "full";
 	}
 
 	const normalized = trimmed.toLowerCase();
-	if (normalized === "true" || normalized === "1") {
-		return true;
-	}
-	if (normalized === "false" || normalized === "0") {
-		return false;
+	const mode = TOOL_MODES.find((candidate) => candidate === normalized);
+	if (mode) {
+		return mode;
 	}
 
 	throw new Error(
-		`Invalid PORTKEY_READ_ONLY value: ${trimmed}. Must be 'true', 'false', '1' or '0'`,
+		`Invalid PORTKEY_TOOL_MODE value: ${trimmed}. Must be 'full' or 'discover'`,
 	);
 }
 
@@ -270,9 +293,11 @@ export function parseToolExcludelist(
  * intended. A write tool named while read-only is on is a known name: the
  * read-only filter drops it at registration.
  */
-export function resolveToolNameFilter(): ToolNameFilter {
-	const allowTools = parseToolAllowlist();
-	const excludeTools = parseToolExcludelist();
+export function resolveToolNameFilter(
+	env: NodeJS.ProcessEnv = process.env,
+): ToolNameFilter {
+	const allowTools = parseToolNameList(env.PORTKEY_TOOLS);
+	const excludeTools = parseToolNameList(env.PORTKEY_TOOLS_EXCLUDE);
 	const catalog = getToolCatalog();
 	const problems: string[] = [];
 	for (const [envName, names] of [
@@ -333,31 +358,66 @@ function assertToolsRegistered(
 }
 
 /**
- * Log one info line when read-only mode or a tool name list is on, with how
- * many tools are left registered. Counts against a stub server so it needs no
- * Portkey credentials and builds no real server. Throws on an invalid
- * PORTKEY_READ_ONLY value, an unknown tool name, or lists that leave no tools.
- * Call once at startup.
+ * Log one info line when read-only mode, a tool name list or discover mode is
+ * on, with how many tools are left registered. In discover mode that is the
+ * underlying set behind call_tool, not the three tools clients see. Counts
+ * against a stub server so it needs no Portkey credentials and builds no real
+ * server. Throws on an invalid PORTKEY_READ_ONLY or PORTKEY_TOOL_MODE value, an
+ * unknown tool name, or lists that leave no tools. Call once at startup.
  */
 export function logToolFilter(): void {
 	const readOnly = parseReadOnlyMode();
+	const toolMode = parseToolMode();
 	const nameFilter = resolveToolNameFilter();
 	const filters = activeToolFilters(readOnly, nameFilter);
-	if (filters.length === 0) {
+	if (filters.length === 0 && toolMode === "full") {
 		return;
 	}
 
+	const domains = resolveToolDomains();
 	const toolCount = registerAllTools(
 		{ registerTool: () => undefined } as unknown as McpServer,
 		{} as PortkeyService,
-		{ domains: resolveToolDomains(), readOnly, ...nameFilter },
+		{ domains, readOnly, ...nameFilter },
 	);
 	assertToolsRegistered(toolCount, readOnly, nameFilter);
 
+	if (toolCount === 0) {
+		// assertToolsRegistered already threw when a name list is active, so this
+		// is the domain and read-only selection alone. In discover mode the count
+		// is the registry behind call_tool, so zero still leaves nothing to call.
+		const selection = [
+			...(domains ? [`PORTKEY_TOOL_DOMAINS=${domains.join(",")}`] : []),
+			...(readOnly ? ["PORTKEY_READ_ONLY=true"] : []),
+			...(toolMode === "discover" ? ["PORTKEY_TOOL_MODE=discover"] : []),
+		];
+		Logger.warn(
+			`The server exposes no tools: the active selection (${selection.join(", ")}) leaves nothing registered. Widen PORTKEY_TOOL_DOMAINS or turn off PORTKEY_READ_ONLY`,
+			{ metadata: { toolCount, selection } },
+		);
+		return;
+	}
+
+	const discoverNote =
+		toolMode === "discover"
+			? `. Discover mode is on (PORTKEY_TOOL_MODE): clients see ${DISCOVER_TOOL_NAMES.length} tools and reach the ${toolCount} registered tools through call_tool`
+			: "";
+	const modeMetadata =
+		toolMode === "discover"
+			? { toolMode, exposedToolCount: DISCOVER_TOOL_NAMES.length }
+			: {};
+
+	if (filters.length === 0) {
+		Logger.info(discoverNote.slice(". ".length), {
+			metadata: { toolCount, ...modeMetadata },
+		});
+		return;
+	}
+
 	if (!nameFilter.allowTools && !nameFilter.excludeTools) {
 		Logger.info(
-			`Read-only mode is on (PORTKEY_READ_ONLY): ${toolCount} read tools registered`,
-			{ metadata: { toolCount } },
+			`Read-only mode is on (PORTKEY_READ_ONLY): ${toolCount} read tools registered${discoverNote}`,
+			{ metadata: { toolCount, ...modeMetadata } },
 		);
 		return;
 	}
@@ -372,15 +432,36 @@ export function logToolFilter(): void {
 		`Tool filter is on (${filters.join(", ")}): ${toolCount} tools registered` +
 			(droppedWriteTools.length > 0
 				? `. Read-only mode left out write tools named in PORTKEY_TOOLS: ${droppedWriteTools.join(", ")}`
-				: ""),
+				: "") +
+			discoverNote,
 		{
 			metadata: {
 				toolCount,
 				filters,
 				...(droppedWriteTools.length > 0 ? { droppedWriteTools } : {}),
+				...modeMetadata,
 			},
 		},
 	);
+}
+
+/**
+ * Wrap `server` so every tool that reaches `registerTool` is added to `names`.
+ * Tool filters run inside registerAllTools before it calls registerTool, so the
+ * set holds exactly the tools tools/list will return.
+ */
+function recordRegisteredTools(
+	server: McpServer,
+	names: Set<string>,
+): McpServer {
+	const registerTool = server.registerTool.bind(server);
+	const recording = Object.create(server) as McpServer;
+	recording.registerTool = ((name: string, ...rest: unknown[]) => {
+		const registered = Reflect.apply(registerTool, server, [name, ...rest]);
+		names.add(name);
+		return registered;
+	}) as McpServer["registerTool"];
+	return recording;
 }
 
 /**
@@ -396,25 +477,75 @@ export interface McpServerResult {
 export interface CreateMcpServerOptions {
 	toolDomains?: readonly ToolDomain[];
 	/**
+	 * A caller's own Portkey API key (HTTP mode with PORTKEY_CALLER_KEYS). The
+	 * server gets a service built for this key alone, never cached or shared,
+	 * and the key is scrubbed from every tool result.
+	 */
+	portkeyApiKey?: string;
+	/**
 	 * Force read-only mode on. It can only tighten: PORTKEY_READ_ONLY=true
 	 * still applies when this is false or unset.
 	 */
 	readOnly?: boolean;
+	/**
+	 * Tool mode. Unset follows PORTKEY_TOOL_MODE, which defaults to `full`. An
+	 * invalid PORTKEY_TOOL_MODE still throws when this is set.
+	 */
+	toolMode?: ToolMode;
 }
 
 /**
- * Create and configure an MCP server with all tools registered
+ * The keys a server's tool results and diagnostics must never carry: the
+ * caller's key when one was given, and the operator's PORTKEY_API_KEY, read the
+ * same way getSharedPortkeyService reads it. A caller's key is always scrubbed.
+ * The operator key is scrubbed too, because an upstream record can hold it even
+ * when the request ran on a caller's key. An operator key under the caller-key
+ * minimum is left out, since scrubbing a short value would mangle every result.
+ */
+export function resolveRedactValues(
+	portkeyApiKey: string | undefined,
+): string[] {
+	const values = portkeyApiKey === undefined ? [] : [portkeyApiKey];
+	const key = readOperatorApiKey();
+	if (
+		key !== undefined &&
+		key.length >= MIN_CALLER_KEY_LENGTH &&
+		key !== MISSING_API_KEY_PLACEHOLDER &&
+		key !== portkeyApiKey
+	) {
+		values.push(key);
+	}
+	return values;
+}
+
+/**
+ * Create and configure an MCP server with all tools registered. In discover
+ * mode the server lists only search_tools, describe_tool and call_tool and the
+ * filtered tool set sits behind call_tool.
  * @returns McpServerResult with server and service instances
  */
 export function createMcpServer(
 	options: CreateMcpServerOptions = {},
 ): McpServerResult {
+	const { portkeyApiKey } = options;
 	const readOnly = parseReadOnlyMode() || options.readOnly === true;
+	const configuredToolMode = parseToolMode();
+	const toolMode = options.toolMode ?? configuredToolMode;
 	const nameFilter = resolveToolNameFilter();
 
-	// Reuse the service facade across MCP server instances to avoid rebuilding
-	// the entire domain-service graph for each stateless/request-scoped server.
-	const service = getSharedPortkeyService();
+	if (portkeyApiKey === MISSING_API_KEY_PLACEHOLDER || portkeyApiKey === "") {
+		throw new Error("A valid Portkey API key is required");
+	}
+	// A caller key gets a service graph of its own for this server only. It must
+	// never go through getSharedPortkeyService, which memoizes by key. Without
+	// one, reuse the shared facade across MCP server instances to avoid
+	// rebuilding the entire domain-service graph for each stateless server.
+	// Discover mode builds its registry from this same service, so call_tool
+	// runs with the caller's key too.
+	const service =
+		portkeyApiKey === undefined
+			? getSharedPortkeyService()
+			: new PortkeyService(portkeyApiKey);
 
 	// Create MCP server
 	const server = new McpServer(
@@ -423,7 +554,14 @@ export function createMcpServer(
 			version: PACKAGE_VERSION,
 		},
 		{
-			maxToolInputElements: 10_000,
+			// call_tool wraps the target's arguments in {name, arguments}, so an
+			// outer cap would count the envelope and answer with call_tool's name.
+			// Discover mode leaves the outer server uncapped. The registry applies
+			// MAX_TOOL_INPUT_ELEMENTS to the inner arguments exactly as a direct
+			// call does, and the three discovery tools only read a few top-level
+			// fields.
+			maxToolInputElements:
+				toolMode === "discover" ? undefined : MAX_TOOL_INPUT_ELEMENTS,
 			capabilities: {
 				prompts: { listChanged: false },
 				resources: { listChanged: false },
@@ -441,23 +579,50 @@ export function createMcpServer(
 				(readOnly ? READ_ONLY_INSTRUCTIONS : "") +
 				(nameFilter.allowTools || nameFilter.excludeTools
 					? TOOL_LIST_INSTRUCTIONS
-					: ""),
+					: "") +
+				(toolMode === "discover" ? DISCOVER_INSTRUCTIONS : ""),
 		},
 	);
 
 	registerServerPromptsAndResources(server);
 
-	// Register all Admin API tools
-	const toolCount = registerAllTools(server, service, {
+	// Register all Admin API tools. Discover mode registers them on an internal
+	// registry instead and exposes only the three discovery tools.
+	// `registeredTools` records the tools a runbook can actually use, because a
+	// runbook is only offered when every tool it names is registered. In full
+	// mode that is what survives the domain, read-only and name filters. In
+	// discover mode it is the registry's tools, which are what call_tool can run.
+	const registeredTools = new Set<string>();
+	const toolOptions = {
 		domains: resolveToolDomains(options.toolDomains),
+		redactValues: resolveRedactValues(portkeyApiKey),
 		readOnly,
 		...nameFilter,
-	});
+	};
+	let toolCount: number;
+	if (toolMode === "discover") {
+		const registry = createToolRegistry(service, {
+			...toolOptions,
+			maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
+		});
+		registerDiscoverTools(server, registry, { readOnly });
+		toolCount = registry.tools.size;
+		for (const name of registry.tools.keys()) {
+			registeredTools.add(name);
+		}
+	} else {
+		toolCount = registerAllTools(
+			recordRegisteredTools(server, registeredTools),
+			service,
+			toolOptions,
+		);
+	}
 	// A per-request ?tools= may legitimately land on a domain the lists leave
 	// empty, so only the server-wide configuration is held to a non-empty result.
 	if (!options.toolDomains) {
 		assertToolsRegistered(toolCount, readOnly, nameFilter);
 	}
+	registerRunbookPrompts(server, registeredTools, toolMode);
 
 	return {
 		server,

@@ -6,12 +6,12 @@
 		"url": "https://github.com/CodesWhat/portkey-admin-mcp",
 		"source": "github"
 	},
-	"version": "0.16.18",
+	"version": "0.17.0-rc.1",
 	"packages": [
 		{
 			"registryType": "npm",
 			"identifier": "portkey-admin-mcp",
-			"version": "0.16.18",
+			"version": "0.17.0-rc.1",
 			"transport": {
 				"type": "stdio"
 			},
@@ -26,6 +26,13 @@
 				{
 					"name": "PORTKEY_TOOL_DOMAINS",
 					"description": "Optional comma-separated tool domains to expose, for example prompts,analytics",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
+					"name": "PORTKEY_CALLER_KEYS",
+					"description": "HTTP transport only: true or 1 lets each caller send their own Portkey key in the x-portkey-api-key header; required also rejects requests without one, even when PORTKEY_API_KEY is set. Off by default; stdio ignores it. Any other value stops startup",
 					"isRequired": false,
 					"format": "string",
 					"isSecret": false
@@ -52,8 +59,15 @@
 					"isSecret": false
 				},
 				{
+					"name": "PORTKEY_TOOL_MODE",
+					"description": "Set to discover to list only search_tools, describe_tool and call_tool instead of every tool, for clients with small context windows. Accepts full (default) or discover; any other value stops startup",
+					"isRequired": false,
+					"format": "string",
+					"isSecret": false
+				},
+				{
 					"name": "PORTKEY_BASE_URL",
-					"description": "Portkey Admin API base URL. Defaults to https://api.portkey.ai/v1; a Prisma AIRS or Strata Cloud Manager URL is not compatible",
+					"description": "Portkey Admin API base URL. Defaults to https://api.portkey.ai/v1, and an empty or blank value falls back to it; a Prisma AIRS or Strata Cloud Manager URL is not compatible",
 					"isRequired": false,
 					"format": "string",
 					"isSecret": false

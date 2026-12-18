@@ -16,6 +16,48 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
+test("candidate versions leave stable distribution channels in place", (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "portkey-candidate-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const metadata = join(directory, "package.json");
+	writeFileSync(
+		join(directory, "git"),
+		'#!/bin/sh\ncat "$PORTKEY_TEST_RELEASE_METADATA"\n',
+		{ mode: 0o755 },
+	);
+
+	for (const config of ["vercel.json", "website/vercel.json"]) {
+		const { ignoreCommand } = JSON.parse(
+			readFileSync(join(root, config), "utf8"),
+		);
+		for (const [channel, version, code] of [
+			["production", "0.17.0-rc.1", 0],
+			["production", "0.17.0", 1],
+			["preview", "0.17.0-rc.1", 1],
+		] as const) {
+			writeFileSync(metadata, JSON.stringify({ version }));
+			const result = spawnSync("sh", ["-c", ignoreCommand], {
+				env: {
+					...process.env,
+					PATH: `${directory}:${process.env.PATH}`,
+					PORTKEY_TEST_RELEASE_METADATA: metadata,
+					VERCEL_ENV: channel,
+				},
+			});
+			assert.equal(result.status, code, `${config} ${channel} ${version}`);
+		}
+	}
+
+	const workflow = readFileSync(
+		join(root, ".github/workflows/release.yml"),
+		"utf8",
+	);
+	assert.match(
+		workflow,
+		/ {2}publish-registry:\n(?: {4}[^\n]+\n)*? {4}if: \$\{\{ !contains\(needs\.release-ref\.outputs\.tag, '-'\) \}\}/,
+	);
+});
+
 test("Docker startup selects the same normalized transport as its probe", (t) => {
 	const directory = mkdtempSync(join(tmpdir(), "portkey-launcher-"));
 	t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -206,8 +248,16 @@ test("every publishing job uses the protected release environment", () => {
 	);
 	assert.equal(
 		workflowSource.match(/^\s{4}environment: release$/gm)?.length,
-		3,
-		"GitHub Release, npm publish, and MCP Registry publish must all use the release environment",
+		4,
+		"GitHub Release, npm publish, MCP Registry publish and the attestation signing job must all use the release environment",
+	);
+	const attestHeader = workflowSource.match(
+		/^ {2}attest-release-assets:\n[\s\S]*?(?=^ {2}permissions:|^ {4}permissions:)/m,
+	);
+	assert.match(
+		attestHeader?.[0] ?? "",
+		/^ {4}environment: release$/m,
+		"attest-release-assets holds id-token: write and must run in the release environment",
 	);
 	assert.match(
 		releaseGuide,
@@ -240,7 +290,7 @@ test("release assets get an SBOM and attestations without gating the npm publish
 	assert.match(workflowSource, /node scripts\/generate-sbom\.mjs "\$sbom"/);
 	assert.match(
 		attestJob,
-		/needs: \[release-ref, github-release, package-npm\]/,
+		/needs: \[release-ref, github-release, package-npm, package-mcpb\]/,
 	);
 	assert.match(
 		attestJob,
@@ -256,6 +306,150 @@ test("release assets get an SBOM and attestations without gating the npm publish
 		"publish-npm must not wait on the attestation job",
 	);
 	assert.match(publishJob, /--provenance/);
+});
+
+test("the MCPB manifest tracks the package and keeps the API key in the secret store", () => {
+	const packageJson = readJson("package.json");
+	const manifest = readJson("mcpb/manifest.json");
+	const server = manifest.server as {
+		type: string;
+		entry_point: string;
+		mcp_config: {
+			command: string;
+			args: string[];
+			env: Record<string, string>;
+		};
+	};
+	const userConfig = manifest.user_config as Record<
+		string,
+		Record<string, unknown>
+	>;
+	const bin = packageJson.bin as Record<string, string>;
+
+	assert.equal(manifest.name, packageJson.name);
+	assert.equal(manifest.version, packageJson.version);
+	assert.equal(manifest.license, packageJson.license);
+	assert.equal(manifest.tools_generated, true);
+
+	assert.equal(userConfig.portkey_api_key?.type, "string");
+	assert.equal(userConfig.portkey_api_key?.sensitive, true);
+	assert.equal(userConfig.portkey_api_key?.required, true);
+	assert.equal(
+		server.mcp_config.env.PORTKEY_API_KEY,
+		`\${user_config.portkey_api_key}`,
+	);
+	for (const [key, option] of Object.entries(userConfig)) {
+		if (key !== "portkey_api_key") {
+			assert.notEqual(option.sensitive, true, `${key} must not be sensitive`);
+		}
+	}
+
+	assert.equal(server.type, "node");
+	assert.equal(server.entry_point, bin["portkey-admin-mcp"]);
+	assert.equal(server.entry_point, packageJson.main);
+	assert.equal(server.mcp_config.command, "node");
+	assert.deepEqual(server.mcp_config.args, [
+		`\${__dirname}/${server.entry_point}`,
+	]);
+
+	const buildScript = readFileSync(`${root}scripts/build-mcpb.mjs`, "utf8");
+	assert.match(buildScript, /npm.*"ci", "--omit=dev", "--ignore-scripts"/s);
+	assert.match(buildScript, /portkey-admin-mcp-\$\{version\}\.mcpb/);
+});
+
+test("the release workflow builds, attests and uploads the MCPB bundle", () => {
+	const workflowSource = readFileSync(
+		`${root}.github/workflows/release.yml`,
+		"utf8",
+	);
+	const jobBlock = (name: string): string => {
+		const match = workflowSource.match(
+			new RegExp(
+				`^ {2}${name}:\\n[\\s\\S]*?(?=^ {2}[a-z][\\w-]*:\\n|(?![\\s\\S]))`,
+				"m",
+			),
+		);
+		assert.ok(match, `release.yml must define the ${name} job`);
+		return match[0];
+	};
+	const npmJob = jobBlock("package-npm");
+	const mcpbJob = jobBlock("package-mcpb");
+	const publishJob = jobBlock("publish-npm");
+	const attestJob = jobBlock("attest-release-assets");
+
+	// The bundle is built in its own read-only job so a bundle failure can
+	// never fail package-npm or hold up publish-npm.
+	assert.doesNotMatch(npmJob, /build-mcpb|release-mcpb/);
+	assert.match(mcpbJob, /node scripts\/build-mcpb\.mjs/);
+	assert.match(mcpbJob, /dist-mcpb\/portkey-admin-mcp-\$\{VERSION\}\.mcpb/);
+	assert.match(mcpbJob, /name: release-mcpb/);
+	assert.match(mcpbJob, /permissions:\n\s+contents: read\n/);
+	assert.doesNotMatch(mcpbJob, /id-token|attestations|contents: write/);
+	assert.match(mcpbJob, /needs: \[release-ref, ci, package-npm\]/);
+	assert.doesNotMatch(
+		// The block runs on into the next job's leading comment, so drop comments.
+		publishJob.replace(/^\s*#.*$/gm, ""),
+		/package-mcpb/,
+		"publish-npm must not wait on the MCPB job",
+	);
+
+	// attest-release-assets still ships the tarball and SBOM when the bundle
+	// job failed, and takes the bundle only when it succeeded.
+	assert.match(attestJob, /if: \$\{\{ !cancelled\(\) &&/);
+	assert.match(attestJob, /needs\.package-npm\.result == 'success'/);
+	assert.doesNotMatch(
+		attestJob.match(/^ {4}if: .*$/m)?.[0] ?? "",
+		/package-mcpb/,
+		"the attest job's if must not require the MCPB job",
+	);
+	assert.match(attestJob, /name: release-mcpb/);
+	assert.match(
+		attestJob,
+		/Download MCPB artifact\n\s+if: needs\.package-mcpb\.result == 'success'/,
+	);
+	assert.match(
+		attestJob,
+		/Attest MCPB build provenance\n\s+if: needs\.package-mcpb\.result == 'success'\n\s+uses: actions\/attest-build-provenance@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+subject-path: \$\{\{ steps\.assets\.outputs\.mcpb \}\}/,
+	);
+	assert.match(attestJob, /::warning::[^\n]*no \.mcpb bundle/);
+	assert.match(attestJob, /assets\+=\("\$MCPB"\)/);
+	assert.match(
+		attestJob,
+		/gh release upload "\$RELEASE_TAG" "\$\{assets\[@\]\}" --clobber/,
+	);
+});
+
+test("the CI checks job validates the MCPB manifest", () => {
+	const ciSource = readFileSync(`${root}.github/workflows/ci.yml`, "utf8");
+	const packageJson = readJson("package.json");
+	const scripts = packageJson.scripts as Record<string, string>;
+
+	assert.match(ciSource, /run: npm run validate:mcpb/);
+	assert.equal(scripts["validate:mcpb"], "mcpb validate mcpb/manifest.json");
+	assert.equal(scripts["build:mcpb"], "node scripts/build-mcpb.mjs");
+});
+
+test("the CI checks job smoke-tests the MCPB bundle and audits production dependencies", () => {
+	const ciSource = readFileSync(`${root}.github/workflows/ci.yml`, "utf8");
+	const packageJson = readJson("package.json");
+	const scripts = packageJson.scripts as Record<string, string>;
+
+	assert.match(ciSource, /run: npm run build:mcpb/);
+	assert.match(ciSource, /run: npm run smoke:mcpb -- /);
+	assert.match(
+		ciSource,
+		/Check MCPB bundle builds reproducibly[\s\S]*?cp "\$bundle" "\$first"\s+npm run build:mcpb[\s\S]*?sha256sum[\s\S]*?not reproducible[\s\S]*?Smoke-test unpacked MCPB bundle/,
+	);
+	assert.match(ciSource, /if npm audit --omit=dev; then/);
+	assert.equal(scripts["smoke:mcpb"], "node scripts/smoke-mcpb.mjs");
+	// The CI rebuild can't vary the timezone (the pack step overrides it), so
+	// pin the override itself: zip entries store local time, and without TZ=UTC
+	// the bundle bytes would depend on the builder's timezone.
+	const buildSource = readFileSync(`${root}scripts/build-mcpb.mjs`, "utf8");
+	assert.match(
+		buildSource,
+		/mcpb-pack-preload\.mjs[\s\S]*?"pack"[\s\S]*?\{ SOURCE_DATE_EPOCH: String\(sourceDateEpoch\), TZ: "UTC" \}/,
+	);
 });
 
 test("the npm artifact includes every local document linked from README", () => {
@@ -554,4 +748,192 @@ test("workflow jobs that hold id-token: write run no dependency or repository co
 		}
 	}
 	assert.ok(checked >= 3, "expected to inspect the OIDC-bearing jobs");
+});
+
+test("the fuzz workflow derives its matrix from fuzz/*.ts and takes a targets input", () => {
+	const workflow = readFileSync(`${root}.github/workflows/fuzz.yml`, "utf8");
+	assert.match(workflow, /^ {6}targets:$/m, "missing the targets input");
+	assert.match(workflow, /^ {2}plan:$/m, "missing the plan job");
+	assert.match(workflow, /for file in fuzz\/\*\.ts; do/);
+	assert.match(workflow, /^ {4}needs: plan$/m);
+	assert.match(
+		workflow,
+		/target: \$\{\{ fromJSON\(needs\.plan\.outputs\.targets\) \}\}/,
+	);
+	assert.doesNotMatch(
+		workflow,
+		/^ {10}- [a-z-]+$/m,
+		"the matrix must not hard-code target names",
+	);
+	// The input reaches the shell through env, never through the script text.
+	assert.match(workflow, /TARGETS: \$\{\{ inputs\.targets \}\}/);
+	const runLines = workflow
+		.split("\n")
+		.filter((line) => /\$\{\{ inputs\.targets \}\}/.test(line));
+	assert.equal(runLines.length, 1, "inputs.targets is read only through env");
+});
+
+test("the mutation workflow takes a validated mutate input and the config covers the MT33 files", () => {
+	const workflow = readFileSync(
+		`${root}.github/workflows/mutation.yml`,
+		"utf8",
+	);
+	assert.match(workflow, /^ {6}mutate:$/m, "missing the mutate input");
+	// The input reaches the shell through env, never through the script text.
+	assert.match(workflow, /MUTATE: \$\{\{ inputs\.mutate \}\}/);
+	const exprLines = workflow
+		.split("\n")
+		.filter((line) => /\$\{\{ inputs\.mutate \}\}/.test(line));
+	assert.equal(exprLines.length, 1, "inputs.mutate is read only through env");
+	// Each entry is checked against the path regex and for existence.
+	assert.ok(
+		workflow.includes("^src/[A-Za-z0-9/._-]+\\.ts$"),
+		"missing the mutate path regex",
+	);
+	assert.match(workflow, /\[ ! -f "\$entry" \]/);
+	assert.match(workflow, /::error::/);
+	// Each shard's file list reaches the shell through env too, and the matrix
+	// keeps at most two shards on the shared runner pool at once.
+	assert.match(workflow, /FILES: \$\{\{ matrix\.shard\.files \}\}/);
+	assert.match(workflow, /npm run test:mutation -- --mutate "\$FILES"/);
+	assert.match(workflow, /fromJSON\(needs\.plan\.outputs\.shards\)/);
+	assert.match(workflow, /max-parallel: 2/);
+	assert.match(workflow, /timeout-minutes: 150/);
+
+	const config = readFileSync(`${root}stryker.config.mjs`, "utf8");
+	assert.match(config, /export const mutationShards/);
+	for (const file of [
+		"src/lib/redact-values.ts",
+		"src/lib/caller-key.ts",
+		"src/lib/base-url.ts",
+		"src/tools/discover.ts",
+		"src/lib/mcp-server.ts",
+		"src/tools/index.ts",
+	]) {
+		assert.ok(config.includes(`"${file}"`), `${file} missing from mutate`);
+	}
+});
+
+test("the Docker builder and CI install dependencies without lifecycle scripts", () => {
+	const dockerfile = readFileSync(`${root}Dockerfile`, "utf8");
+	const builder = dockerfile.split(/^FROM .* AS production$/m)[0];
+	assert.match(builder, /^RUN npm ci --ignore-scripts$/m);
+	assert.doesNotMatch(builder, /^RUN npm ci$/m);
+
+	for (const name of [
+		"ci",
+		"coverage",
+		"mutation",
+		"fuzz",
+		"website",
+		"release",
+	]) {
+		const source = readFileSync(`${root}.github/workflows/${name}.yml`, "utf8");
+		const installs = source
+			.split("\n")
+			.filter((line) => /^\s*run: npm ci\b/.test(line));
+		assert.ok(installs.length > 0, `${name}.yml has no npm ci step`);
+		for (const line of installs) {
+			assert.match(
+				line,
+				/^\s*run: npm ci\b.*--ignore-scripts\b/,
+				`${name}.yml installs with lifecycle scripts: ${line.trim()}`,
+			);
+		}
+	}
+});
+
+test("no pull request workflow keys a concurrency group on the head branch name", () => {
+	// github.head_ref has no fork-owner prefix, so a fork PR from a branch named
+	// like a maintainer's would share its group and cancel its CI. The PR number
+	// can't be aliased.
+	const directory = `${root}.github/workflows`;
+	const workflows = readdirSync(directory).filter((name) =>
+		/\.ya?ml$/.test(name),
+	);
+	assert.ok(workflows.length > 0);
+	for (const name of workflows) {
+		const source = readFileSync(join(directory, name), "utf8");
+		for (const [, group] of source.matchAll(/^\s*group:\s*(.*)$/gm)) {
+			assert.doesNotMatch(
+				group ?? "",
+				/github\.head_ref/,
+				`${name} keys a concurrency group on github.head_ref`,
+			);
+		}
+	}
+	for (const [name, prefix] of [
+		["ci.yml", "ci"],
+		["coverage.yml", "coverage"],
+		["website.yml", "website"],
+	] as const) {
+		assert.match(
+			readFileSync(join(directory, name), "utf8"),
+			new RegExp(
+				`^\\s*group: ${prefix}-\\$\\{\\{ github\\.event_name \\}\\}-\\$\\{\\{ github\\.event\\.pull_request\\.number \\|\\| github\\.ref \\}\\}$`,
+				"m",
+			),
+			name,
+		);
+	}
+});
+
+test("mcpb's dev-only transitive dependencies are overridden to patched versions", () => {
+	const overrides = readJson("package.json").overrides as Record<
+		string,
+		Record<string, string>
+	>;
+	assert.equal(overrides["@anthropic-ai/mcpb"]?.tmp, "0.2.7");
+	assert.equal(overrides["@anthropic-ai/mcpb"]?.zod, "4.6.7");
+});
+
+test("every test file runs in the test and test:coverage scripts", () => {
+	const scripts = readJson("package.json").scripts as Record<string, string>;
+	const testFiles = (script: string | undefined): string[] =>
+		(script?.match(/tests\/[^\s'"]+\.test\.ts/g) ?? []).map((file) =>
+			file.slice("tests/".length),
+		);
+	// Files that CI runs through their own named script instead.
+	const ownScript: Record<string, string> = {
+		"mcp-e2e.test.ts": "test:e2e",
+		"redis-integration.test.ts": "test:redis",
+	};
+	const onDisk = readdirSync(`${root}tests`).filter((name) =>
+		name.endsWith(".test.ts"),
+	);
+	const listed = {
+		test: new Set(testFiles(scripts.test)),
+		"test:coverage": new Set(testFiles(scripts["test:coverage"])),
+	};
+
+	for (const [script, files] of Object.entries(listed)) {
+		const missing = onDisk.filter(
+			(name) => !(name in ownScript) && !files.has(name),
+		);
+		assert.deepEqual(
+			missing,
+			[],
+			`test files missing from the "${script}" script: ${missing.join(", ")}`,
+		);
+		const stale = [...files].filter((name) => !onDisk.includes(name));
+		assert.deepEqual(
+			stale,
+			[],
+			`"${script}" names test files that don't exist: ${stale.join(", ")}`,
+		);
+		const excluded = [...files].filter((name) => name in ownScript);
+		assert.deepEqual(
+			excluded,
+			[],
+			`"${script}" runs files that have their own script: ${excluded.join(", ")}`,
+		);
+	}
+
+	for (const [name, script] of Object.entries(ownScript)) {
+		assert.ok(onDisk.includes(name), `${name} does not exist`);
+		assert.ok(
+			testFiles(scripts[script]).includes(name),
+			`${name} is missing from the "${script}" script`,
+		);
+	}
 });

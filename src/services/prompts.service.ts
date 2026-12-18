@@ -33,6 +33,9 @@ export type * from "./prompts.types.js";
 const PROMOTE_INCOMPLETE_SOURCE_MESSAGE =
 	"Cannot promote prompt: source version needs a string, a model (model, ai_model_id or finetune_id) and a virtual_key (or a virtual_key override)";
 
+/** Pages (100 prompts each) the exact-name lookup reads before it gives up. */
+const MAX_PROMPT_LOOKUP_PAGES = 50;
+
 export class PromptsService extends BaseService {
 	async createPrompt(data: CreatePromptRequest): Promise<CreatePromptResponse> {
 		const { is_raw_template, ...rest } = data;
@@ -176,7 +179,11 @@ export class PromptsService extends BaseService {
 		// The Portkey API pages from 0; starting at 1 silently skipped the
 		// first page of matches.
 		let currentPage = 0;
-		while (true) {
+		let previousIds: string | undefined;
+		// A well-behaved upstream ends on `total` or an empty page. One that
+		// keeps returning pages with no `total` would otherwise loop for ever,
+		// each fetch with a fresh deadline. The lookup runs before any write.
+		for (let fetched = 0; fetched < MAX_PROMPT_LOOKUP_PAGES; fetched++) {
 			const page = await this.listPrompts({
 				collection_id: collectionId,
 				search: name,
@@ -195,8 +202,18 @@ export class PromptsService extends BaseService {
 			) {
 				return undefined;
 			}
+			const ids = page.data.map((prompt) => prompt.id).join("\n");
+			if (ids === previousIds) {
+				throw new Error(
+					`Prompt lookup for "${name}" stopped: the upstream returned the same page twice without a match. No changes were made.`,
+				);
+			}
+			previousIds = ids;
 			currentPage += 1;
 		}
+		throw new Error(
+			`Prompt lookup for "${name}" stopped after ${MAX_PROMPT_LOOKUP_PAGES} pages without a match. No changes were made.`,
+		);
 	}
 
 	async renderPrompt(

@@ -22,9 +22,6 @@ const _INIT_PAYLOAD = {
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
-	"CLERK_AUDIENCE",
-	"CLERK_ISSUER",
-	"CLERK_JWKS_URL",
 	"MCP_ALLOW_UNAUTHENTICATED_HTTP",
 	"MCP_AUTH_MODE",
 	"MCP_AUTH_TOKEN",
@@ -261,8 +258,6 @@ describe("HTTP runtime edge behavior", { concurrency: false }, () => {
 	it("serves explicit readiness, health, root, and auth metadata states", async () => {
 		await withListeningApp(
 			{
-				CLERK_AUDIENCE: "edge-audience",
-				CLERK_ISSUER: "https://clerk.example.com",
 				MCP_HOST: "0.0.0.0",
 			},
 			async ({ baseUrl, runtime }) => {
@@ -307,11 +302,6 @@ describe("HTTP runtime edge behavior", { concurrency: false }, () => {
 					mode: "bearer",
 					sessionMode: "stateless",
 					mcpEndpoint: "http://127.0.0.1:32123/mcp",
-					clerk: {
-						issuerConfigured: true,
-						jwksConfigured: true,
-						audienceConfigured: true,
-					},
 					tls: { enabled: false, protocol: "http" },
 				});
 

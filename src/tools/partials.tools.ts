@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactActiveValues } from "../lib/redact-values.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
@@ -61,6 +62,10 @@ const PARTIALS_TOOL_SCHEMAS = {
 			.describe("Version number to publish as default"),
 	},
 } as const;
+
+function previewOf(text: string): string {
+	return text.length > 200 ? `${text.substring(0, 200)}...` : text;
+}
 
 export function registerPartialsTools(
 	server: McpServer,
@@ -204,10 +209,9 @@ export function registerPartialsTools(
 					description: v.description,
 					status: v.prompt_version_status,
 					created_at: v.created_at,
-					content_preview:
-						v.string.length > 200
-							? `${v.string.substring(0, 200)}...`
-							: v.string,
+					// Scrub the whole string first, so a key cut off at the boundary
+					// can't leave a fragment the result scrubber won't recognise.
+					content_preview: previewOf(redactActiveValues(v.string)),
 				})),
 			});
 		},

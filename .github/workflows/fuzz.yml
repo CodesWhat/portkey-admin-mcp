@@ -6,6 +6,9 @@ name: Fuzz
 # runner pool, and the seeded property tests already run per PR. Wednesday
 # 04:00 UTC stays clear of Mutation (Sunday 03:00) and Scorecard (Monday 06:00).
 #
+# A plan job lists the targets from fuzz/*.ts, so the matrix can't drift from
+# the files. The `targets` dispatch input narrows it to a subset; the weekly
+# schedule and an empty input cover every target.
 # One matrix job per target, each running for `minutes` (10 by default).
 # max-parallel keeps the run to two runners at a time. The working corpus is
 # restored from and saved to the Actions cache per target, so each week
@@ -23,6 +26,11 @@ on:
         required: false
         default: "10"
         type: string
+      targets:
+        description: Comma-separated targets to fuzz, named as in fuzz/*.ts (empty runs every target)
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
@@ -31,8 +39,65 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the target matrix
+        id: plan
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          set -euo pipefail
+          # Same discovery as scripts/fuzz.mjs: one target per fuzz/*.ts file.
+          all=()
+          for file in fuzz/*.ts; do
+            all+=("$(basename "$file" .ts)")
+          done
+          selected=()
+          if [ -z "${TARGETS//[[:space:]]/}" ]; then
+            selected=("${all[@]}")
+          else
+            IFS=',' read -r -a requested <<< "$TARGETS"
+            for raw in "${requested[@]}"; do
+              name="${raw//[[:space:]]/}"
+              if [ -z "$name" ]; then
+                continue
+              fi
+              found=0
+              for known in "${all[@]}"; do
+                if [ "$known" = "$name" ]; then
+                  found=1
+                fi
+              done
+              if [ "$found" -eq 0 ]; then
+                printf 'Unknown fuzz target %q. Targets: %s\n' "$name" "${all[*]}" >&2
+                exit 2
+              fi
+              selected+=("$name")
+            done
+            if [ "${#selected[@]}" -eq 0 ]; then
+              printf 'targets named no fuzz target. Targets: %s\n' "${all[*]}" >&2
+              exit 2
+            fi
+          fi
+          matrix="$(printf '%s\n' "${selected[@]}" | jq -R . | jq -sc 'unique')"
+          echo "targets=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Fuzzing: $matrix"
+
   fuzz:
     name: fuzz (${{ matrix.target }})
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -41,14 +106,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        target:
-          - request-path
-          - host-origin
-          - private-host
-          - credential-redaction
-          - header-redaction
-          - query-string
-          - json-diff
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,7 +120,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Restore corpus
         id: corpus

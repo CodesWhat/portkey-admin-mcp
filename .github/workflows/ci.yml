@@ -22,7 +22,7 @@ on:
 # tag or dispatch ref) never shares a group with — and can't be cancelled by —
 # a concurrent push to main.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -111,7 +111,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Install Qlty CLI
         id: install-qlty
@@ -190,6 +190,52 @@ jobs:
       - name: Verify generated files are current
         run: npm run verify:generated
 
+      - name: Validate MCPB manifest
+        run: npm run validate:mcpb
+
+      - name: Production dependency audit
+        # Backs the time-boxed ignores in .qlty/configs/osv-scanner.toml: those
+        # cover dev-only packages, so a finding in the production tree must
+        # fail here instead of hiding behind them.
+        # npm audit also exits non-zero when the registry's audit endpoint is
+        # down, so it gets three tries; a real finding fails all three.
+        run: |
+          for attempt in 1 2 3; do
+            if npm audit --omit=dev; then
+              exit 0
+            fi
+            echo "::warning::npm audit attempt ${attempt} failed"
+            sleep 10
+          done
+          exit 1
+
+      - name: Build MCPB bundle
+        run: npm run build:mcpb
+
+      - name: Check MCPB bundle builds reproducibly
+        # build-mcpb.mjs always writes to dist-mcpb, so the first bundle is
+        # copied aside before a second, independent build (fresh stage and
+        # npm ci). Same commit, same bytes. Timezone independence comes from
+        # build-mcpb.mjs pinning TZ=UTC for the pack step, so it isn't varied here.
+        run: |
+          bundle="dist-mcpb/portkey-admin-mcp-$(node -p "require('./package.json').version").mcpb"
+          first="${RUNNER_TEMP}/mcpb-first.mcpb"
+          cp "$bundle" "$first"
+          npm run build:mcpb
+          first_sha="$(sha256sum "$first" | cut -d' ' -f1)"
+          second_sha="$(sha256sum "$bundle" | cut -d' ' -f1)"
+          echo "first build:  ${first_sha}"
+          echo "second build: ${second_sha}"
+          if [ "$first_sha" != "$second_sha" ]; then
+            echo "::error::MCPB bundle is not reproducible: two independent builds of one commit produced different sha256 values"
+            exit 1
+          fi
+
+      - name: Smoke-test unpacked MCPB bundle
+        # Unpacks the bundle, starts it the way an MCPB host would, lists tools
+        # and checks no dev or test files shipped. No secrets, no network calls.
+        run: npm run smoke:mcpb -- "dist-mcpb/portkey-admin-mcp-$(node -p "require('./package.json').version").mcpb"
+
       - name: Optional smoke test (requires secret)
         env:
           PORTKEY_API_KEY: ${{ secrets.PORTKEY_API_KEY_STAGING }}
@@ -233,7 +279,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build
         run: npm run build

@@ -1,4 +1,5 @@
 {
+  "ignoreCommand": "if [ \"$VERCEL_ENV\" = preview ] || [ \"$VERCEL_ENV\" = development ]; then exit 1; fi; git show HEAD:package.json | node -e 'let version; try { version = JSON.parse(require(\"node:fs\").readFileSync(0, \"utf8\")).version; } catch {} process.exit(typeof version === \"string\" && /^[0-9]+[.][0-9]+[.][0-9]+$/.test(version) ? 1 : 0)'",
   "headers": [
     {
       "source": "/(.*)",

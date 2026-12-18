@@ -53,13 +53,36 @@ function oracleIsPrivate(hostname: string): boolean {
 	if (family === 6) return ORACLE.check(host, "ipv6");
 	const name = host.replace(/\.+$/, "");
 	if (name === "localhost" || name.endsWith(".localhost")) return true;
+	if (name === host) return false;
 	// "10.0.0.1.." is not an address to the URL parser, which keeps it as a
-	// domain name no resolver accepts. The guard reads the literal behind the
-	// dots, so it blocks it: stricter than the parser, on the safe side.
+	// domain name no resolver accepts. The guard reads the name behind the dots
+	// three ways, each on the safe side of the parser, and blocks on any:
+	// (a) as a strict address, (b) as four decimal quads where leading zeros
+	// count as decimal, (c) as the parser would canonicalize it with one dot
+	// ("127.1." gives 127.0.0.1, "0x7f.1." too).
 	const stripped = isIP(name);
-	if (name !== host && stripped !== 0) {
+	if (stripped !== 0) {
 		return ORACLE.check(name, stripped === 4 ? "ipv4" : "ipv6");
 	}
+	const quads = name.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+	if (quads) {
+		const parts = quads.slice(1).map(Number);
+		if (parts.every((part) => part <= 255)) {
+			if (ORACLE.check(parts.join("."), "ipv4")) return true;
+		}
+	}
+	let canonical: string;
+	try {
+		canonical = new URL(`https://${name}/`).hostname.replace(/^\[|\]$/g, "");
+	} catch {
+		return false;
+	}
+	if (canonical === "localhost" || canonical.endsWith(".localhost")) {
+		return true;
+	}
+	const canonicalFamily = isIP(canonical);
+	if (canonicalFamily === 4) return ORACLE.check(canonical, "ipv4");
+	if (canonicalFamily === 6) return ORACLE.check(canonical, "ipv6");
 	return false;
 }
 

@@ -15,6 +15,7 @@ import {
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import { readOperatorApiKey } from "../services/base.service.js";
 import {
 	getSharedPortkeyService,
 	type HealthService,
@@ -28,8 +29,8 @@ import {
 	assertSafeHttpAuthConfig,
 	getHttpAuthConfig,
 	mcpAuthMiddleware,
-	warnIfDeprecatedAuthMode,
 } from "./auth.js";
+import { CALLER_KEY_HEADER, parseCallerKeyHeader } from "./caller-key.js";
 import { getServerConfig, type ServerConfig } from "./config.js";
 import { assertByteLimitsConfigured } from "./fetch.js";
 import { Logger } from "./logger.js";
@@ -37,8 +38,10 @@ import {
 	createMcpServer,
 	logToolFilter,
 	parseConfiguredToolDomains,
+	resolveRedactValues,
 	resolveToolDomains,
 } from "./mcp-server.js";
+import { redactStringValues } from "./redact-values.js";
 import { isMcpRequestPath } from "./request-path.js";
 import {
 	closeRateLimitStore,
@@ -174,15 +177,35 @@ function buildConfiguredPublicBaseUrl(config: ServerConfig): string {
 	return `${url.origin}${normalizeBaseUrlPath(url.pathname)}`;
 }
 
+/**
+ * The caller's own Portkey key for a request, when per-caller keys are on and
+ * the header holds a valid one, as the list of values to scrub from its logs.
+ */
+function callerKeyValues(
+	req: express.Request,
+	config: ServerConfig,
+): readonly string[] {
+	if (!config.callerKeys) return [];
+	const callerKey = parseCallerKeyHeader(req.headers[CALLER_KEY_HEADER]);
+	return resolveRedactValues(
+		callerKey.status === "valid" ? callerKey.key : undefined,
+	);
+}
+
 function respondJsonRpcInternalError(
 	res: express.Response,
 	context: string,
 	error: unknown,
+	redactValues: readonly string[] = [],
 ): void {
+	// An error message can quote the request, including the caller's key.
 	Logger.error("MCP transport request handling failed", {
 		metadata: {
 			context,
-			error: error instanceof Error ? error.message : String(error),
+			error: redactStringValues(
+				error instanceof Error ? error.message : String(error),
+				redactValues,
+			),
 		},
 	});
 
@@ -369,9 +392,7 @@ function createRootPageHandler(
 		const authHelp =
 			authConfig.mode === "none"
 				? "Authentication disabled (development only)."
-				: authConfig.mode === "bearer"
-					? "Send Authorization: Bearer <MCP_AUTH_TOKEN>."
-					: "Send Authorization: Bearer <Clerk JWT> (verified via CLERK_ISSUER/JWKS).";
+				: "Send Authorization: Bearer <MCP_AUTH_TOKEN>.";
 
 		res.setHeader(
 			"Content-Security-Policy",
@@ -449,13 +470,6 @@ function createAuthInfoHandler(
 			mode: authConfig.mode,
 			sessionMode: "stateless",
 			mcpEndpoint: `${publicBaseUrl}/mcp`,
-			clerk: {
-				issuerConfigured: Boolean(process.env.CLERK_ISSUER),
-				jwksConfigured: Boolean(
-					process.env.CLERK_JWKS_URL || process.env.CLERK_ISSUER,
-				),
-				audienceConfigured: Boolean(process.env.CLERK_AUDIENCE),
-			},
 			tls: {
 				enabled: config.tls.enabled,
 				protocol: config.protocol,
@@ -494,6 +508,31 @@ function createMcpRequestHandler(
 			);
 			return;
 		}
+		// The caller's own Portkey key, for this request only. With the flag off
+		// the header is never read, so behaviour is exactly the shared-key path.
+		let portkeyApiKey: string | undefined;
+		if (config.callerKeys) {
+			const callerKey = parseCallerKeyHeader(req.headers[CALLER_KEY_HEADER]);
+			if (callerKey.status === "invalid") {
+				respondJsonRpcClientError(
+					res,
+					400,
+					`Invalid ${CALLER_KEY_HEADER} header. Send 16 to 512 printable ASCII characters with no spaces.`,
+				);
+				return;
+			}
+			if (callerKey.status === "valid") {
+				portkeyApiKey = callerKey.key;
+			} else if (config.callerKeys === "required" || !readOperatorApiKey()) {
+				respondJsonRpcClientError(
+					res,
+					401,
+					`A Portkey API key is required. Send it in the ${CALLER_KEY_HEADER} header.`,
+					-32001,
+				);
+				return;
+			}
+		}
 		if (activeRequests.size >= config.maxSessions) {
 			respondJsonRpcClientError(
 				res,
@@ -505,7 +544,7 @@ function createMcpRequestHandler(
 		}
 		let server: ReturnType<typeof createMcpServer>["server"] | undefined;
 		const handler = createMcpHandler(() => {
-			server = createMcpServer({ toolDomains }).server;
+			server = createMcpServer({ toolDomains, portkeyApiKey }).server;
 			return server;
 		});
 		let closePromise: Promise<void> | undefined;
@@ -528,16 +567,24 @@ function createMcpRequestHandler(
 			return closePromise;
 		};
 		activeRequests.add(close);
+		const redactValues = resolveRedactValues(portkeyApiKey);
 		try {
 			await toNodeHandler(handler, {
 				onerror: (error) => {
 					Logger.error("MCP HTTP adapter failed", {
-						metadata: { error: error.message },
+						metadata: {
+							error: redactStringValues(error.message, redactValues),
+						},
 					});
 				},
 			})(req, res, req.body);
 		} catch (error) {
-			respondJsonRpcInternalError(res, `${req.method} /mcp`, error);
+			respondJsonRpcInternalError(
+				res,
+				`${req.method} /mcp`,
+				error,
+				redactValues,
+			);
 		} finally {
 			await close();
 		}
@@ -545,10 +592,12 @@ function createMcpRequestHandler(
 }
 
 export function createHttpAppRuntime(): HttpAppRuntime {
-	const config = getServerConfig();
+	// This app is the HTTP server whatever MCP_TRANSPORT says: start:http, the
+	// portkey-admin-mcp-http bin and the Vercel handler never set it, and a
+	// stdio default would silently turn PORTKEY_CALLER_KEYS off.
+	const config = getServerConfig("http");
 	const authConfig = getHttpAuthConfig();
 	assertSafeHttpAuthConfig(authConfig);
-	warnIfDeprecatedAuthMode(authConfig);
 	// Fail at startup on a bad PORTKEY_TOOL_DOMAINS. createMcpServer only reads
 	// it per request, so an invalid value would otherwise pass /ready while every
 	// /mcp request returned 500.
@@ -575,7 +624,13 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 		);
 	}
 
-	const healthService = process.env.PORTKEY_API_KEY
+	if (config.callerKeys === true && readOperatorApiKey()) {
+		Logger.warn(
+			`PORTKEY_CALLER_KEYS=true with PORTKEY_API_KEY set: a request without the ${CALLER_KEY_HEADER} header runs on the operator key. Set PORTKEY_CALLER_KEYS=required to refuse those requests.`,
+		);
+	}
+
+	const healthService = readOperatorApiKey()
 		? getSharedPortkeyService().health
 		: null;
 	const publicBaseUrl = buildConfiguredPublicBaseUrl(config);
@@ -702,7 +757,12 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 				next(error);
 				return;
 			}
-			respondJsonRpcInternalError(res, `${req.method} /mcp`, error);
+			respondJsonRpcInternalError(
+				res,
+				`${req.method} /mcp`,
+				error,
+				callerKeyValues(req, config),
+			);
 		},
 	);
 
@@ -797,6 +857,7 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 				readyCheckMode,
 				rateLimitEnabled: rateLimitConfig.enabled,
 				maxSessions: config.maxSessions,
+				callerKeys: config.callerKeys,
 				publicBaseUrl,
 			},
 		});

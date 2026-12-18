@@ -7,6 +7,7 @@ import {
 	redactCredentials,
 } from "../src/lib/credential-redaction.js";
 import { diffJson } from "../src/lib/json-diff.js";
+import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 
 // Coverage-guided fuzz target for src/lib/credential-redaction.ts
 // (redactCredentials, isRedactedKey and diffRedacted). The fuzz input builds a
@@ -18,7 +19,12 @@ import { diffJson } from "../src/lib/json-diff.js";
 //
 // Invariants:
 //   - No planted secret survives JSON.stringify of redactCredentials output,
-//     and none appears in the diffRedacted output for a before/after pair.
+//     and none appears in the diffRedacted output for a before/after pair. No
+//     8-character window of a secret survives either, unless the document
+//     holds it outside the secrets. Each secret ends in 12 random characters.
+//   - The username and password planted in a URL under a URL-named key (any
+//     run of slashes or backslashes after a special scheme's colon) don't
+//     survive either.
 //   - Redaction is idempotent, leaves its input alone and keeps the shape.
 //   - diffRedacted reports the same changes (path and op) as diffJson; only
 //     the values are masked.
@@ -29,8 +35,11 @@ import { diffJson } from "../src/lib/json-diff.js";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-const BEFORE_MARKER = /S3C-B\d+-E/g;
-const AFTER_MARKER = /S3C-A\d+-E/g;
+const RUN_ALPHABET =
+	"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+const RUN_LENGTH = 12;
+const BEFORE_MARKER = /S3C-B\d+-[A-Za-z0-9]{12}-E/g;
+const AFTER_MARKER = /S3C-A\d+-[A-Za-z0-9]{12}-E/g;
 
 // Words whose normalised key (lower-cased, separators removed) the module
 // matches by substring, so any prefix, suffix, case or separator works.
@@ -59,6 +68,16 @@ const TOKEN_PARTS: ReadonlyArray<readonly string[]> = [
 const TOKEN_PREFIXES = ["", "x_", "my-", "client_"];
 const TOKEN_SUFFIXES = ["", "_value", "_1", "-x"];
 const SEPARATORS = ["", "_", "-", " ", "."];
+// Keys whose string value the module reads as a URL.
+const URL_KEYS = [
+	"url",
+	"server_url",
+	"webhookUrl",
+	"redirect_uri",
+	"endpoint",
+];
+const SPECIAL_SCHEMES = ["http", "https", "ws", "wss", "ftp", "HTTP", "Wss"];
+const SLASH_RUNS = ["", "/", "//", "///", "////", "\\", "\\\\", "/\\", "\\/\\"];
 const HEADER_KEYS = [
 	"custom_headers",
 	"customHeaders",
@@ -93,12 +112,26 @@ function title(word: string): string {
 class Planter {
 	private counter = 0;
 	readonly keys: string[] = [];
+	// Usernames and passwords planted inside URLs under URL-named keys.
+	readonly userinfo: string[] = [];
 
 	constructor(private readonly input: FuzzedDataProvider) {}
 
 	private secret(): string {
 		this.counter += 1;
-		return `S3C-B${this.counter}-E`;
+		return `S3C-B${this.counter}-${this.randomRun()}-E`;
+	}
+
+	// 12 random alphanumeric characters, so no 8-character window of a secret
+	// is a fixed string the surrounding text could hold.
+	private randomRun(): string {
+		let out = "";
+		for (let i = 0; i < RUN_LENGTH; i++) {
+			out += RUN_ALPHABET.charAt(
+				this.input.consumeIntegralInRange(0, RUN_ALPHABET.length - 1),
+			);
+		}
+		return out;
 	}
 
 	private pick<T>(items: readonly T[]): T {
@@ -207,6 +240,21 @@ class Planter {
 		}
 	}
 
+	// A URL whose userinfo the module has to mask wherever the string sits. A
+	// special scheme (http, https, ws, wss, ftp) takes any run of `/` and `\`
+	// after its colon, and the URL parser reads the userinfo after it. Another
+	// scheme needs its `//`.
+	private urlWithUserinfo(): string {
+		const id = this.userinfo.length;
+		const user = `UINFO-U${id}-${this.randomRun()}-E`;
+		const pass = `UINFO-P${id}-${this.randomRun()}-E`;
+		this.userinfo.push(user, pass);
+		const [scheme, slashes] = this.input.consumeBoolean()
+			? [this.pick(SPECIAL_SCHEMES), this.pick(SLASH_RUNS)]
+			: ["foo", "//"];
+		return `${scheme}:${slashes}${user}:${pass}@example.com/x`;
+	}
+
 	private benign(): Json {
 		switch (this.input.consumeIntegralInRange(0, 3)) {
 			case 0:
@@ -224,13 +272,15 @@ class Planter {
 		const entries: Array<[string, Json]> = [];
 		const count = this.input.consumeIntegralInRange(1, 5);
 		for (let i = 0; i < count; i++) {
-			const kind = this.input.consumeIntegralInRange(0, 3);
+			const kind = this.input.consumeIntegralInRange(0, 4);
 			if (kind === 0) {
 				entries.push([this.name(), this.benign()]);
 			} else if (kind === 1) {
 				const key = this.headerKey();
 				this.keys.push(key);
 				entries.push([key, this.headerValue()]);
+			} else if (kind === 4) {
+				entries.push([this.pick(URL_KEYS), this.urlWithUserinfo()]);
 			} else {
 				const key = this.credentialKey();
 				this.keys.push(key);
@@ -251,8 +301,37 @@ class Planter {
 	}
 }
 
+// What ends a URL authority: whitespace other than the tab, LF and CR the URL
+// parser strips, and the characters that start a path, query or fragment.
+const AUTHORITY_END = /[^\S\t\n\r]|[/?#<>"]/;
+const AFTER_SCHEME_COLON = /:[/\\\t\n\r]*$/;
+
+// True when `out` is `orig` with each URL's userinfo, and only that, swapped
+// for `[REDACTED]@`. Text in front of a mask has to end at a scheme colon and
+// any run of slashes, and the swapped span has to run from there to the last
+// `@` before the first character that ends an authority, with the rest of the
+// text following that `@` as it was. So `a x@b` turning into `a[REDACTED]@b`
+// is over-masking and fails.
+function isUserinfoMasking(out: string, orig: string): boolean {
+	const pieces = out.split(`${REDACTED}@`);
+	let at = 0;
+	for (let i = 0; i < pieces.length; i++) {
+		const piece = pieces[i] as string;
+		if (!orig.startsWith(piece, at)) return false;
+		at += piece.length;
+		if (i === pieces.length - 1) return at === orig.length;
+		if (!AFTER_SCHEME_COLON.test(piece)) return false;
+		let end = at;
+		while (end < orig.length && !AUTHORITY_END.test(orig.charAt(end))) end++;
+		const last = orig.lastIndexOf("@", end - 1);
+		if (last < at) return false;
+		at = last + 1;
+	}
+	return false;
+}
+
 // Same JSON with every key list and array length kept, each value either
-// unchanged or the redaction marker.
+// unchanged, the redaction marker, or a string with URL userinfo masked.
 function assertShape(out: unknown, orig: unknown): void {
 	if (out === REDACTED) return;
 	if (Array.isArray(orig)) {
@@ -267,14 +346,32 @@ function assertShape(out: unknown, orig: unknown): void {
 		for (const [key, item] of Object.entries(orig)) {
 			assertShape((out as Record<string, unknown>)[key], item);
 		}
+	} else if (
+		typeof out === "string" &&
+		typeof orig === "string" &&
+		out.includes(`${REDACTED}@`)
+	) {
+		assert.ok(
+			orig === out || isUserinfoMasking(out, orig),
+			`${JSON.stringify(orig)} became ${JSON.stringify(out)}`,
+		);
 	} else {
 		assert.equal(out, orig);
 	}
 }
 
-function assertNoSecrets(text: string, secrets: readonly string[], at: string) {
+// `original` is the text the output came from and `planted` every secret in
+// it, so a window the document already held outside the secrets is no leak.
+function assertNoSecrets(
+	text: string,
+	secrets: readonly string[],
+	at: string,
+	original: string,
+	planted: readonly string[],
+) {
+	const context = withoutSecrets(original, planted);
 	for (const secret of secrets) {
-		assert.ok(!text.includes(secret), `${secret} survived in ${at}: ${text}`);
+		assertNoSecretWindow(text, secret, context, at);
 	}
 }
 
@@ -295,7 +392,21 @@ export function fuzz(data: Buffer): void {
 	const beforeSecrets = beforeText.match(BEFORE_MARKER) ?? [];
 	const out = redactCredentials(before);
 	assert.equal(JSON.stringify(before), beforeText, "input was mutated");
-	assertNoSecrets(JSON.stringify(out), beforeSecrets, "redactCredentials");
+	const beforePlanted = [...beforeSecrets, ...planter.userinfo];
+	assertNoSecrets(
+		JSON.stringify(out),
+		beforeSecrets,
+		"redactCredentials",
+		beforeText,
+		beforePlanted,
+	);
+	assertNoSecrets(
+		JSON.stringify(out),
+		planter.userinfo,
+		"URL userinfo",
+		beforeText,
+		beforePlanted,
+	);
 	assert.deepStrictEqual(redactCredentials(out), out, "not idempotent");
 	assertShape(out, JSON.parse(beforeText));
 
@@ -311,10 +422,13 @@ export function fuzz(data: Buffer): void {
 	}
 	const afterSecrets = JSON.stringify(after).match(AFTER_MARKER) ?? [];
 	const changes = diffRedacted(before, after);
+	const diffPlanted = [...beforeSecrets, ...afterSecrets, ...planter.userinfo];
 	assertNoSecrets(
 		JSON.stringify(changes),
-		[...beforeSecrets, ...afterSecrets],
+		diffPlanted,
 		"diffRedacted",
+		`${beforeText}\n${JSON.stringify(after)}`,
+		diffPlanted,
 	);
 	const plain = diffJson(before, after);
 	assert.equal(changes.length, plain.length, "diffRedacted changed the diff");

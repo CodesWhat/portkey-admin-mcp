@@ -179,6 +179,38 @@ describe("prompt creation tools", () => {
 		assert.equal(payload.version_id, "version-1");
 	});
 
+	it("forwards is_raw_template on create, including an explicit false", async () => {
+		const received: Array<Record<string, unknown>> = [];
+		const callback = promptCallbacks({
+			createPrompt: async (payload: Record<string, unknown>) => {
+				received.push(payload);
+				return {
+					id: "prompt-1",
+					slug: "support-prompt",
+					version_id: "version-1",
+					object: "prompt",
+				};
+			},
+		}).get("create_prompt");
+		assert.ok(callback, "expected create_prompt to be registered");
+
+		const base = {
+			name: "Support Prompt",
+			collection_id: "collection-1",
+			string: "Help the customer",
+			parameters: {},
+			virtual_key: "vk-support",
+			model: "gpt-4.1",
+		};
+		await callback({ ...base, is_raw_template: true });
+		await callback({ ...base, is_raw_template: false });
+		await callback(base);
+
+		assert.equal(received[0]?.is_raw_template, true);
+		assert.equal(received[1]?.is_raw_template, false);
+		assert.equal("is_raw_template" in (received[2] ?? {}), false);
+	});
+
 	it("rejects creation without a model or template before calling the service", async () => {
 		let createCalled = false;
 		const callback = promptCallbacks({

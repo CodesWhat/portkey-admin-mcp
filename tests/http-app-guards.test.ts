@@ -20,13 +20,10 @@ import {
 } from "./helpers/tls-cert.js";
 
 const AUTH_TOKEN = "http-app-guards-secret";
+const CALLER_KEY_HEADER = "x-portkey-api-key";
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
-	"CLERK_ALLOWED_SUBJECTS",
-	"CLERK_AUDIENCE",
-	"CLERK_ISSUER",
-	"CLERK_JWKS_URL",
 	"MCP_ALLOW_UNAUTHENTICATED_HTTP",
 	"MCP_AUTH_MODE",
 	"MCP_AUTH_TOKEN",
@@ -43,6 +40,7 @@ const MANAGED_ENV_KEYS = [
 	"MCP_TRUST_PROXY",
 	"PORT",
 	"PORTKEY_API_KEY",
+	"PORTKEY_CALLER_KEYS",
 	"PORTKEY_MAX_TOOL_RESULT_BYTES",
 	"PORTKEY_MAX_UPSTREAM_BODY_BYTES",
 	"PORTKEY_READ_ONLY",
@@ -167,7 +165,7 @@ async function withListeningApp(
 	});
 }
 
-async function getFreePort(): Promise<number> {
+async function probeFreePort(): Promise<number> {
 	const server = net.createServer();
 	await new Promise<void>((resolveListen, reject) => {
 		server.once("error", reject);
@@ -180,6 +178,35 @@ async function getFreePort(): Promise<number> {
 		server.close((error) => (error ? reject(error) : resolveClose()));
 	});
 	return port;
+}
+
+/**
+ * The runtime reads PORT before it listens and config rejects PORT=0, so these
+ * tests cannot bind port 0 and read the port back. Instead the candidate is
+ * bound a second time right before it is handed out, and a port that was
+ * taken in between (EADDRINUSE) is replaced by a fresh one.
+ */
+async function getFreePort(): Promise<number> {
+	for (let attempt = 0; attempt < 10; attempt++) {
+		const port = await probeFreePort();
+		const confirm = net.createServer();
+		try {
+			await new Promise<void>((resolveListen, reject) => {
+				confirm.once("error", reject);
+				confirm.listen(port, "127.0.0.1", resolveListen);
+			});
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
+				continue;
+			}
+			throw error;
+		}
+		await new Promise<void>((resolveClose, reject) => {
+			confirm.close((error) => (error ? reject(error) : resolveClose()));
+		});
+		return port;
+	}
+	assert.fail("no free port found after 10 attempts");
 }
 
 async function waitUntilListening(server: HttpServer): Promise<void> {
@@ -212,9 +239,14 @@ function mcpHeaders(
 async function waitFor(
 	condition: () => boolean,
 	description: string,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const deadline = Date.now() + 3_000;
 	while (!condition()) {
+		// An aborted wait stops polling so no timer outlives its test.
+		if (signal?.aborted) {
+			return;
+		}
 		if (Date.now() > deadline) {
 			assert.fail(`timed out waiting for ${description}`);
 		}
@@ -232,8 +264,9 @@ type AppInterceptor = (
 async function withInterceptedApp(
 	intercept: AppInterceptor,
 	run: (baseUrl: string) => Promise<void>,
+	env: Record<string, string> = {},
 ): Promise<void> {
-	await withEnvironment({}, async () => {
+	await withEnvironment(env, async () => {
 		const runtime = createHttpAppRuntime();
 		const server = createHttpServer((req, res) =>
 			intercept(req, res, runtime.app as never),
@@ -279,6 +312,56 @@ function postWithHost(
 	});
 }
 
+// MT30 (Stryker run 49460719673 on dev/0.16) left 20 survivors in
+// src/lib/http-app.ts. The tests named "scrubs only a valid caller key",
+// "escapes double quotes", "doubled root slash" and the `[]` host case in
+// "advertises the configured host" kill the ones that can change behaviour.
+// These cannot. Line numbers are those of that run.
+//
+// - 119 (three mutants) in normalizeBaseUrlPath: `trimmed` has had every
+//   trailing slash stripped, so it is never "/", and when it is "" the other
+//   branch returns the same "". Both conditions and the "/" literal are dead.
+// - 158 and 160 (the condition, the block and the message): the guard for an
+//   empty hostname after the protocol check. The URL parser rejects an empty
+//   host for http and https, so `new URL` throws before it can be reached.
+//   Checked "http://", "https:///", "http://:80", "http://@/" and others.
+// - 187, 189, 196 and 579, the `[]` to `["Stryker was here"]` mutants: the
+//   list is only used to scrub values from an error message, so it differs
+//   only for a message that contains that sentinel. The 196 default is also
+//   never used, because both callers pass their own list.
+// - 659 `{ maxAge, includeSubDomains }` to `{}`: helmet's defaults are
+//   `max-age=31536000; includeSubDomains`, the same header.
+// - 696 the type check to true: Express only calls an error handler with a
+//   truthy value, and reading `.type` off a truthy non-object is undefined,
+//   the same as the guarded path.
+// - 797 `listener.closeIdleConnections()` removed: since Node 19
+//   `server.close()` closes idle connections itself, and the package needs
+//   Node 24. Timed a keep-alive connection closing with and without the
+//   call: no difference. A connection that is busy at that moment is not idle
+//   yet, so the call would not touch it either.
+// - 959 and 966 `!sigintHandler` and `!sigtermHandler` to true: both handlers
+//   are cleared in the same place `server` is, so they are always unset once
+//   startHttpServer gets past its `if (server)` check.
+//
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 17
+// survivors in src/lib/http-app.ts. 16 are the MT30 ones above, still
+// equivalent: all five at 119, 158 and 160, 187, 189, 196 and 579, 665, 702,
+// 803, 965 and 972. #377 moved `getServerConfig("http")` into
+// createHttpAppRuntime after that run, so its mutants were applied by hand
+// (the argument emptied, dropped or set to "stdio"), and the suite kills all
+// three. This 1 is new:
+//
+// - 123 `host.trim()` to `host` in normalizeAdvertisedHost: the only caller
+//   passes config.host, and getServerConfig has already trimmed MCP_HOST (and
+//   rejects a blank one), so trimming it again is a no-op.
+//
+// MT39 (full four-shard run 49597134219 on dev/0.16 at 5cb38c2) left 18 here:
+// the 17 above plus one more at 119, the whole condition in
+// normalizeBaseUrlPath set to false. It's equivalent for the same reason as
+// the other five there: the regex has already stripped every trailing slash,
+// so `trimmed` is never "/", and when it's "" returning `trimmed` is the same
+// as returning "".
+
 describe("http-app guard behavior", { concurrency: false }, () => {
 	it("treats a zero hop count as a numeric trust proxy setting", async () => {
 		const expectations: Array<[string, boolean | number | string]> = [
@@ -315,6 +398,9 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 			["[::1]", "http://[::1]:32125/mcp"],
 			["0.0.0.0", "http://127.0.0.1:32125/mcp"],
 			["[::]", "http://127.0.0.1:32125/mcp"],
+			// Brackets around nothing leave an empty host, which the URL setter would
+			// ignore and leave as localhost.
+			["[]", "http://127.0.0.1:32125/mcp"],
 			// A lone bracket is not an IPv6 literal, so it must not be unwrapped.
 			["[::1", "http://localhost:32125/mcp"],
 			["::1]", "http://localhost:32125/mcp"],
@@ -346,27 +432,56 @@ describe("http-app guard behavior", { concurrency: false }, () => {
 	});
 
 	it("writes no JSON-RPC client error once the response headers are already sent", async () => {
-		await withInterceptedApp(
-			(req, res, app) => {
-				Object.defineProperty(res, "headersSent", { value: true });
-				app(req, res);
-				// Allow is set immediately before the 405 would be written, so once it
-				// is visible the guard has already decided.
-				void waitFor(
-					() => res.getHeader("allow") === "POST",
-					"the 405 branch to run",
-				).then(() => res.end());
-			},
-			async (baseUrl) => {
-				const response = await fetch(`${baseUrl}/mcp`, {
-					method: "GET",
-					headers: mcpHeaders(),
-				});
-				assert.equal(response.status, 200, "the status was never set to 405");
-				assert.equal(response.headers.get("allow"), "POST");
-				assert.equal(await response.text(), "", "no JSON-RPC body was written");
-			},
-		);
+		const abort = new AbortController();
+		let guardDecided: Promise<void> | undefined;
+		let pollFailure: unknown;
+		try {
+			await withInterceptedApp(
+				(req, res, app) => {
+					Object.defineProperty(res, "headersSent", { value: true });
+					app(req, res);
+					// Allow is set immediately before the 405 would be written, so once it
+					// is visible the guard has already decided.
+					guardDecided = waitFor(
+						() => res.getHeader("allow") === "POST",
+						"the 405 branch to run",
+						abort.signal,
+					).then(
+						() => {
+							if (!abort.signal.aborted) {
+								res.end();
+							}
+						},
+						(error: unknown) => {
+							// End the response so fetch fails now, not at the test timeout.
+							pollFailure = error;
+							res.destroy();
+						},
+					);
+				},
+				async (baseUrl) => {
+					const response = await fetch(`${baseUrl}/mcp`, {
+						method: "GET",
+						headers: mcpHeaders(),
+					});
+					assert.equal(response.status, 200, "the status was never set to 405");
+					assert.equal(response.headers.get("allow"), "POST");
+					assert.equal(
+						await response.text(),
+						"",
+						"no JSON-RPC body was written",
+					);
+				},
+			);
+		} catch (error) {
+			// The poll times out before res.destroy() fails the fetch, so its error
+			// explains the failure better than the fetch error does.
+			throw pollFailure ?? error;
+		} finally {
+			// Stop the poll and wait for it, so no timer outlives the test.
+			abort.abort();
+			await guardDecided;
+		}
 	});
 
 	it("logs and answers 500 when the MCP adapter cannot build the web request", async () => {
@@ -1706,13 +1821,6 @@ describe("FZ8 seeded base URL and tool-domain corpus", {
 // Stryker showed no test was reading.
 // ---------------------------------------------------------------------------
 
-const CLERK_ENV = {
-	MCP_AUTH_MODE: "clerk",
-	CLERK_ALLOWED_SUBJECTS: "user_mt26",
-	CLERK_AUDIENCE: "mt26-audience",
-	CLERK_ISSUER: "https://clerk.example.com",
-};
-
 async function assertJsonRpcError(
 	response: Response,
 	expected: { status: number; code: number; message: string },
@@ -1737,11 +1845,17 @@ function postInitialize(
 	});
 }
 
-/** Makes the security-header middleware throw `thrown` for this response. */
+/**
+ * Makes the security-header middleware throw `thrown` for this response. It
+ * throws once, so Express's own fallback error page, which sets the same
+ * header, can still answer if the app's error handler breaks.
+ */
 function throwFromSecurityHeaders(res: ServerResponse, thrown: unknown): void {
 	const originalSetHeader = res.setHeader.bind(res);
+	let thrownAlready = false;
 	res.setHeader = ((name: string, value: string | number | string[]) => {
-		if (name.toLowerCase() === "x-content-type-options") {
+		if (name.toLowerCase() === "x-content-type-options" && !thrownAlready) {
+			thrownAlready = true;
 			throw thrown;
 		}
 		return originalSetHeader(name, value);
@@ -1787,18 +1901,6 @@ describe("MT26 http-app response and startup guards", {
 		);
 	});
 
-	it("tells Clerk deployments to send a Clerk JWT", async () => {
-		await withListeningApp(CLERK_ENV, async ({ baseUrl }) => {
-			const html = await (await fetch(`${baseUrl}/`)).text();
-			assert.ok(
-				html.includes(
-					"Send Authorization: Bearer &lt;Clerk JWT&gt; (verified via CLERK_ISSUER/JWKS).",
-				),
-			);
-			assert.ok(html.includes("<code>clerk</code>"));
-		});
-	});
-
 	it("answers wrong-method and wrong-content-type /mcp requests with JSON-RPC errors", async () => {
 		await withListeningApp({}, async ({ baseUrl }) => {
 			await assertJsonRpcError(
@@ -1820,6 +1922,29 @@ describe("MT26 http-app response and startup guards", {
 		});
 	});
 
+	it("answers a /mcp POST with no content-type header with the same 415", async () => {
+		await withListeningApp({}, async ({ baseUrl }) => {
+			// A string body would make fetch add a text/plain content-type, so send
+			// bytes and leave the header out.
+			const { authorization, accept } = mcpHeaders();
+			const response = await fetch(`${baseUrl}/mcp`, {
+				method: "POST",
+				headers: { authorization, accept },
+				body: Buffer.from(INITIALIZE_BODY),
+			});
+			await assertJsonRpcError(response, {
+				status: 415,
+				code: -32000,
+				message: "Content-Type must be application/json",
+			});
+		});
+	});
+
+	// CV35: the "Hostname is required" throw for MCP_PUBLIC_BASE_URL has no test
+	// because no input reaches it. The check above it limits the scheme to http
+	// and https, and the WHATWG URL parser rejects an http(s) URL with an empty
+	// host (new URL("http://") and new URL("https:///") throw, and "http:///x"
+	// takes x as the host), so a parsed URL here always has a hostname.
 	it("rejects requests beyond MCP_MAX_SESSIONS with a 503 JSON-RPC error", async () => {
 		await withListeningApp({ MCP_MAX_SESSIONS: "1" }, async ({ baseUrl }) => {
 			let release: (() => void) | undefined;
@@ -1969,32 +2094,6 @@ describe("MT26 http-app response and startup guards", {
 		}
 	});
 
-	it("warns about the deprecated Clerk mode at startup and not for bearer", async () => {
-		for (const [env, expected] of [
-			[CLERK_ENV, 1],
-			[{}, 0],
-		] as const) {
-			const warnings = mock.method(Logger, "warn", () => {});
-			try {
-				await withEnvironment({ ...env }, async () => {
-					const runtime = createHttpAppRuntime();
-					try {
-						const deprecations = warnings.mock.calls.filter((call) =>
-							String(call.arguments[0]).includes(
-								"MCP_AUTH_MODE=clerk is deprecated",
-							),
-						);
-						assert.equal(deprecations.length, expected, JSON.stringify(env));
-					} finally {
-						await runtime.closeHttpApp();
-					}
-				});
-			} finally {
-				warnings.mock.restore();
-			}
-		}
-	});
-
 	it("trims MCP_MAX_REQUEST_SIZE before applying it", async () => {
 		await withListeningApp(
 			{ MCP_MAX_REQUEST_SIZE: " 1kb " },
@@ -2043,29 +2142,140 @@ describe("MT26 http-app response and startup guards", {
 		);
 	});
 
+	it("scrubs only a valid caller key from the error log of a failed /mcp request", async () => {
+		const key = "caller-key-0123456789abcdef";
+		const message = `middleware failed for ${key}`;
+		const cases: Array<{
+			name: string;
+			env: Record<string, string>;
+			header: string | undefined;
+			logged: string;
+		}> = [
+			{
+				name: "a valid key",
+				env: { PORTKEY_CALLER_KEYS: "true" },
+				header: key,
+				logged: "middleware failed for [REDACTED]",
+			},
+			// Nothing to scrub: the message is logged as it came.
+			{
+				name: "no key header",
+				env: { PORTKEY_CALLER_KEYS: "true" },
+				header: undefined,
+				logged: message,
+			},
+			{
+				name: "an invalid key",
+				env: { PORTKEY_CALLER_KEYS: "true" },
+				header: "short",
+				logged: message,
+			},
+			// The header means nothing while per-caller keys are off, so the value
+			// is not one of the server's secrets.
+			{
+				name: "a key header while per-caller keys are off",
+				env: {},
+				header: key,
+				logged: message,
+			},
+		];
+		for (const { name, env, header, logged } of cases) {
+			await withInterceptedApp(
+				(req, res, app) => {
+					throwFromSecurityHeaders(res, new Error(message));
+					app(req, res);
+				},
+				async (baseUrl) => {
+					const errors = mock.method(Logger, "error", () => {});
+					try {
+						await assertJsonRpcError(
+							await postInitialize(
+								baseUrl,
+								"",
+								mcpHeaders(
+									header === undefined ? {} : { [CALLER_KEY_HEADER]: header },
+								),
+							),
+							{
+								status: 500,
+								code: -32603,
+								message: "Internal server error (POST /mcp)",
+							},
+						);
+						const entry = errors.mock.calls.find(
+							(call) =>
+								call.arguments[0] === "MCP transport request handling failed",
+						);
+						assert.deepEqual(
+							entry?.arguments[1],
+							{ metadata: { context: "POST /mcp", error: logged } },
+							name,
+						);
+					} finally {
+						errors.mock.restore();
+					}
+				},
+				env,
+			);
+		}
+	});
+
+	it("escapes double quotes in the advertised address on the status page", async () => {
+		await withListeningApp(
+			{ ...NO_AUTH_ENV, MCP_HOST: 'a"b' },
+			async ({ baseUrl }) => {
+				const html = await (await fetch(`${baseUrl}/`)).text();
+				assert.ok(html.includes("a&quot;b"), html);
+				assert.ok(!html.includes('a"b'), "the host reached the page unescaped");
+			},
+		);
+	});
+
+	it("serves the status page for a doubled root slash", async () => {
+		// The route is the literal "/", which Express also matches with an extra
+		// slash. An empty route string would answer 404 here.
+		await withListeningApp(NO_AUTH_ENV, async ({ baseUrl }) => {
+			const response = await fetch(`${baseUrl}//`);
+			assert.equal(response.status, 200);
+			assert.match(await response.text(), /Portkey Admin MCP Server/);
+		});
+	});
+
 	it("writes no JSON-RPC internal error once the response headers are already sent", async () => {
 		const errors = mock.method(Logger, "error", () => {});
+		const abort = new AbortController();
+		let handlerRan: Promise<void> | undefined;
+		let pollFailure: unknown;
 		try {
 			await withInterceptedApp(
 				(req, res, app) => {
 					Object.defineProperty(res, "headersSent", { value: true });
 					throwFromSecurityHeaders(res, "boom");
 					app(req, res);
-					void waitFor(
+					// The handler logs and then checks headersSent in the same synchronous
+					// run, so the poll can only observe the log after that check has
+					// finished. A write it should have skipped is already on the response.
+					handlerRan = waitFor(
 						() =>
 							errors.mock.calls.some(
 								(call) =>
 									call.arguments[0] === "MCP transport request handling failed",
 							),
 						"the error handler to run",
-					)
-						.then(
-							() => new Promise((resolveWait) => setTimeout(resolveWait, 50)),
-						)
-						.then(() => {
-							res.statusCode = 418;
-							res.end("ended by the test");
-						});
+						abort.signal,
+					).then(
+						() => {
+							if (!abort.signal.aborted) {
+								res.statusCode = 418;
+								res.end("ended by the test");
+							}
+						},
+						(error: unknown) => {
+							// End the response so fetch fails now, not at the test timeout.
+							pollFailure = error;
+							res.destroy();
+						},
+					);
 				},
 				async (baseUrl) => {
 					const response = await postInitialize(baseUrl);
@@ -2073,7 +2283,13 @@ describe("MT26 http-app response and startup guards", {
 					assert.equal(await response.text(), "ended by the test");
 				},
 			);
+		} catch (error) {
+			// The poll times out before res.destroy() fails the fetch, so its error
+			// explains the failure better than the fetch error does.
+			throw pollFailure ?? error;
 		} finally {
+			abort.abort();
+			await handlerRan;
 			errors.mock.restore();
 		}
 	});
@@ -2096,15 +2312,23 @@ describe("MT26 http-app response and startup guards", {
 						),
 					"the adapter failure to be logged",
 				);
-				await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+				// The request leaves the active set only once its close has finished,
+				// which is the last thing the handler does. Wait for that instead of
+				// sleeping, then assert nothing else was logged on the way.
+				const deadline = Date.now() + 3_000;
+				let activeRequests = -1;
+				while (activeRequests !== 0) {
+					const ready = await fetch(`${baseUrl}/ready`);
+					activeRequests = ((await ready.json()) as { activeRequests: number })
+						.activeRequests;
+					if (activeRequests !== 0) {
+						assert.ok(Date.now() < deadline, "the request never closed");
+						await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+					}
+				}
 				assert.deepEqual(
 					errors.mock.calls.map((call) => call.arguments[0]),
 					["MCP HTTP adapter failed"],
-				);
-				const ready = await fetch(`${baseUrl}/ready`);
-				assert.equal(
-					((await ready.json()) as { activeRequests: number }).activeRequests,
-					0,
 				);
 			} finally {
 				errors.mock.restore();
@@ -2290,6 +2514,7 @@ describe("MT26 http-app server lifecycle", { concurrency: false }, () => {
 						rateLimitEnabled: false,
 						maxSessions: 100,
 						publicBaseUrl: advertised,
+						callerKeys: false,
 					},
 				});
 			} finally {
@@ -2386,7 +2611,10 @@ describe("MT26 http-app server lifecycle", { concurrency: false }, () => {
 				try {
 					process.emit("SIGTERM", "SIGTERM");
 					assert.equal(await exited, 0);
-					// Past the 60ms deadline: a timer that was not cleared would fire now.
+					// A timer that was not cleared has no completion event, since the
+					// thing under test is that nothing fires. The wait is safe because
+					// timers run in expiry order: an uncleared 60ms timer, created
+					// earlier, always fires before this 200ms one resolves.
 					await new Promise((resolveWait) => realSetTimeout(resolveWait, 200));
 					assert.deepEqual(
 						log.mock.calls.map((call) => call.arguments),
@@ -2424,7 +2652,10 @@ describe("MT26 http-app server lifecycle", { concurrency: false }, () => {
 			try {
 				process.emit("SIGINT", "SIGINT");
 				assert.equal(await exited, 1);
-				// Past the 50ms deadline: a timer that was not cleared would fire now.
+				// A timer that was not cleared has no completion event, since the
+				// thing under test is that nothing fires. The wait is safe because
+				// timers run in expiry order: an uncleared 50ms timer, created
+				// earlier, always fires before this 200ms one resolves.
 				await new Promise((resolveWait) => setTimeout(resolveWait, 200));
 				assert.deepEqual(
 					log.mock.calls.map((call) => call.arguments),

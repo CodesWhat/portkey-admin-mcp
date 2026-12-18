@@ -1,16 +1,19 @@
 import crypto from "node:crypto";
+import { resolveBaseUrlEnv } from "../lib/base-url.js";
 import {
 	buildQueryString,
 	FetchError,
 	fetchWithTimeout,
 	getMaxUpstreamBodyBytes,
 	MAX_UPSTREAM_BODY_BYTES_ENV,
+	type PortkeyApiError,
 	parseErrorResponse,
 	ResponseBodyTooLargeError,
 	readBoundedJson,
 } from "../lib/fetch.js";
 import { Logger } from "../lib/logger.js";
 import { isInvalidPathSegment } from "../lib/path-segment.js";
+import { redactStringValues } from "../lib/redact-values.js";
 
 export const DEFAULT_BASE_URL = "https://api.portkey.ai/v1";
 const DEFAULT_PUBLIC_BASE_URL = "https://api.portkey.ai";
@@ -38,6 +41,20 @@ function toV2BaseUrl(baseUrl: string): string {
  * module) so both files can share one constant without an import cycle.
  */
 export const MISSING_API_KEY_PLACEHOLDER = "__PORTKEY_API_KEY_NOT_CONFIGURED__";
+
+/**
+ * The operator's PORTKEY_API_KEY with leading and trailing whitespace removed,
+ * or undefined when it is unset or blank. fetch strips that whitespace from a
+ * header value, so upstream sees and echoes the bare key; every read for
+ * sending or scrubbing goes through here so both hold the same string.
+ */
+export function readOperatorApiKey(): string | undefined {
+	const key = process.env.PORTKEY_API_KEY?.trim();
+	return key ? key : undefined;
+}
+
+/** How much of a request path a log line or error keeps. */
+const MAX_LOGGED_PATH_LENGTH = 512;
 
 const PRIVATE_BASE_URL_OVERRIDE_HINT =
 	"Set PORTKEY_ALLOW_PRIVATE_BASE_URL=true to allow self-hosted gateways on loopback or private networks.";
@@ -117,11 +134,31 @@ function parseIpv6(host: string): number[] | null {
  * explicit opt-out for self-hosted gateways on literal private addresses.
  */
 export function isPrivateOrLocalHost(hostname: string): boolean {
-	const host = hostname
+	const unwrapped = hostname
 		.trim()
 		.toLowerCase()
-		.replace(/^\[|\]$/g, "")
-		.replace(/\.+$/, "");
+		.replace(/^\[|\]$/g, "");
+	const host = unwrapped.replace(/\.+$/, "");
+	if (isPrivateHostName(host)) {
+		return true;
+	}
+	if (host === unwrapped) {
+		return false;
+	}
+	// Two or more trailing dots keep the URL parser from folding IPv4 shorthand
+	// ("127.1.." stays a domain), so also judge the stripped name by the form the
+	// parser gives it with one dot. Hosts like this don't resolve; this only
+	// keeps the guard from reading them more loosely than the parser would.
+	let canonical: string;
+	try {
+		canonical = new URL(`https://${host}/`).hostname.replace(/^\[|\]$/g, "");
+	} catch {
+		return false;
+	}
+	return canonical !== host && isPrivateHostName(canonical);
+}
+
+function isPrivateHostName(host: string): boolean {
 	if (host === "localhost" || host.endsWith(".localhost")) {
 		return true;
 	}
@@ -236,14 +273,13 @@ export class BaseService {
 
 	constructor(apiKeyOverride?: string, baseUrlOverride?: string) {
 		// Use provided API key or fall back to environment variable
-		const apiKey = apiKeyOverride ?? process.env.PORTKEY_API_KEY;
+		const apiKey = apiKeyOverride ?? readOperatorApiKey();
 		if (!apiKey) {
 			throw new Error("PORTKEY_API_KEY environment variable is not set");
 		}
 		this.apiKey = apiKey;
 
-		const baseUrl =
-			baseUrlOverride ?? process.env.PORTKEY_BASE_URL ?? DEFAULT_BASE_URL;
+		const baseUrl = baseUrlOverride ?? resolveBaseUrlEnv() ?? DEFAULT_BASE_URL;
 		validateUrl(baseUrl);
 		this.baseUrl = baseUrl.replace(/\/+$/, "");
 		this.v2BaseUrl = toV2BaseUrl(this.baseUrl);
@@ -307,6 +343,50 @@ export class BaseService {
 		return body ? JSON.stringify(body) : undefined;
 	}
 
+	/**
+	 * Remove this service's API key from text headed for a log or an error.
+	 * An upstream 401 body can echo the key it rejected, and that text becomes
+	 * a FetchError message, a log line and a tool result. It goes through the
+	 * same scrubber as tool results, so the JSON-escaped and percent-encoded
+	 * spellings of a key are removed here too.
+	 */
+	private redactApiKey(text: string): string {
+		if (this.apiKey === MISSING_API_KEY_PLACEHOLDER) {
+			return text;
+		}
+		return redactStringValues(text, [this.apiKey]);
+	}
+
+	private redactApiError(apiError: PortkeyApiError): PortkeyApiError {
+		return {
+			...apiError,
+			message: this.redactApiKey(apiError.message),
+			...(apiError.slug === undefined
+				? {}
+				: { slug: this.redactApiKey(apiError.slug) }),
+			...(apiError.code === undefined
+				? {}
+				: { code: this.redactApiKey(apiError.code) }),
+			...(apiError.type === undefined
+				? {}
+				: { type: this.redactApiKey(apiError.type) }),
+		};
+	}
+
+	/**
+	 * The request path as it goes into a log line or an error. Some paths carry
+	 * an ID an upstream list response chose (migrate_prompt's next request, for
+	 * one), so a hostile upstream could put the key or a huge string in it. The
+	 * key is scrubbed first and the length capped after, so a cut can't leave
+	 * part of the key behind.
+	 */
+	private loggablePath(path: string): string {
+		const scrubbed = this.redactApiKey(path);
+		return scrubbed.length > MAX_LOGGED_PATH_LENGTH
+			? `${scrubbed.slice(0, MAX_LOGGED_PATH_LENGTH)}...`
+			: scrubbed;
+	}
+
 	private async executeRequest<T>(
 		method: HttpMethod,
 		path: string,
@@ -331,13 +411,14 @@ export class BaseService {
 		const url = this.buildUrl(path, options.params, options.baseUrl);
 		this.assertPathNotNormalised(options.baseUrl ?? this.baseUrl, path, url);
 		const startTime = Date.now();
+		const loggedPath = this.loggablePath(path);
 
 		// Log only the param keys, never the composed URL — query values can carry
 		// sensitive identifiers and should not land in debug logs.
 		Logger.debug("HTTP request started", {
 			requestId,
 			method,
-			path,
+			path: loggedPath,
 			metadata: {
 				paramKeys: options.params ? Object.keys(options.params) : [],
 			},
@@ -357,11 +438,13 @@ export class BaseService {
 			const duration_ms = Date.now() - startTime;
 
 			if (!response.ok) {
-				const apiError = await parseErrorResponse(response, maxBodyBytes);
+				const apiError = this.redactApiError(
+					await parseErrorResponse(response, maxBodyBytes),
+				);
 				Logger.error("HTTP request failed", {
 					requestId,
 					method,
-					path,
+					path: loggedPath,
 					statusCode: response.status,
 					duration_ms,
 					error: apiError.message,
@@ -372,7 +455,7 @@ export class BaseService {
 			Logger.info("HTTP request completed", {
 				requestId,
 				method,
-				path,
+				path: loggedPath,
 				statusCode: response.status,
 				duration_ms,
 			});
@@ -388,7 +471,7 @@ export class BaseService {
 					// Never truncate: a partial JSON body is useless, so say what
 					// happened and how to get a smaller response or a bigger limit.
 					throw new Error(
-						`Portkey ${method} ${path} returned a response larger than ${maxBodyBytes} bytes (${MAX_UPSTREAM_BODY_BYTES_ENV}). Narrow the request with filters or a smaller page_size, or raise the limit.`,
+						`Portkey ${method} ${loggedPath} returned a response larger than ${maxBodyBytes} bytes (${MAX_UPSTREAM_BODY_BYTES_ENV}). Narrow the request with filters or a smaller page_size, or raise the limit.`,
 					);
 				}
 				throw error;
@@ -401,9 +484,11 @@ export class BaseService {
 				Logger.error("HTTP request error", {
 					requestId,
 					method,
-					path,
+					path: loggedPath,
 					duration_ms,
-					error: error instanceof Error ? error.message : String(error),
+					error: this.redactApiKey(
+						error instanceof Error ? error.message : String(error),
+					),
 				});
 			}
 			throw error;

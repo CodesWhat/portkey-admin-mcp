@@ -15,9 +15,6 @@ import {
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
-	"CLERK_AUDIENCE",
-	"CLERK_ISSUER",
-	"CLERK_JWKS_URL",
 	"MCP_ALLOW_UNAUTHENTICATED_HTTP",
 	"MCP_AUTH_MODE",
 	"MCP_AUTH_TOKEN",
@@ -244,11 +241,6 @@ describe("final HTTP runtime edge behavior", { concurrency: false }, () => {
 					mode: "none",
 					sessionMode: "stateless",
 					mcpEndpoint: "https://127.0.0.1:32124/mcp",
-					clerk: {
-						issuerConfigured: false,
-						jwksConfigured: false,
-						audienceConfigured: false,
-					},
 					tls: { enabled: true, protocol: "https" },
 				});
 

@@ -1,7 +1,7 @@
 {
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
-	"version": "0.16.18",
+	"version": "0.17.0-rc.1",
 	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
@@ -31,6 +31,62 @@
 				{
 					"name": "area",
 					"description": "Optional Portkey area, such as prompts, analytics, configs, or users",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "rotate_api_key_runbook",
+			"title": "Rotate API Key Runbook",
+			"description": "Walk through rotating one Portkey API key: confirm it, check usage, rotate, verify, and hand off consumer updates.",
+			"arguments": [
+				{
+					"name": "api_key_id",
+					"description": "UUID of the Portkey API key to rotate",
+					"required": true
+				},
+				{
+					"name": "workspace_id",
+					"description": "Optional workspace UUID or slug the key belongs to",
+					"required": false
+				}
+			]
+		},
+		{
+			"name": "audit_workspace_runbook",
+			"title": "Audit Workspace Runbook",
+			"description": "Read-only audit of one Portkey workspace: members, keys, limits, configs, guardrails and audit logs, ending in a findings report.",
+			"arguments": [
+				{
+					"name": "workspace_id",
+					"description": "Workspace UUID or slug to audit",
+					"required": true
+				}
+			]
+		},
+		{
+			"name": "investigate_errors_runbook",
+			"title": "Investigate Errors Runbook",
+			"description": "Investigate a rise in gateway errors: error rate, status codes and stacks, then localise by provider and model and summarise causes.",
+			"arguments": [
+				{
+					"name": "time_range",
+					"description": "Optional time range. Accepted forms: 'last N minutes|hours|days|weeks' or 'past N ...' (N from 1 to 9999), 'last hour|day|week' or 'past hour|day|week', 'today', 'yesterday', 'this week', a short form such as '24h', '7d' or '30m' (units m, h, d, w), an ISO 8601 date or date-time such as 2026-01-31 or 2026-01-31T00:00:00Z, or two of those joined by '/', ' to ', ' - ' or '..'. Defaults to the last 24 hours",
+					"required": false
+				},
+				{
+					"name": "workspace_id",
+					"description": "Optional workspace UUID or slug to scope the analysis",
+					"required": false
+				},
+				{
+					"name": "provider",
+					"description": "Optional provider to focus on, such as openai",
+					"required": false
+				},
+				{
+					"name": "model",
+					"description": "Optional model to focus on, such as gpt-4o",
 					"required": false
 				}
 			]
@@ -3076,7 +3132,7 @@
 		},
 		{
 			"name": "update_config",
-			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, the mask list_config_versions shows in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
+			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask list_config_versions shows in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -5313,7 +5369,7 @@
 		},
 		{
 			"name": "migrate_prompt",
-			"description": "Create or update a prompt in one idempotent step for CI/CD and prompt-as-code flows, unlike create_prompt which always makes a new prompt. Looks up the prompt by name within collection_id: if missing it creates the prompt, if found with different content it adds a new version (nothing is overwritten), and if the content already matches it no-ops; dry_run reports what would happen without changing anything. Stores app/env in template_metadata; get collection_id from list_collections. Returns the action taken (created, updated, or unchanged), dry_run flag, message, prompt id, slug, and version id.",
+			"description": "Create or update a prompt in one idempotent step for CI/CD and prompt-as-code flows, unlike create_prompt which always makes a new prompt. Looks up the prompt by name within collection_id (reading at most 50 pages of 100, and failing before any write if a page repeats or that budget runs out before the list ends): if missing it creates the prompt, if found with different content it adds a new version (nothing is overwritten), and if the content already matches it no-ops; dry_run reports what would happen without changing anything. Stores app/env in template_metadata; get collection_id from list_collections. Returns the action taken (created, updated, or unchanged), dry_run flag, message, prompt id, slug, and version id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -5512,7 +5568,7 @@
 		},
 		{
 			"name": "promote_prompt",
-			"description": "Copy a prompt from one environment to another and create or update the target automatically. Use this for staged releases when you want the target prompt synchronized without manual edits, and it returns both source and target version ids.",
+			"description": "Copy a prompt from one environment to another and create or update the target automatically. Use this for staged releases when you want the target prompt synchronized without manual edits. The target lookup reads at most 50 pages of 100 and fails before any write if a page repeats or that budget runs out before the list ends. It returns both source and target version ids.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10943,7 +10999,7 @@
 		},
 		{
 			"name": "update_guardrail",
-			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output. A payload that contains the [REDACTED] marker, as get_guardrail shows in place of stored credentials, is rejected before any request, dry runs included. Returns the updated id, slug, and version_id.",
+			"description": "Update a guardrail's name, checks, or actions, unlike create_guardrail which registers a new one or delete_guardrail which removes it. This creates a new version that takes effect immediately for dependent configs, so review list_guardrails first. Set dry_run to read the guardrail and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, as get_guardrail shows in place of stored credentials, is rejected before any request, dry runs included. Returns the updated id, slug, and version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11820,7 +11876,7 @@
 		},
 		{
 			"name": "list_audit_logs",
-			"description": "List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED]. Use it for compliance or incident review of individual events; use analytics instead for aggregates. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) and in request_body (including the provider key on integration, provider, and virtual key writes) are returned as [REDACTED]. Use it for compliance or incident review of individual events; use analytics instead for aggregates. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -12327,7 +12383,7 @@
 		},
 		{
 			"name": "get_log",
-			"description": "Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED]; other headers and the bodies are unchanged.",
+			"description": "Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED], as is a comma-joined x-portkey-config header that holds an inline config, and the user:password part of a URL such as request.url is masked; other headers and the bodies are unchanged.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {

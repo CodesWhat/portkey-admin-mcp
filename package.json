@@ -12,8 +12,8 @@
 		"quality": "qlty check --all --no-fix --no-progress --fail-level fmt --no-upgrade-check",
 		"format": "biome format --write .",
 		"check": "biome check --write .",
-		"test": "tsx --test tests/protocol-compatibility.test.ts tests/spec-response-fields.test.ts tests/config.test.ts tests/security-worker-layout.test.ts tests/security-edge-runtime.test.ts tests/contract.test.ts tests/contract-extended.test.ts tests/unit.test.ts tests/services.test.ts tests/base-services.test.ts tests/fetch.test.ts tests/http-server.test.ts tests/http-edge-runtime.test.ts tests/http-edge-runtime-final.test.ts tests/http-app-guards.test.ts tests/security-guards.test.ts tests/auth-guards.test.ts tests/tools-observability.test.ts tests/tools-catalog.test.ts tests/tools-index-guards.test.ts tests/integration-config-variants.test.ts tests/integration-configurations-fetch.test.ts tests/tools-prompts-configs.test.ts tests/prompts-tools-guards.test.ts tests/tools-remaining.test.ts tests/tools-edge-workflows.test.ts tests/tools-platform.test.ts tests/tools-keys.test.ts tests/tools-users.test.ts tests/tools-analytics.test.ts tests/current-api.test.ts tests/tools-governance.test.ts tests/tools-organisation.test.ts tests/release-readiness.test.ts tests/lobehub-generator.test.ts tests/auth-clerk.test.ts tests/lib-session-mcp.test.ts tests/smoke-outcomes.test.ts tests/request-path.test.ts tests/request-path-differential.test.ts tests/host-origin-differential.test.ts tests/error-path-differential.test.ts tests/private-host-differential.test.ts tests/input-budget.test.ts tests/mcp-tool-output-validation.test.ts tests/tools-schema-cache.test.ts tests/response-limits.test.ts tests/config-fail-closed.test.ts tests/property-parsers.test.ts tests/property-query.test.ts tests/services-guards.test.ts tests/tools-dry-run.test.ts tests/json-diff.test.ts tests/property-diff.test.ts tests/tools-read-redaction.test.ts tests/tools-redaction-marker.test.ts tests/credential-headers.test.ts tests/property-header-redaction.test.ts",
-		"test:coverage": "tsx --test --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test-coverage-lines=95 --test-coverage-branches=89 --test-coverage-functions=95 $TEST_COVERAGE_REPORTERS tests/protocol-compatibility.test.ts tests/spec-response-fields.test.ts tests/config.test.ts tests/security-worker-layout.test.ts tests/security-edge-runtime.test.ts tests/contract.test.ts tests/contract-extended.test.ts tests/unit.test.ts tests/services.test.ts tests/base-services.test.ts tests/fetch.test.ts tests/http-server.test.ts tests/http-edge-runtime.test.ts tests/http-edge-runtime-final.test.ts tests/http-app-guards.test.ts tests/security-guards.test.ts tests/auth-guards.test.ts tests/tools-observability.test.ts tests/tools-catalog.test.ts tests/tools-index-guards.test.ts tests/integration-config-variants.test.ts tests/integration-configurations-fetch.test.ts tests/tools-prompts-configs.test.ts tests/prompts-tools-guards.test.ts tests/tools-remaining.test.ts tests/tools-edge-workflows.test.ts tests/tools-platform.test.ts tests/tools-keys.test.ts tests/tools-users.test.ts tests/tools-analytics.test.ts tests/current-api.test.ts tests/tools-governance.test.ts tests/tools-organisation.test.ts tests/release-readiness.test.ts tests/lobehub-generator.test.ts tests/auth-clerk.test.ts tests/lib-session-mcp.test.ts tests/smoke-outcomes.test.ts tests/request-path.test.ts tests/request-path-differential.test.ts tests/host-origin-differential.test.ts tests/error-path-differential.test.ts tests/private-host-differential.test.ts tests/input-budget.test.ts tests/mcp-tool-output-validation.test.ts tests/tools-schema-cache.test.ts tests/response-limits.test.ts tests/config-fail-closed.test.ts tests/property-parsers.test.ts tests/property-query.test.ts tests/services-guards.test.ts tests/tools-dry-run.test.ts tests/json-diff.test.ts tests/property-diff.test.ts tests/tools-read-redaction.test.ts tests/tools-redaction-marker.test.ts tests/credential-headers.test.ts tests/property-header-redaction.test.ts",
+		"test": "tsx --test tests/protocol-compatibility.test.ts tests/spec-response-fields.test.ts tests/config.test.ts tests/security-worker-layout.test.ts tests/security-edge-runtime.test.ts tests/contract.test.ts tests/contract-extended.test.ts tests/unit.test.ts tests/services.test.ts tests/base-services.test.ts tests/fetch.test.ts tests/http-server.test.ts tests/http-edge-runtime.test.ts tests/http-edge-runtime-final.test.ts tests/http-app-guards.test.ts tests/security-guards.test.ts tests/auth-guards.test.ts tests/tools-observability.test.ts tests/tools-catalog.test.ts tests/tools-index-guards.test.ts tests/tools-index-edge-paths.test.ts tests/integration-config-variants.test.ts tests/integration-configurations-fetch.test.ts tests/tools-prompts-configs.test.ts tests/prompts-tools-guards.test.ts tests/tools-remaining.test.ts tests/tools-edge-workflows.test.ts tests/tools-platform.test.ts tests/tools-keys.test.ts tests/tools-users.test.ts tests/tools-analytics.test.ts tests/current-api.test.ts tests/tools-governance.test.ts tests/tools-organisation.test.ts tests/release-readiness.test.ts tests/lobehub-generator.test.ts tests/lib-session-mcp.test.ts tests/smoke-outcomes.test.ts tests/request-path.test.ts tests/request-path-differential.test.ts tests/host-origin-differential.test.ts tests/error-path-differential.test.ts tests/private-host-differential.test.ts tests/input-budget.test.ts tests/mcp-tool-output-validation.test.ts tests/tools-schema-cache.test.ts tests/response-limits.test.ts tests/config-fail-closed.test.ts tests/property-parsers.test.ts tests/property-query.test.ts tests/services-guards.test.ts tests/tools-dry-run.test.ts tests/json-diff.test.ts tests/property-diff.test.ts tests/tools-read-redaction.test.ts tests/tools-redaction-marker.test.ts tests/credential-headers.test.ts tests/property-header-redaction.test.ts tests/path-segment.test.ts tests/property-discover.test.ts tests/tool-discover-mode.test.ts tests/property-list-truncation.test.ts tests/result-previews.test.ts tests/prompts-runbooks.test.ts tests/property-runbooks.test.ts tests/caller-key.test.ts tests/property-caller-key.test.ts tests/redact-values-equivalence.test.ts tests/tools-page-size-cache.test.ts tests/validation-error-bounds.test.ts tests/sr6-redaction.test.ts tests/json-diff-budget.test.ts tests/prompts-lookup-budget.test.ts tests/pf3-key-classification.test.ts tests/template-format.test.ts tests/config-value.test.ts",
+		"test:coverage": "tsx --test --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test-coverage-lines=95 --test-coverage-branches=89 --test-coverage-functions=95 $TEST_COVERAGE_REPORTERS tests/protocol-compatibility.test.ts tests/spec-response-fields.test.ts tests/config.test.ts tests/security-worker-layout.test.ts tests/security-edge-runtime.test.ts tests/contract.test.ts tests/contract-extended.test.ts tests/unit.test.ts tests/services.test.ts tests/base-services.test.ts tests/fetch.test.ts tests/http-server.test.ts tests/http-edge-runtime.test.ts tests/http-edge-runtime-final.test.ts tests/http-app-guards.test.ts tests/security-guards.test.ts tests/auth-guards.test.ts tests/tools-observability.test.ts tests/tools-catalog.test.ts tests/tools-index-guards.test.ts tests/tools-index-edge-paths.test.ts tests/integration-config-variants.test.ts tests/integration-configurations-fetch.test.ts tests/tools-prompts-configs.test.ts tests/prompts-tools-guards.test.ts tests/tools-remaining.test.ts tests/tools-edge-workflows.test.ts tests/tools-platform.test.ts tests/tools-keys.test.ts tests/tools-users.test.ts tests/tools-analytics.test.ts tests/current-api.test.ts tests/tools-governance.test.ts tests/tools-organisation.test.ts tests/release-readiness.test.ts tests/lobehub-generator.test.ts tests/lib-session-mcp.test.ts tests/smoke-outcomes.test.ts tests/request-path.test.ts tests/request-path-differential.test.ts tests/host-origin-differential.test.ts tests/error-path-differential.test.ts tests/private-host-differential.test.ts tests/input-budget.test.ts tests/mcp-tool-output-validation.test.ts tests/tools-schema-cache.test.ts tests/response-limits.test.ts tests/config-fail-closed.test.ts tests/property-parsers.test.ts tests/property-query.test.ts tests/services-guards.test.ts tests/tools-dry-run.test.ts tests/json-diff.test.ts tests/property-diff.test.ts tests/tools-read-redaction.test.ts tests/tools-redaction-marker.test.ts tests/credential-headers.test.ts tests/property-header-redaction.test.ts tests/path-segment.test.ts tests/property-discover.test.ts tests/tool-discover-mode.test.ts tests/property-list-truncation.test.ts tests/result-previews.test.ts tests/prompts-runbooks.test.ts tests/property-runbooks.test.ts tests/caller-key.test.ts tests/property-caller-key.test.ts tests/redact-values-equivalence.test.ts tests/tools-page-size-cache.test.ts tests/validation-error-bounds.test.ts tests/sr6-redaction.test.ts tests/json-diff-budget.test.ts tests/prompts-lookup-budget.test.ts tests/pf3-key-classification.test.ts tests/template-format.test.ts tests/config-value.test.ts",
 		"test:mutation": "stryker run",
 		"fuzz": "node scripts/fuzz.mjs",
 		"fuzz:smoke": "node scripts/fuzz.mjs --all --seconds 10",
@@ -30,6 +30,9 @@
 		"verify:tool-quality": "node scripts/check-tool-definition-quality.mjs",
 		"verify:readme-tools": "node scripts/verify-readme-tools.mjs",
 		"verify:generated": "node scripts/verify-generated.mjs",
+		"build:mcpb": "node scripts/build-mcpb.mjs",
+		"validate:mcpb": "mcpb validate mcpb/manifest.json",
+		"smoke:mcpb": "node scripts/smoke-mcpb.mjs",
 		"knip": "knip",
 		"ci": "npm run quality && npm run lint && npm run knip && npm run typecheck && npm run typecheck:tests && npm run test:coverage && npm run build && npm run verify:tool-quality && npm run test:e2e && npm run verify:readme-tools && npm run verify:generated",
 		"start:http": "node build/server.js",
@@ -59,13 +62,12 @@
 		"express": "^5.3.0",
 		"express-rate-limit": "^8.7.1",
 		"helmet": "^8.3.0",
-		"jose": "^6.2.2",
 		"redis": "^6.3.0",
 		"zod": "^4.6.7"
 	},
 	"name": "portkey-admin-mcp",
 	"mcpName": "io.github.CodesWhat/portkey-admin-mcp",
-	"version": "0.16.18",
+	"version": "0.17.0-rc.1",
 	"main": "build/index.js",
 	"keywords": [
 		"mcp",
@@ -94,6 +96,7 @@
 		"url": "https://github.com/CodesWhat/portkey-admin-mcp/issues"
 	},
 	"devDependencies": {
+		"@anthropic-ai/mcpb": "2.1.2",
 		"@biomejs/biome": "2.6.10",
 		"@jazzer.js/core": "4.0.0",
 		"@modelcontextprotocol/client": "2.4.0",
@@ -111,6 +114,10 @@
 		"typescript": "7.0.2"
 	},
 	"overrides": {
+		"@anthropic-ai/mcpb": {
+			"tmp": "0.2.7",
+			"zod": "4.6.7"
+		},
 		"@jazzer.js/core": {
 			"tar": "8.1.8"
 		},

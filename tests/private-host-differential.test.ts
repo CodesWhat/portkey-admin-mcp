@@ -386,6 +386,63 @@ describe("private-host guard differential corpus", () => {
 		}
 	});
 
+	it("blocks double-dot hosts whose stripped form is private", () => {
+		for (const host of [
+			"10.027.0.010..",
+			"127.1..",
+			"0x7f.1..",
+			"0177.0.0.1..",
+			"2130706433..",
+			"localhost..",
+			// The decimal reading of the quads is private even though the parser
+			// would fold the single-dot form as octal.
+			"010.8.8.8..",
+		]) {
+			const hostname = canonicalHostname(host);
+			assert.ok(hostname, host);
+			assert.equal(isPrivateOrLocalHost(hostname), true, host);
+		}
+		for (const host of ["8.8.8.8..", "example.com..", "0x8.8.8.8.."]) {
+			const hostname = canonicalHostname(host);
+			assert.ok(hostname, host);
+			assert.equal(isPrivateOrLocalHost(hostname), false, host);
+		}
+	});
+
+	// Mutation coverage for the double-dot fallback in isPrivateOrLocalHost
+	// (stryker on base.service.ts lines 136-206, FZ16).
+	it("only re-reads a name through the URL parser when it had trailing dots", () => {
+		// The guard is fed canonical hostnames, so a bare "127.1" is a name the
+		// parser would already have folded. Without trailing dots it is not
+		// re-parsed, matching the oracle's "name === host" rule.
+		for (const host of ["127.1", "0x7f.1", "0177.1"]) {
+			assert.equal(isPrivateOrLocalHost(host), false, host);
+		}
+		for (const host of ["127.1..", "0x7f.1..", "0177.0.0.1.."]) {
+			assert.equal(isPrivateOrLocalHost(host), true, host);
+		}
+	});
+
+	it("keeps unparseable double-dot names public and unwraps a bracketed canonical form", () => {
+		// "a b" is rejected by the URL parser, so the catch branch answers false.
+		assert.equal(isPrivateOrLocalHost("a b.."), false);
+		// One leading bracket is stripped up front, the inner pair survives and
+		// the parser returns "[::1]", which has to lose its brackets to parse.
+		assert.equal(isPrivateOrLocalHost("[[::1].."), true);
+	});
+
+	// Equivalent mutants (stryker, base.service.ts, FZ16), none killable:
+	// - 154:60 two Regex mutants (/^\[|\]$/g to /\[|\]$/g and /^\[|\]/g): the
+	//   canonical hostname is either a bracketed literal, which has both
+	//   brackets, or has none, so the anchors never change the result.
+	// - 158:9 "canonical !== host && ..." to "true && ...": when canonical equals
+	//   host, isPrivateHostName(host) already returned false above, so the
+	//   second call repeats it.
+	// - 175 and 178 (eleven mutants on the "::" and "::1" branches): both
+	//   addresses are also caught by the embedded-IPv4 branch, which reads them
+	//   as 0.0.0.0 and 0.0.0.1, so removing or weakening either early return
+	//   changes nothing observable.
+
 	it("rejects the confirmed gaps through validateUrl", () => {
 		for (const host of [
 			"localhost.",

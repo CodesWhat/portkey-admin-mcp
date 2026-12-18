@@ -831,6 +831,13 @@ describe("ToolChoiceSchema", () => {
 // parseErrorResponse
 // ---------------------------------------------------------------------------
 
+// MT40 (scoped local run on 92f5775) over normalizeToolResult and
+// parseErrorResponse killed 45 of 46 mutants. The one survivor is at
+// src/lib/fetch.ts:214, `typeof statusCode === "number"` replaced with `true`.
+// It's equivalent: Number.isFinite does no coercion, so it already returns
+// false for every non-number (a string, null, an object), and the `&&` still
+// falls through to response.status. No body can tell the two apart.
+
 describe("parseErrorResponse", () => {
 	it("extracts message from body.error (standard format)", async () => {
 		const res = fakeResponse(422, {
@@ -882,6 +889,50 @@ describe("parseErrorResponse", () => {
 		assert.equal(err.message, "from error");
 	});
 
+	it("uses a string body.error as the message", async () => {
+		const res = fakeResponse(400, { error: "Invalid workspace" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Invalid workspace");
+		assert.equal(err.status_code, 400);
+	});
+
+	it("prefers a top-level message over a string body.error", async () => {
+		const res = fakeResponse(400, {
+			error: "Bad Request",
+			message: "workspace_id is required",
+			code: "E1",
+		});
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "workspace_id is required");
+		assert.equal(err.code, "E1");
+	});
+
+	it("falls back to the generic message for an empty string body.error", async () => {
+		const res = fakeResponse(400, { error: "", detail: "ignored" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "HTTP error! status: 400");
+	});
+
+	it("uses a string detail as the message", async () => {
+		const res = fakeResponse(404, { detail: "Not Found" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Not Found");
+	});
+
+	it("prefers a string error over detail", async () => {
+		const res = fakeResponse(400, { error: "Invalid workspace", detail: "d" });
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Invalid workspace");
+	});
+
+	it("ignores a non-string, non-object error as before", async () => {
+		for (const error of [false, 7, ["x"]]) {
+			const res = fakeResponse(500, { error, message: "top", detail: "d" });
+			const err = await parseErrorResponse(res);
+			assert.equal(err.message, "HTTP error! status: 500");
+		}
+	});
+
 	it("falls back to generic message when body is not JSON", async () => {
 		const res = {
 			ok: false,
@@ -914,6 +965,116 @@ describe("parseErrorResponse", () => {
 		const err = await parseErrorResponse(res);
 		assert.equal(err.status_code, 500);
 		assert.equal(err.message, "HTTP error! status: 500");
+	});
+
+	it("scrubs a credential an upstream detail string echoes (SR6 S6-2)", async () => {
+		const res = fakeResponse(422, {
+			detail: "Provider rejected api_key=PROVIDER_CANARY",
+		});
+		const err = await parseErrorResponse(res);
+		assert.equal(err.message, "Provider rejected api_key=[REDACTED]");
+	});
+
+	it("scrubs credentials from message and string error bodies (SR6 S6-2)", async () => {
+		const cases: Array<[unknown, string]> = [
+			[
+				{ error: { message: "bad apikey: CANARY1 given" } },
+				"bad apikey: [REDACTED] given",
+			],
+			[
+				{ message: 'upstream said {"password":"CANARY2","user":"bob"}' },
+				'upstream said {"password":"[REDACTED]","user":"bob"}',
+			],
+			[
+				{ error: "Authorization: Bearer CANARY3abcdefgh rejected" },
+				"Authorization: [REDACTED] rejected",
+			],
+			[{ error: "secret=CANARY4&other=1" }, "secret=[REDACTED]&other=1"],
+			[
+				{ data: { message: "sent key: CANARY5, retry" } },
+				"sent key: [REDACTED], retry",
+			],
+			[
+				{ detail: "connect to https://bob:CANARY6@host.example/x failed" },
+				"connect to https://[REDACTED]@host.example/x failed",
+			],
+			[
+				{ error: "Authorization: Basic Q0FOQVJZ8abcdef== rejected" },
+				"Authorization: [REDACTED] rejected",
+			],
+			[
+				{ error: "Authorization=Basic Q0FOQVJZ9abc" },
+				"Authorization=[REDACTED]",
+			],
+			[
+				{ error: "authorization: Digest CANARY10response rejected" },
+				"authorization: [REDACTED] rejected",
+			],
+			[
+				{ error: "authorization: bearer CANARY11abcdefgh rejected" },
+				"authorization: [REDACTED] rejected",
+			],
+			[{ error: "invalid key: abc" }, "invalid key: [REDACTED]"],
+			[
+				{ detail: "got Bearer CANARY7abcdefgh back" },
+				"got Bearer [REDACTED] back",
+			],
+		];
+		for (const [body, expected] of cases) {
+			const err = await parseErrorResponse(fakeResponse(400, body));
+			assert.equal(err.message, expected);
+			assert.ok(!err.message.includes("CANARY"), err.message);
+		}
+	});
+
+	it("leaves a message with no credential unchanged (SR6 S6-2)", async () => {
+		const messages = [
+			"Invalid workspace",
+			"Config not found: pc-abc123",
+			"max_tokens must be less than 4096",
+			"Invalid headers: missing X-Foo",
+			"Visit https://example.com/path?x=1 for help",
+		];
+		for (const message of messages) {
+			const err = await parseErrorResponse(fakeResponse(400, { message }));
+			assert.equal(err.message, message);
+		}
+	});
+
+	it("keeps a credential out of the FetchError and the error log (SR6 S6-2)", async () => {
+		const originalFetch = globalThis.fetch;
+		const originalApiKey = process.env.PORTKEY_API_KEY;
+		const originalLoggerError = Logger.error;
+		const logs: Array<{ message: string; extra?: object }> = [];
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ detail: "Provider rejected api_key=PROVIDER_CANARY" },
+				{ status: 422 },
+			)) as typeof globalThis.fetch;
+		Logger.error = ((message: string, extra?: object) => {
+			logs.push({ message, extra });
+		}) as typeof Logger.error;
+		process.env.PORTKEY_API_KEY = "test-dummy-key";
+		try {
+			await assert.rejects(
+				() => new TestBaseServiceClient().requestGet("/resource"),
+				(error: unknown) => {
+					assert.ok(error instanceof FetchError);
+					assert.equal(error.message, "Provider rejected api_key=[REDACTED]");
+					return true;
+				},
+			);
+			assert.ok(logs.length > 0);
+			assert.ok(!JSON.stringify(logs).includes("PROVIDER_CANARY"));
+		} finally {
+			globalThis.fetch = originalFetch;
+			Logger.error = originalLoggerError;
+			if (originalApiKey === undefined) {
+				delete process.env.PORTKEY_API_KEY;
+			} else {
+				process.env.PORTKEY_API_KEY = originalApiKey;
+			}
+		}
 	});
 });
 

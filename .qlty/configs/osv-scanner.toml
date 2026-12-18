@@ -1,0 +1,44 @@
+# @anthropic-ai/mcpb (devDependency, builds the .mcpb desktop extension) pulls
+# in tmp@0.0.33 (via @inquirer/prompts' external-editor) and zod@3.25.76.
+# Both advisories have no patched release in the versions the CLI accepts
+# (tmp has no fix at all; zod 3.x has none, and the CLI needs the 3.x API).
+# The CLI only runs at build time on trusted input (our own manifest), never
+# ships in the npm package or the .mcpb bundle, and the production dependency
+# tree audits clean (npm audit --omit=dev). Expiry forces a recheck; drop each
+# entry once @anthropic-ai/mcpb ships a release that clears it.
+#
+# The "Production dependency audit" step in .github/workflows/ci.yml runs
+# npm audit --omit=dev --audit-level=low and fails on any finding, so a
+# production-tree regression can't hide behind these dev-only ignores.
+
+# tmp <= 0.2.5: symlink and path-traversal issues in temp dir/file creation.
+[[IgnoredVulns]]
+id = "GHSA-52f5-9888-hmc6"
+ignoreUntil = 2027-01-13
+reason = "tmp via @anthropic-ai/mcpb build-time CLI; no patched release; dev-only"
+
+[[IgnoredVulns]]
+id = "CVE-2025-54798"
+ignoreUntil = 2027-01-13
+reason = "Alias of GHSA-52f5-9888-hmc6"
+
+[[IgnoredVulns]]
+id = "GHSA-ph9p-34f9-6g65"
+ignoreUntil = 2027-01-13
+reason = "tmp via @anthropic-ai/mcpb build-time CLI; no patched release; dev-only"
+
+[[IgnoredVulns]]
+id = "CVE-2026-44705"
+ignoreUntil = 2027-01-13
+reason = "Alias of GHSA-ph9p-34f9-6g65"
+
+# zod < 4.6.6: memory exhaustion validating oversized constrained collections.
+[[IgnoredVulns]]
+id = "GHSA-mrhx-c7xc-m3w5"
+ignoreUntil = 2027-01-13
+reason = "zod 3.x nested under @anthropic-ai/mcpb build-time CLI; no 3.x fix; dev-only"
+
+[[IgnoredVulns]]
+id = "CVE-2023-54404"
+ignoreUntil = 2027-01-13
+reason = "Alias of GHSA-mrhx-c7xc-m3w5"

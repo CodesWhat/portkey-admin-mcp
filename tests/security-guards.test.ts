@@ -7,6 +7,61 @@ import { Logger } from "../src/lib/logger.js";
 // Hand-mutation (MT2) regression tests for the guards in src/lib/security.ts.
 // Each test pins a branch, boundary or normalization that the other security
 // suites let a mutant slip past.
+//
+// MT30 (Stryker run 49460719673 on dev/0.16) left 21 survivors in
+// src/lib/security.ts. None of them can change observable behaviour, so none
+// has a test. Line numbers are those of that run. A scratch differential over
+// every string up to six characters from `[ ] : 0 1 a A . <space>` confirmed
+// the lines 44, 47 and 51 claims below.
+//
+// - 34 `protocol.toLowerCase()` to `toUpperCase()`: URL already lowercases the
+//   protocol, and the value is only compared with another value that took the
+//   same path.
+// - 38 `catch {}` in parseOriginParts: it then returns undefined instead of
+//   null. Both callers only test the result for truthiness.
+// - 44 `value.trim()` to `value`: normalizeHostWithoutPort only sees allow-list
+//   entries, and parseOrigins already trimmed those. Only a caller that pushes
+//   into the array getAllowedOrigins() returns could tell, and MT37 does that
+//   in "trims an entry pushed onto the live allow-list", so it is killed.
+// - 47 (three mutants, one never covered): with no closing bracket, falling
+//   through gives a remainder equal to the whole entry, which starts with `[`,
+//   so it matches neither remainder test and returns `normalized` anyway.
+//   `bracketEnd <= 0` differs only at 0, and an entry starting with `[` cannot
+//   have `]` at index 0.
+// - 51 `remainder === ""` to false, and the emptied `""`: an empty remainder
+//   then takes the else branch, which returns `normalized`, the same string as
+//   `normalized.slice(0, bracketEnd + 1)` when nothing follows the bracket.
+// - 77 `match[2] !== undefined` to true: a missing port is undefined, Number()
+//   turns it into NaN, and NaN fails both range comparisons.
+// - 157 `hostWithoutPort === null` to false or an empty block: every allow-list
+//   comparison then runs against null and fails, so the result is still false.
+// - 320 `if (timeout)` to true: the Promise executor runs synchronously, so
+//   `timeout` is always set by the time `finally` runs.
+// - 353 the `?? ""` fallback: the regex rejects "" and the replacement alike.
+// - 454 to 458 the "utf8" arguments of the five hash updates: an empty input
+//   encoding falls back to utf8 in Buffer.from, and the digests are equal.
+// - 535 `{ allowed: false }` to `{}`: the only reader tests it for truthiness.
+// - 575 `!rateLimitRedisClient` to true: the client is only ever set together
+//   with rateLimitRedisCreatePromise and cleared with it, so `??=` keeps the
+//   same promise and the await yields the same client. Only the tick count
+//   changes.
+// - 705 the catch body in closeRateLimitStore: the `.catch` on the create
+//   promise already cleared it before the rejection reaches this await, and
+//   `!rateLimitRedisClient` returns right after.
+//
+// MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 23
+// survivors in src/lib/security.ts. 20 are the MT30 ones above, still
+// equivalent, and 44 is now killed. These 2 are new, so they are recorded here.
+//
+// - 702 (two mutants) `!rateLimitRedisClient && rateLimitRedisCreatePromise`
+//   to true, and `&&` to `||`, in closeRateLimitStore: the client and the
+//   create promise are set together by getRateLimitRedisClient (promise first,
+//   client after it resolves), cleared together at the end of this function,
+//   and the `.catch` clears only the promise while the client is still unset.
+//   So the states are both unset, promise only, or both set. With both unset the
+//   mutant awaits undefined and writes undefined over undefined. With both set
+//   it awaits the promise the client came from and writes the same client back.
+//   Only a client set with no promise would differ, and nothing produces that.
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
@@ -280,6 +335,13 @@ describe("Host header guards", () => {
 
 		await configure({ ALLOWED_ORIGINS: "[FE80::1]:9" });
 		assert.equal(security.isAllowedHost("[fe80::1]"), true);
+	});
+
+	it("trims an entry pushed onto the live allow-list after it was parsed (MT37)", async () => {
+		await configure({ ALLOWED_ORIGINS: "http://corp.example" });
+		security.getAllowedOrigins().push(" [FE80::1]:8080 ");
+		assert.equal(security.isAllowedHost("[fe80::1]"), true);
+		assert.equal(security.isAllowedHost("[fe80::2]"), false);
 	});
 });
 

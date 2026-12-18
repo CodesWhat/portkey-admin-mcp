@@ -20,6 +20,12 @@ export interface ServerConfig {
 	maxSessions: number;
 	/** Graceful shutdown timeout in milliseconds (default: 10000) */
 	shutdownTimeout: number;
+	/**
+	 * Accept a per-caller Portkey key in the x-portkey-api-key header (HTTP
+	 * only). `"required"` also refuses a request that sends none, even when
+	 * PORTKEY_API_KEY is set.
+	 */
+	callerKeys: CallerKeysSetting;
 	/** Optional native TLS config for HTTPS mode */
 	tls: {
 		enabled: boolean;
@@ -27,6 +33,77 @@ export interface ServerConfig {
 		certPath?: string;
 		caPath?: string;
 	};
+}
+
+/**
+ * Strict boolean parser shared by the on/off environment flags. Unset or blank
+ * is off; only true, false, 1 and 0 are accepted (any case, trimmed), so a
+ * typo stops startup instead of silently leaving a flag off (or on). `name`
+ * goes in the error so each flag reports its own variable.
+ */
+export function parseStrictBooleanFlag(
+	name: string,
+	raw: string | undefined,
+): boolean {
+	const trimmed = raw?.trim();
+	if (!trimmed) {
+		return false;
+	}
+	const normalized = trimmed.toLowerCase();
+	if (normalized === "true" || normalized === "1") {
+		return true;
+	}
+	if (normalized === "false" || normalized === "0") {
+		return false;
+	}
+	throw new Error(
+		`Invalid ${name} value: ${trimmed}. Must be 'true', 'false', '1' or '0'`,
+	);
+}
+
+/**
+ * What PORTKEY_CALLER_KEYS asks for: `false` (off), `true` (a caller may send
+ * its own key and falls back to PORTKEY_API_KEY without one) or `"required"`
+ * (every request must send its own key, so the operator key is never used).
+ */
+type CallerKeysSetting = boolean | "required";
+
+/**
+ * Strict parser for PORTKEY_CALLER_KEYS. The boolean values are the same as
+ * every other on/off flag; `required` is added, in any case. Anything else
+ * stops startup.
+ */
+export function parseCallerKeysFlag(
+	raw: string | undefined = process.env.PORTKEY_CALLER_KEYS,
+): CallerKeysSetting {
+	const trimmed = raw?.trim();
+	if (trimmed?.toLowerCase() === "required") {
+		return "required";
+	}
+	try {
+		return parseStrictBooleanFlag("PORTKEY_CALLER_KEYS", raw);
+	} catch {
+		throw new Error(
+			`Invalid PORTKEY_CALLER_KEYS value: ${trimmed}. Must be 'true', 'false', '1', '0' or 'required'`,
+		);
+	}
+}
+
+/**
+ * Whether per-caller Portkey keys are in effect for a transport. They only
+ * apply to HTTP; stdio has no per-request header, so the flag is ignored there.
+ */
+export function resolveCallerKeys(
+	transport: "stdio" | "http",
+): CallerKeysSetting {
+	const enabled = parseCallerKeysFlag();
+	if (enabled && transport !== "http") {
+		Logger.warn(
+			"PORTKEY_CALLER_KEYS only applies to the HTTP server and is ignored with the stdio transport; PORTKEY_API_KEY is used",
+		);
+		return false;
+	}
+	return enabled;
 }
 
 function parseStrictInteger(value: string): number {
@@ -40,19 +117,26 @@ function parseStrictInteger(value: string): number {
 
 /**
  * Get server configuration from environment variables with defaults
+ * @param transportOverride Entry points that are the HTTP server by
+ * construction (the HTTP app) pass `"http"`, so a missing MCP_TRANSPORT can't
+ * make them resolve settings such as PORTKEY_CALLER_KEYS as stdio. A set
+ * MCP_TRANSPORT is still validated.
  * @returns ServerConfig with values from env vars or defaults
  */
-export function getServerConfig(): ServerConfig {
-	const transport = (process.env.MCP_TRANSPORT?.trim() || "stdio") as
+export function getServerConfig(
+	transportOverride?: "stdio" | "http",
+): ServerConfig {
+	const configuredTransport = (process.env.MCP_TRANSPORT?.trim() || "stdio") as
 		| "stdio"
 		| "http";
 
 	// Validate transport value
-	if (transport !== "stdio" && transport !== "http") {
+	if (configuredTransport !== "stdio" && configuredTransport !== "http") {
 		throw new Error(
-			`Invalid MCP_TRANSPORT value: ${transport}. Must be 'stdio' or 'http'`,
+			`Invalid MCP_TRANSPORT value: ${configuredTransport}. Must be 'stdio' or 'http'`,
 		);
 	}
+	const transport = transportOverride ?? configuredTransport;
 	const retiredSettings = [
 		"MCP_SESSION_MODE",
 		"MCP_SESSION_TIMEOUT",
@@ -132,6 +216,7 @@ export function getServerConfig(): ServerConfig {
 		host,
 		maxSessions,
 		shutdownTimeout,
+		callerKeys: resolveCallerKeys(transport),
 		tls: {
 			enabled: tlsEnabled,
 			keyPath,

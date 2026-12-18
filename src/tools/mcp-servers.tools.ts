@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { redactUrlUserinfo } from "../lib/credential-redaction.js";
 import {
 	CurrentPageSchema,
 	PageSizeSchema,
@@ -214,14 +215,14 @@ function formatMcpServer(server: PortkeyMcpServer): {
 		tags: server.tags,
 		mcp_integration_id: server.mcp_integration_id,
 		mcp_integration_slug: server.mcp_integration_slug,
-		mcp_integration_url: server.mcp_integration_url,
+		mcp_integration_url: redactUrlUserinfo(server.mcp_integration_url),
 		// Configuration values can hold credentials, so only key names go out.
 		mcp_integration_details: details
 			? {
 					id: details.id,
 					slug: details.slug,
 					status: details.status,
-					url: details.url,
+					url: redactUrlUserinfo(details.url),
 					transport: details.transport,
 					auth_type: details.auth_type,
 					configuration_keys: details.configurations
@@ -245,7 +246,7 @@ function formatMcpServerTest(result: TestMcpServerResponse): {
 	return {
 		success: result.success,
 		server_name: result.server_name,
-		url: result.url,
+		url: redactUrlUserinfo(result.url),
 		status_code: result.status_code,
 		response_time_ms: result.response_time_ms,
 		error: result.error,

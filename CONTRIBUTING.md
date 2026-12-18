@@ -89,9 +89,10 @@ Stryker mutates the security-critical core (`src/lib/auth.ts`, `security.ts`,
 `http-app.ts`, `credential-redaction.ts`, `limits.ts`, `request-path.ts`,
 `path-segment.ts` and `src/services/base.service.ts`) and reports which mutants
 the tests miss. The `Mutation` workflow runs it weekly and on manual dispatch,
-not on pull requests, and publishes the score in the job summary and a
-`mutation-report` artifact. The run fails when the score drops below 85%
-(the first full run on 2026-12-14 scored 88.82%).
+not on pull requests. It runs one job per shard (`core`, `server` and `tools`,
+defined in `stryker.config.mjs`) and publishes each score in its job summary and
+a `mutation-report-<shard>` artifact. A shard fails when its score drops below
+85% (the first full run on 2026-12-14 scored 88.82%).
 
 To run it locally, mutate one small file at a time and keep the concurrency low:
 
@@ -114,11 +115,29 @@ child in a test, pass `...process.env` to it so the mutant stays active.
 Jazzer.js runs coverage-guided fuzz targets from `fuzz/`, one file per target:
 the request-path classifiers, the Host and Origin allow-list, the private-host
 guard, credential redaction, header redaction for logs and audit records,
-`buildQueryString` and `diffJson`. Each target
+the word splitting behind key-name matching (`key-words`), the walk that
+refuses a write payload carrying the redaction marker (`marker-walk`),
+`buildQueryString`, `diffJson`, the caller-key header check, exact-value
+scrubbing of tool results, the `time_range` grammar, the path segment guard,
+the bounded body readers (`readBoundedText` and `readBoundedJson`), upstream
+error bodies (`parseErrorResponse`), the normalised tool result
+(`normalizeToolResult`), the `PORTKEY_TOOLS` and `PORTKEY_TOOLS_EXCLUDE` name
+lists and the tool wrapper's handling of bad arguments. Each target
 throws when an invariant breaks and judges the code against the oracles the
 seeded tests already use (WHATWG `URL`, `net.BlockList`, `URLSearchParams`, a
 replay of the diff). The `Fuzz` workflow runs every target for 10 minutes a
-week and on manual dispatch, not on pull requests.
+week and on manual dispatch, not on pull requests. A dispatched run can fuzz
+just some targets by name (the file names in `fuzz/`; empty means all):
+
+```sh
+gh workflow run fuzz.yml -f targets=caller-key,time-range -f minutes=45
+```
+
+The `Mutation` workflow takes a `mutate` input the same way, a comma-separated list of `src/` paths (empty runs every shard; a list runs as one shard named `custom`):
+
+```sh
+gh workflow run mutation.yml -f mutate=src/lib/redact-values.ts,src/lib/caller-key.ts
+```
 
 Run one target locally for 30 seconds:
 
@@ -135,6 +154,10 @@ plain ESM in `.fuzz-build/` first and instruments only `src/`. New inputs go to
 `.fuzz-corpus/<target>/`. The committed seeds in `fuzz/corpus/<target>/` and
 the dictionaries in `fuzz/dict/` are read but never written. A target reads its
 integer choices from the end of the input and its strings from the front.
+
+A target that needs `await` exports `async function fuzz`. `scripts/fuzz.mjs`
+spots that and leaves out `--sync`, because with it Jazzer.js never awaits the
+promise and a failed assertion would pass unseen.
 
 A crash, timeout or out-of-memory input is written to `.fuzz-artifacts/`. In
 CI it is the `fuzz-crash-<target>` artifact on the failed job. Replay it with:
