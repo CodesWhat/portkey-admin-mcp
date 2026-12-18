@@ -34,6 +34,9 @@ test("candidate versions leave stable distribution channels in place", (t) => {
 		for (const [channel, version, code] of [
 			["production", "0.17.0-rc.1", 0],
 			["production", "0.17.0", 1],
+			["production", "01.2.3", 0],
+			["production", "1.01.3", 0],
+			["production", "1.2.03", 0],
 			["production", ["0.17.0"], 0],
 			["preview", "0.17.0-rc.1", 1],
 			["development", "0.17.0-rc.1", 1],

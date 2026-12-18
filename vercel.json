@@ -1,5 +1,5 @@
 {
-	"ignoreCommand": "case \"$VERCEL_ENV\" in preview|development) exit 1;; esac; git show HEAD:package.json | node -e 'try{let v=JSON.parse(require(\"fs\").readFileSync(0)).version;process.exit(typeof v==\"string\"&&/^\\d+\\.\\d+\\.\\d+$/.test(v)?1:0)}catch{process.exit(0)}'",
+	"ignoreCommand": "case \"$VERCEL_ENV\" in preview|development)exit 1;;esac;git show HEAD:package.json|node -e 'try{let v=JSON.parse(require(\"fs\").readFileSync(0)).version;if(typeof v==\"string\"&&/^(0|[1-9]\\d*)(\\.(0|[1-9]\\d*)){2}$/.test(v))process.exitCode=1}catch{}'",
 	"$schema": "https://openapi.vercel.sh/vercel.json",
 	"functions": {
 		"api/index.ts": {
