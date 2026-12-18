@@ -133,6 +133,18 @@ Everything after the merge is automatic:
     for the matching npm version (already satisfied since it runs after
     `publish-npm`).
 
+### Release candidate soak
+
+Use a SemVer prerelease such as `0.17.0-rc.1` in the same version files and
+prep and promotion PRs. The workflow marks its GitHub release as a prerelease
+and publishes the package to npm's `rc` dist-tag. Verify the tarball, SBOM and
+MCPB attestations, install from `@rc`, and run the smoke checks on the published
+artifacts. MCP Registry publication and Vercel production builds are reserved
+for stable versions. Preview deployments can build the candidate. Refresh the
+stable catalogs when the GA tag ships.
+Keep Renovate on the currently published minor line through the candidate.
+Roll its base branch forward with the stable minor release.
+
 ## Publish to LobeHub Marketplace
 
 LobeHub is a manual post-release step. `lhm.plugin.json` is the owner-declared

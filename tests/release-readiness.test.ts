@@ -16,6 +16,48 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
+test("candidate versions leave stable distribution channels in place", (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "portkey-candidate-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const metadata = join(directory, "package.json");
+	writeFileSync(
+		join(directory, "git"),
+		'#!/bin/sh\ncat "$PORTKEY_TEST_RELEASE_METADATA"\n',
+		{ mode: 0o755 },
+	);
+
+	for (const config of ["vercel.json", "website/vercel.json"]) {
+		const { ignoreCommand } = JSON.parse(
+			readFileSync(join(root, config), "utf8"),
+		);
+		for (const [channel, version, code] of [
+			["production", "0.17.0-rc.1", 0],
+			["production", "0.17.0", 1],
+			["preview", "0.17.0-rc.1", 1],
+		] as const) {
+			writeFileSync(metadata, JSON.stringify({ version }));
+			const result = spawnSync("sh", ["-c", ignoreCommand], {
+				env: {
+					...process.env,
+					PATH: `${directory}:${process.env.PATH}`,
+					PORTKEY_TEST_RELEASE_METADATA: metadata,
+					VERCEL_ENV: channel,
+				},
+			});
+			assert.equal(result.status, code, `${config} ${channel} ${version}`);
+		}
+	}
+
+	const workflow = readFileSync(
+		join(root, ".github/workflows/release.yml"),
+		"utf8",
+	);
+	assert.match(
+		workflow,
+		/ {2}publish-registry:\n(?: {4}[^\n]+\n)*? {4}if: \$\{\{ !contains\(needs\.release-ref\.outputs\.tag, '-'\) \}\}/,
+	);
+});
+
 test("Docker startup selects the same normalized transport as its probe", (t) => {
 	const directory = mkdtempSync(join(tmpdir(), "portkey-launcher-"));
 	t.after(() => rmSync(directory, { recursive: true, force: true }));

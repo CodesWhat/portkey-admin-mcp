@@ -29,7 +29,6 @@ import {
 	assertSafeHttpAuthConfig,
 	getHttpAuthConfig,
 	mcpAuthMiddleware,
-	warnIfDeprecatedAuthMode,
 } from "./auth.js";
 import { CALLER_KEY_HEADER, parseCallerKeyHeader } from "./caller-key.js";
 import { getServerConfig, type ServerConfig } from "./config.js";
@@ -393,9 +392,7 @@ function createRootPageHandler(
 		const authHelp =
 			authConfig.mode === "none"
 				? "Authentication disabled (development only)."
-				: authConfig.mode === "bearer"
-					? "Send Authorization: Bearer <MCP_AUTH_TOKEN>."
-					: "Send Authorization: Bearer <Clerk JWT> (verified via CLERK_ISSUER/JWKS).";
+				: "Send Authorization: Bearer <MCP_AUTH_TOKEN>.";
 
 		res.setHeader(
 			"Content-Security-Policy",
@@ -473,13 +470,6 @@ function createAuthInfoHandler(
 			mode: authConfig.mode,
 			sessionMode: "stateless",
 			mcpEndpoint: `${publicBaseUrl}/mcp`,
-			clerk: {
-				issuerConfigured: Boolean(process.env.CLERK_ISSUER),
-				jwksConfigured: Boolean(
-					process.env.CLERK_JWKS_URL || process.env.CLERK_ISSUER,
-				),
-				audienceConfigured: Boolean(process.env.CLERK_AUDIENCE),
-			},
 			tls: {
 				enabled: config.tls.enabled,
 				protocol: config.protocol,
@@ -608,7 +598,6 @@ export function createHttpAppRuntime(): HttpAppRuntime {
 	const config = getServerConfig("http");
 	const authConfig = getHttpAuthConfig();
 	assertSafeHttpAuthConfig(authConfig);
-	warnIfDeprecatedAuthMode(authConfig);
 	// Fail at startup on a bad PORTKEY_TOOL_DOMAINS. createMcpServer only reads
 	// it per request, so an invalid value would otherwise pass /ready while every
 	// /mcp request returned 500.

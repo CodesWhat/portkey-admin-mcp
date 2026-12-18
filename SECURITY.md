@@ -2,9 +2,9 @@
 
 ## Supported Versions
 
-The latest `main` branch is supported for security fixes. In release terms,
-that is the latest published minor line on npm (the `latest` dist-tag); fixes
-ship as a patch release on that line, and older lines don't get backports.
+The latest stable minor line on npm (the `latest` dist-tag) receives security
+fixes. Prereleases use the `rc` dist-tag and do not replace the supported stable
+line. Older stable minor lines do not receive backports.
 
 ## Reporting a Vulnerability
 

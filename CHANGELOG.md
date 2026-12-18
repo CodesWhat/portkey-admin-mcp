@@ -11,6 +11,15 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.0-rc.1]
+
+### Removed
+
+- Remove Clerk JWT authentication and its `CLERK_*` settings. HTTP deployments
+  using `MCP_AUTH_MODE=clerk` must switch to `MCP_AUTH_MODE=bearer`, configure
+  `MCP_AUTH_TOKEN`, and update their clients before upgrading. Startup fails
+  with migration guidance when the retired mode is selected.
+
 ### Added
 
 - Three more Jazzer.js fuzz targets, taking the set to 31. `template-format` checks the new `detectTemplateFormat` (the messages-array check `get_prompt` runs on a template) against its own statement of the rule over raw text, JSON pieces and non-string values, and that `[null]`, `[1]` and invalid JSON come back as a plain string instead of throwing. `config-value` checks `parseConfigValue` over raw text, configs with a planted secret that are cut off or have trailing text, and non-string values, and that a thrown message is one of two fixed strings with no 8-character window of the input. `egress-domain` checks `EgressAllowlistDomainSchema.safeParse` against a hand-written statement of its contract (1 to 255 code units, an IP literal or labels of 1 to 63 letters, digits and inner hyphens, one leading `*.` and one trailing `.` allowed) and that it never throws.
@@ -1357,7 +1366,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.1...HEAD
+[0.17.0-rc.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0-rc.1
 [0.16.18]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.17...v0.16.18
 [0.16.17]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...v0.16.17
 [0.16.16]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.15...v0.16.16
