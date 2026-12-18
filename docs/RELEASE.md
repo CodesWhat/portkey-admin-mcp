@@ -153,8 +153,22 @@ If the supported stable line needs a security patch during the soak, prepare
 it from the stable tag in a separate patch branch. Keep the candidate tag
 immutable. Use a reviewed rollback promotion to put the stable tree back on
 protected `main` before promoting the patch, so the patch tag satisfies the
-release workflow's main ancestry check. Forward-port the fix to the
-development line through a reviewed PR before the next candidate or stable cut.
+release workflow's main ancestry check.
+
+After the patch ships, pin `website/content/manual.config.json` to the patch
+tag and its commit. Update the starter guide links, then run
+`npm run sync:manual`, `npm run check:manual` and `npm test` in `website/`.
+Land the regenerated manual and lockfile with the pin through a reviewed PR.
+
+A rollback can leave the candidate commits in `main`'s history. Merging dev
+again can then omit the reverted changes. On a branch from dev, forward-port
+the patch and manual refresh and verify the diff against the original
+candidate. Save that commit as the expected tree. Merge the updated
+`origin/main` into this branch with `--no-ff --no-commit`, restore the candidate
+changes removed by the rollback, and check `git diff --cached --exit-code
+<expected-commit>` before committing the merge. Land it on dev through a
+reviewed PR with a merge commit to preserve both parents. Before the next
+promotion, verify that the proposed merge tree matches the prepared dev tree.
 
 ## Publish to LobeHub Marketplace
 
