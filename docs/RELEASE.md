@@ -145,6 +145,17 @@ stable catalogs when the GA tag ships.
 Keep Renovate on the currently published minor line through the candidate.
 Roll its base branch forward with the stable minor release.
 
+The website manual follows the stable tag. For a candidate deployment, use
+the [deployment guide](./VERCEL_DEPLOYMENT.md) and
+[compatibility notes](../COMPATIBILITY.md) from the candidate tag.
+
+If the supported stable line needs a security patch during the soak, prepare
+it from the stable tag in a separate patch branch. Keep the candidate tag
+immutable. Use a reviewed rollback promotion to put the stable tree back on
+protected `main` before promoting the patch, so the patch tag satisfies the
+release workflow's main ancestry check. Forward-port the fix to the
+development line through a reviewed PR before the next candidate or stable cut.
+
 ## Publish to LobeHub Marketplace
 
 LobeHub is a manual post-release step. `lhm.plugin.json` is the owner-declared

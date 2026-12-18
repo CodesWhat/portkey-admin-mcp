@@ -55,6 +55,12 @@ Authorization Bearer credential over HTTPS. Remove the obsolete `CLERK_*`
 settings. A deployment still configured for Clerk fails to start. The stable
 0.16.x line retains Clerk mode for operators who need time to migrate.
 
+Bearer mode uses one shared credential and has no per-user authorization.
+If you relied on Clerk's subject, organization, role, or permission checks,
+enforce those controls at an authenticated proxy or isolate callers in separate
+deployments before switching. Revoke access to a shared bearer credential by
+rotating it and distributing the replacement only to authorized clients.
+
 The migration shipped in 0.15.0, ahead of the original 2026-12-01 start-by
 date and the 2027-01-27 completion target. Those were project planning dates,
 not announced configuration-removal dates or an SDK end-of-life guarantee.

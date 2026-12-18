@@ -67,6 +67,8 @@ The rate-limit URL also accepts `MCP_REDIS_URL` then `REDIS_URL` as fallbacks.
 The shared limiter applies an IP bucket before authentication and a separate
 principal-plus-IP bucket after authentication.
 
+Required HTTP authentication:
+
 - `MCP_AUTH_MODE=bearer`
 - `MCP_AUTH_TOKEN=<long-random-secret>`
 
