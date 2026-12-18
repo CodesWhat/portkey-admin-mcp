@@ -1,5 +1,5 @@
 {
-	"ignoreCommand": "if [ \"$VERCEL_ENV\" = preview ] || [ \"$VERCEL_ENV\" = development ]; then exit 1; fi; git show HEAD:package.json | node -e 'let version; try { version = JSON.parse(require(\"node:fs\").readFileSync(0, \"utf8\")).version; } catch {} process.exit(typeof version === \"string\" && /^[0-9]+[.][0-9]+[.][0-9]+$/.test(version) ? 1 : 0)'",
+	"ignoreCommand": "case \"$VERCEL_ENV\" in preview|development) exit 1;; esac; git show HEAD:package.json | node -e 'try{let v=JSON.parse(require(\"fs\").readFileSync(0)).version;process.exit(typeof v==\"string\"&&/^\\d+\\.\\d+\\.\\d+$/.test(v)?1:0)}catch{process.exit(0)}'",
 	"$schema": "https://openapi.vercel.sh/vercel.json",
 	"functions": {
 		"api/index.ts": {

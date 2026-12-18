@@ -30,10 +30,13 @@ test("candidate versions leave stable distribution channels in place", (t) => {
 		const { ignoreCommand } = JSON.parse(
 			readFileSync(join(root, config), "utf8"),
 		);
+		assert.ok(ignoreCommand.length <= 256, `${config} exceeds Vercel's limit`);
 		for (const [channel, version, code] of [
 			["production", "0.17.0-rc.1", 0],
 			["production", "0.17.0", 1],
+			["production", ["0.17.0"], 0],
 			["preview", "0.17.0-rc.1", 1],
+			["development", "0.17.0-rc.1", 1],
 		] as const) {
 			writeFileSync(metadata, JSON.stringify({ version }));
 			const result = spawnSync("sh", ["-c", ignoreCommand], {
