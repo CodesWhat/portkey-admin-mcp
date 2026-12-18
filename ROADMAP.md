@@ -1,6 +1,6 @@
 # Portkey Admin MCP roadmap
 
-> Last reviewed: 2026-12-11
+> Last reviewed: 2026-12-18
 > Status: active compatibility maintenance
 > Current catalog: 226 tools across 23 domains, including 58 Enterprise-gated tools
 
@@ -41,16 +41,21 @@ The complete generated tool catalog and route matrix lives in
 [ENDPOINTS.md](./ENDPOINTS.md). `npm run verify:readme-tools` checks the source,
 README, endpoint catalog, domain counts, and Enterprise-gated inventory together.
 
-## Next unreleased version
+## Next release
 
-- 0.16.17 is the published release. Work for the next version lands on
-  `dev/0.16` and is recorded under the CHANGELOG's Unreleased section.
-- 0.16.18 candidates: the pagination input fix (#320), server-side read-only
-  mode (#324), and the coverage and guard-mutation tests (#319, #323).
-- 0.17.0, on or after 2027-01-31: remove Clerk auth mode (deprecated in 0.16.10).
-- Carried over from 0.16.6 and already shipped: dependency updates (#207), the
-  fail-closed security test module-loading fix (#226), and the prompt promotion
-  fix that preserves `ai_model_id` and `finetune_id` (#227).
+0.17.0 is staged on `dev/0.16` for release on or after January 31, 2027.
+The [unreleased changelog](./CHANGELOG.md#unreleased) records what has landed.
+The remaining work is to remove Clerk auth mode (deprecated in 0.16.10),
+verify the final changes, and prepare the release and its documentation.
+See the [release runbook](./docs/RELEASE.md) for publication and verification.
+
+## Published 0.16.18
+
+[0.16.18](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.16.18)
+is the latest published release. It includes pagination input fixes, server-side
+read-only mode, per-tool allow and deny lists, dry runs for config and guardrail
+updates, and coverage-guided fuzzing. See the [changelog](./CHANGELOG.md#01618---2026-12-14)
+for the full list.
 
 ## Completed 2026-12-14 (0.16.17)
 
@@ -312,7 +317,7 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
   container transports. Live read-only smoke: 39 passed, 0 failed, 30 expected
   skips.
 
-## Planned
+## Compatibility decisions
 
 OCR Python snippets and API-key curl path corrections require no runtime change.
 MCP request timeouts already pass through `configurations.request_timeout`;
@@ -335,8 +340,6 @@ outside this project's maintenance plan. Palo Alto Networks advertises a
 [contact-based free trial](https://www.paloaltonetworks.com/blog/network-security/enterprise-grade-ai-security-prisma-airs-and-truefoundry-ai-gateway/),
 but free AI Gateway management access has not been verified. A contributor with
 an appropriately scoped tenant can supply live contract evidence.
-
-### Later
 
 ## Completed 2026-11-02 (0.16.3)
 
@@ -537,10 +540,12 @@ an appropriately scoped tenant can supply live contract evidence.
 - Regenerated LobeHub metadata and the complete endpoint/tool inventory.
 - Documented the current Virtual Keys/Providers terminology boundary.
 
-## Active upstream-validation work
+## Upstream watchlist
 
-These are intentionally not implementation tasks until the cited contract becomes
-stable and public, or the stated live-verification prerequisite is met:
+Revisit these items when a stable public contract or the required live evidence
+becomes available:
+
+- API-key reveal behavior in [Portkey OpenAPI #176](https://github.com/Portkey-AI/openapi/pull/176).
 
 - Prompt and partial share/fork/unshare, shared-type filters, and share metadata.
 - Agent Gateway management.
@@ -559,6 +564,9 @@ checks and a native Prisma AIRS adapter (see `docs/PRISMA_AIRS_INTEROPERABILITY.
 for the side-by-side model).
 
 ## Distribution follow-up
+
+Catalog follow-ups that depend on an external maintainer or a supported update
+path can be checked during the next maintenance pass.
 
 - Docker MCP Catalog: submitted as
   [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
