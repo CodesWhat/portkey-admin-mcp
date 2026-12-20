@@ -106,7 +106,8 @@ required header. Revisit hashes or nonces if the host can inject them.
 
 The three starter guides are hand-written. Their "full product reference" links
 point at the commit pinned in `content/manual.config.json`, and `npm test` fails
-if a starter links a different `tree/<sha>` or `blob/<sha>`, so bump those links
+if a starter links a different `tree/<sha>` or `blob/<sha>` or names a different
+release in “This guide matches release …”. Update the links and release numbers
 whenever the pin moves. The rest of the docs are
 generated from that tag by `scripts/sync-manual.mjs`, which reads each source with
 `git show` (never the working tree), strips decorative README HTML, rewrites links

@@ -21,3 +21,11 @@ test("at least one starter links product source, so the check is not vacuous", (
     .reduce((a, b) => a + b, 0);
   assert.ok(count > 0);
 });
+
+test("setup and operations guides name the pinned manual release", () => {
+  for (const slug of ["getting-started", "operations"]) {
+    const page = read(`../content/docs/portkey/${slug}.mdx`);
+    const claims = [...page.matchAll(/\bmatches\s+(?:release\s+)?v?(\d+\.\d+\.\d+)\b/gi)];
+    assert.deepEqual(claims.map(([, version]) => `v${version}`), [manual.tag], slug);
+  }
+});
