@@ -9,6 +9,7 @@ import "dotenv/config";
 import { HealthService, PortkeyService } from "../src/services/index.js";
 import {
 	expectedSmokeSkipReason,
+	hasVerifiedTenantAccess,
 	smokeExitCode,
 	UPSTREAM_UNAVAILABLE_PREFIX,
 } from "./smoke-outcomes.js";
@@ -669,6 +670,15 @@ async function main() {
 	console.log(`  \x1b[32mPassed:  ${passed}\x1b[0m`);
 	console.log(`  \x1b[31mFailed:  ${failed}\x1b[0m`);
 	console.log(`  \x1b[33mSkipped: ${skipped}\x1b[0m`);
+	if (hasVerifiedTenantAccess(results)) {
+		console.log("  Tenant access: verified");
+	} else {
+		const warningPrefix =
+			process.env.GITHUB_ACTIONS === "true" ? "::warning::" : "";
+		console.warn(
+			`${warningPrefix}Tenant access unverified. No workspace, configuration, or API key list check passed.`,
+		);
+	}
 	const upstreamUnavailable = results.filter(
 		(r) =>
 			r.status === "SKIP" && r.message?.startsWith(UPSTREAM_UNAVAILABLE_PREFIX),
