@@ -25,7 +25,12 @@ test("at least one starter links product source, so the check is not vacuous", (
 test("setup and operations guides name the pinned manual release", () => {
   for (const slug of ["getting-started", "operations"]) {
     const page = read(`../content/docs/portkey/${slug}.mdx`);
-    const claims = [...page.matchAll(/\bmatches\s+(?:release\s+)?v?(\d+\.\d+\.\d+)\b/gi)];
-    assert.deepEqual(claims.map(([, version]) => `v${version}`), [manual.tag], slug);
+    const claims = [...page.matchAll(/\bmatches\s+(?:release\s+)?v?(\S+)/gi)];
+    assert.deepEqual(claims.map(([, version]) => `v${version.replace(/\.$/, "")}`), [manual.tag], slug);
   }
+});
+
+test("the setup command installs the pinned release", () => {
+  const setup = read("../content/docs/portkey/getting-started.mdx");
+  assert.ok(setup.includes("`npx -y portkey-admin-mcp@" + manual.tag.slice(1) + "`"));
 });
