@@ -91,6 +91,28 @@ function checkBundleContents(paths, unpackDir) {
 	}
 }
 
+// The packed manifest, the bundled package.json and the running server must
+// all report one version. None of them is compared with the checkout's version.
+function checkVersions(manifestVersion, packageVersion, serverVersion) {
+	const versions = {
+		"manifest.version": manifestVersion,
+		"bundled package.json version": packageVersion,
+		"serverInfo.version": serverVersion,
+	};
+	for (const [label, value] of Object.entries(versions)) {
+		if (typeof value !== "string" || value.trim().length === 0) {
+			fail(`${label} must be a nonempty string, got ${JSON.stringify(value)}`);
+		}
+	}
+	if (manifestVersion !== packageVersion || manifestVersion !== serverVersion) {
+		fail(
+			`version mismatch: ${Object.entries(versions)
+				.map(([label, value]) => `${label}=${value}`)
+				.join(", ")}`,
+		);
+	}
+}
+
 function resolveTemplate(value, unpackDir) {
 	return value
 		.replace(/\$\{__dirname\}/g, () => unpackDir)
@@ -284,6 +306,9 @@ try {
 	const manifest = JSON.parse(
 		readFileSync(join(unpackDir, "manifest.json"), "utf8"),
 	);
+	const bundledPackage = JSON.parse(
+		readFileSync(join(unpackDir, "package.json"), "utf8"),
+	);
 	const config = resolveMcpConfig(manifest, unpackDir);
 	const { serverInfo, tools } = await exerciseServer(
 		config,
@@ -291,6 +316,7 @@ try {
 		deadline,
 	);
 
+	checkVersions(manifest.version, bundledPackage.version, serverInfo.version);
 	if (tools.length <= MIN_TOOL_COUNT) {
 		fail(`expected more than ${MIN_TOOL_COUNT} tools, got ${tools.length}`);
 	}

@@ -943,3 +943,93 @@ test("every test file runs in the test and test:coverage scripts", () => {
 		);
 	}
 });
+
+test("MCPB smoke requires one nonempty version across manifest, package and server", (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "portkey-mcpb-versions-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const tools = Array.from({ length: 205 }, (_unused, index) => ({
+		name: index === 0 ? "list_workspaces" : `tool_${index}`,
+		inputSchema: { type: "object" },
+	}));
+	const serverSource = `
+const tools = ${JSON.stringify(tools)};
+const serverInfo = { name: "fixture", version: process.argv[2] };
+require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+ const { id, method } = JSON.parse(line);
+ if (id === undefined) return;
+ const result = method === "initialize" ? { serverInfo } : { tools };
+ console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+});
+`;
+
+	const smoke = (
+		name: string,
+		manifestVersion: unknown,
+		packageVersion: unknown,
+		serverVersion: string | undefined,
+	) => {
+		const source = join(directory, `${name}-src`);
+		mkdirSync(source);
+		writeFileSync(join(source, "server.js"), serverSource);
+		writeFileSync(
+			join(source, "manifest.json"),
+			JSON.stringify({
+				version: manifestVersion,
+				server: {
+					mcp_config: {
+						command: "node",
+						args:
+							serverVersion === undefined
+								? ["server.js"]
+								: ["server.js", serverVersion],
+					},
+				},
+			}),
+		);
+		writeFileSync(
+			join(source, "package.json"),
+			JSON.stringify({ version: packageVersion }),
+		);
+		const bundle = join(directory, `${name}.mcpb`);
+		const zipped = spawnSync(
+			"zip",
+			["-q", "-r", bundle, "manifest.json", "package.json", "server.js"],
+			{ cwd: source, encoding: "utf8" },
+		);
+		assert.equal(zipped.status, 0, zipped.stderr);
+		return spawnSync(
+			process.execPath,
+			[join(root, "scripts/smoke-mcpb.mjs"), bundle],
+			{ encoding: "utf8", timeout: 60_000 },
+		);
+	};
+
+	// A candidate version never has to match the checkout's package.json.
+	const rc = "9.9.9-rc.1";
+	const ok = smoke("match", rc, rc, rc);
+	assert.equal(ok.status, 0, ok.stderr);
+	assert.match(ok.stdout, /MCPB smoke test passed/);
+
+	for (const [name, manifest, pkg, server] of [
+		["manifest-differs", "9.9.9", rc, rc],
+		["package-differs", rc, "9.9.9", rc],
+		["server-differs", rc, rc, "9.9.8"],
+	] as const) {
+		const result = smoke(name, manifest, pkg, server);
+		assert.equal(result.status, 1, name);
+		assert.match(result.stderr, /version mismatch/, name);
+	}
+
+	for (const [name, manifest, pkg, server, label] of [
+		["manifest-missing", undefined, rc, rc, "manifest.version"],
+		["package-missing", rc, undefined, rc, "bundled package.json version"],
+		["server-missing", rc, rc, undefined, "serverInfo.version"],
+		["manifest-empty", "", rc, rc, "manifest.version"],
+		["blank", " ", " ", " ", "manifest.version"],
+		["manifest-nonstring", 1, rc, rc, "manifest.version"],
+	] as const) {
+		const result = smoke(name, manifest, pkg, server);
+		assert.equal(result.status, 1, name);
+		assert.ok(result.stderr.includes(`${label} must be a nonempty`), name);
+	}
+});
