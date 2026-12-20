@@ -32,5 +32,6 @@ test("setup and operations guides name the pinned manual release", () => {
 
 test("the setup command installs the pinned release", () => {
   const setup = read("../content/docs/portkey/getting-started.mdx");
-  assert.ok(setup.includes("`npx -y portkey-admin-mcp@" + manual.tag.slice(1) + "`"));
+  const commands = setup.match(/`npx\s+(?:-y\s+)?portkey-admin-mcp(?:@[^\s`]*)?`/g) ?? [];
+  assert.deepEqual(commands, ["`npx -y portkey-admin-mcp@" + manual.tag.slice(1) + "`"]);
 });
