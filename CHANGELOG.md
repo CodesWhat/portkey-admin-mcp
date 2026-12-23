@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Security
+
+- Update the locked `hono` from 4.13.19 to 4.13.27, which includes the fix for GHSA-fchq-xxfc-3c5m. The bug is in Hono's AWS Lambda adapters, which this server doesn't use.
+
 ## [0.17.0-rc.1]
 
 ### Removed
