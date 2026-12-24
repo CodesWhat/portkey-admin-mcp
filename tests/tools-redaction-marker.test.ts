@@ -10,12 +10,14 @@ import { GuardrailsService } from "../src/services/guardrails.service.js";
 import { IntegrationsService } from "../src/services/integrations.service.js";
 import { KeysService } from "../src/services/keys.service.js";
 import { McpIntegrationsService } from "../src/services/mcp-integrations.service.js";
+import { OrganisationService } from "../src/services/organisation.service.js";
 import { SecretReferencesService } from "../src/services/secret-references.service.js";
 import { registerConfigsTools } from "../src/tools/configs.tools.js";
 import { registerGuardrailsTools } from "../src/tools/guardrails.tools.js";
 import { registerIntegrationsTools } from "../src/tools/integrations.tools.js";
 import { registerKeysTools } from "../src/tools/keys.tools.js";
 import { registerMcpIntegrationsTools } from "../src/tools/mcp-integrations.tools.js";
+import { registerOrganisationTools } from "../src/tools/organisation.tools.js";
 import { registerSecretReferencesTools } from "../src/tools/secret-references.tools.js";
 import {
 	parseToolResult,
@@ -89,6 +91,12 @@ const keyTool = (name: string) =>
 	tool(name, (server) =>
 		registerKeysTools(server, {
 			keys: new KeysService("test-key", BASE_URL),
+		} as never),
+	);
+const organisationTool = (name: string) =>
+	tool(name, (server) =>
+		registerOrganisationTools(server, {
+			organisation: new OrganisationService("test-key", BASE_URL),
 		} as never),
 	);
 const secretReferenceTool = (name: string) =>
@@ -754,5 +762,48 @@ describe("a read then a write of a masked URL", () => {
 				}),
 			["key"],
 		);
+	});
+});
+
+describe("organisation auth settings writes reject the redaction marker", () => {
+	// list_audit_logs masks client_secret, so a replayed body would overwrite
+	// the stored SSO secret.
+	it("refuses a masked client_secret and names the field", async () => {
+		await assertRejectedBeforeNetwork(
+			() =>
+				organisationTool("update_organisation_auth_settings")({
+					sso_settings: { type: "oidc", client_secret: REDACTED },
+				}),
+			["sso_settings.client_secret"],
+		);
+	});
+
+	it("refuses a masked URL in issuer_url", async () => {
+		await assertRejectedBeforeNetwork(
+			() =>
+				organisationTool("update_organisation_auth_settings")({
+					sso_settings: { issuer_url: `https://${REDACTED}@idp.example` },
+				}),
+			["sso_settings.issuer_url"],
+		);
+	});
+
+	it("still sends a real client_secret unchanged", async () => {
+		writeResponse = {
+			object: "organisation_auth_settings",
+			is_email_enabled: 1,
+			is_social_enabled: 0,
+			is_sso_enabled: 1,
+			disable_auto_provision_user: 0,
+			oauth_pattern: null,
+			session_settings: null,
+		};
+		const settings = {
+			sso_settings: { type: "oidc", client_secret: "real-client-secret" },
+		};
+		await organisationTool("update_organisation_auth_settings")(settings);
+
+		assert.deepEqual(methods(), ["PUT"]);
+		assert.deepEqual(calls[0]?.body, settings);
 	});
 });
