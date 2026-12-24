@@ -6,7 +6,6 @@ import {
 	request as httpRequest,
 } from "node:http";
 import https, { type Server as HttpsServer } from "node:https";
-import net from "node:net";
 import { resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
@@ -14,6 +13,7 @@ import {
 	StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { getFreePort } from "./helpers/free-port.js";
 import {
 	generateSelfSignedCert,
 	OPENSSL_AVAILABLE,
@@ -34,40 +34,29 @@ const INIT_PAYLOAD = {
 
 const spawnedServers = new Set<ChildProcess>();
 
-async function getFreePort(): Promise<number> {
-	return new Promise((resolvePort, reject) => {
-		const server = net.createServer();
-		server.listen(0, "127.0.0.1", () => {
-			const address = server.address();
-			if (!address || typeof address === "string") {
-				server.close();
-				reject(new Error("Failed to determine free port"));
-				return;
-			}
-
-			const { port } = address;
-			server.close((error) => {
-				if (error) {
-					reject(error);
-					return;
-				}
-				resolvePort(port);
-			});
-		});
-		server.on("error", reject);
-	});
+function hasExited(child: ChildProcess): boolean {
+	return child.exitCode !== null || child.signalCode !== null;
 }
 
 async function waitForHealthy(
 	baseUrl: string,
+	child: ChildProcess,
 	timeoutMs = 45_000,
 ): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 
 	while (Date.now() < deadline) {
+		if (hasExited(child)) {
+			// "exit" can come before stderr is drained; "close" comes after.
+			if (!child.stderr?.closed) await once(child, "close");
+			throw new Error(
+				`HTTP server exited before it was healthy (code ${child.exitCode}, signal ${child.signalCode})`,
+			);
+		}
+
 		try {
 			const response = await fetch(`${baseUrl}/health`);
-			if (response.ok) {
+			if (response.ok && !hasExited(child)) {
 				return;
 			}
 		} catch {
@@ -81,7 +70,7 @@ async function waitForHealthy(
 }
 
 async function stopServer(child: ChildProcess): Promise<void> {
-	if (child.exitCode !== null || child.killed) {
+	if (hasExited(child) || child.killed) {
 		spawnedServers.delete(child);
 		return;
 	}
@@ -241,7 +230,7 @@ async function withHttpServer(
 
 	const baseUrl = `http://127.0.0.1:${port}`;
 	try {
-		await waitForHealthy(baseUrl);
+		await waitForHealthy(baseUrl, child);
 		await run({ baseUrl });
 	} catch (error) {
 		throw new Error(

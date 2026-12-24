@@ -6,8 +6,9 @@ import {
 	request as httpRequest,
 } from "node:http";
 import { Server as HttpsServer, request as httpsRequest } from "node:https";
-import net, { type AddressInfo } from "node:net";
+import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
+import { getFreePort } from "./helpers/free-port.js";
 import {
 	OPENSSL_AVAILABLE,
 	writeSelfSignedCertFiles,
@@ -141,21 +142,6 @@ async function withListeningApp(
 			await closeServer(server);
 		}
 	});
-}
-
-async function getFreePort(): Promise<number> {
-	const server = net.createServer();
-	await new Promise<void>((resolveListen, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", resolveListen);
-	});
-	const address = server.address();
-	assert.ok(address && typeof address !== "string");
-	const { port } = address;
-	await new Promise<void>((resolveClose, reject) => {
-		server.close((error) => (error ? reject(error) : resolveClose()));
-	});
-	return port;
 }
 
 async function waitUntilListening(server: HttpServer): Promise<void> {
