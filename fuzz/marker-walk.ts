@@ -8,14 +8,17 @@ import {
 
 // Coverage-guided fuzz target for the redaction-marker walk in
 // src/lib/credential-redaction.ts: findRedactedMarkers, which lists the path of
-// every value that is exactly `[REDACTED]`, and assertNoRedactedMarkers, which
-// refuses a write payload that carries one. The walk can't swap a too-deep
+// every string that carries the mask, and assertNoRedactedMarkers, which
+// refuses a write payload that holds one. A string carries it when it is
+// exactly `[REDACTED]`, when it holds `[REDACTED]@`, or when one
+// whitespace-free run of it holds both `://` and `[REDACTED]`. The last two
+// also count the percent-encoded `%5BREDACTED%5D`, hex digits in either case. The walk can't swap a too-deep
 // subtree for the marker, so at 64 levels it throws a clear error instead, and
 // the refusal names at most 20 paths of at most 200 characters.
 //
 // The fuzz input builds write payloads: a small random tree, or one wide level
-// of up to 80 values, planted with markers and near misses (`[REDACTED] `,
-// `[redacted]`, a key named like the marker), wrapped in up to a few thousand
+// of up to 80 values, planted with markers, near misses (`[REDACTED] `,
+// `[redacted]`, a key named like the marker) and strings glued from URL pieces, wrapped in up to a few thousand
 // levels of single-child arrays and objects, sometimes with a marker beside the
 // subtree and sometimes as an object that contains itself. Keys include ones
 // that need quoting in a path, `__proto__`, and names long enough to be
@@ -61,6 +64,7 @@ const KEYS = [
 	"constructor",
 	"[REDACTED]",
 	"REDACTED",
+	"https://[REDACTED]@h",
 ] as const;
 const LOOKALIKES = [
 	"[REDACTED] ",
@@ -71,6 +75,34 @@ const LOOKALIKES = [
 	"[REDACTED][REDACTED]",
 	"[REDACTED",
 	"",
+	"replace it with [REDACTED] please",
+	"see https://docs.example and drop [REDACTED]",
+	"%5BREDACTED%5D",
+	"https://h/%5Bredacted%5D",
+	"https://[redacted]@h",
+	"[REDACTED]\thttps://h",
+] as const;
+// Pieces glued into longer strings, some of which carry the mask and some not.
+const FRAGMENTS = [
+	"[REDACTED]",
+	"%5BREDACTED%5D",
+	"%5bREDACTED%5d",
+	"%5BREDACTED%5",
+	"[redacted]",
+	"@",
+	"%40",
+	"://",
+	"//",
+	"https:",
+	"u:p",
+	"h.example",
+	"/",
+	"?k=",
+	" ",
+	"\t",
+	"\n",
+	"\u{00a0}",
+	"x",
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -79,6 +111,33 @@ const LOOKALIKES = [
 // ---------------------------------------------------------------------------
 
 type Walk = { deep: true } | { deep: false; paths: string[] };
+
+const SPELLINGS = [
+	"[REDACTED]",
+	"%5BREDACTED%5D",
+	"%5BREDACTED%5d",
+	"%5bREDACTED%5D",
+	"%5bREDACTED%5d",
+];
+
+/** The string split at every white space character, by hand. */
+function runs(value: string): string[] {
+	const found: string[] = [""];
+	for (const char of value) {
+		if (char.trim() === "") found.push("");
+		else found[found.length - 1] += char;
+	}
+	return found;
+}
+
+function carriesMask(value: string): boolean {
+	if (value === "[REDACTED]") return true;
+	if (SPELLINGS.some((marker) => value.includes(`${marker}@`))) return true;
+	return runs(value).some(
+		(run) =>
+			run.includes("://") && SPELLINGS.some((marker) => run.includes(marker)),
+	);
+}
 
 function isPathStart(char: string): boolean {
 	return (
@@ -109,7 +168,7 @@ function referenceWalk(root: unknown): Walk {
 	];
 	for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
 		const { value, path, depth } = item;
-		if (value === "[REDACTED]") {
+		if (typeof value === "string" && carriesMask(value)) {
 			paths.push(path);
 			continue;
 		}
@@ -178,7 +237,7 @@ class Builder {
 
 	private leaf(): unknown {
 		this.nodes += 1;
-		switch (this.int(0, 9)) {
+		switch (this.int(0, 11)) {
 			case 0:
 			case 1:
 			case 2:
@@ -194,9 +253,19 @@ class Builder {
 				return this.input.consumeBoolean();
 			case 8:
 				return undefined;
+			case 9:
+			case 10:
+				return this.glued();
 			default:
 				return this.input.consumeString(5);
 		}
+	}
+
+	private glued(): string {
+		let value = "";
+		const length = this.int(1, 6);
+		for (let i = 0; i < length; i++) value += this.pick(FRAGMENTS);
+		return value;
 	}
 
 	/** A small random tree, at most `depth` levels of containers. */

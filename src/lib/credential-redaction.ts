@@ -181,6 +181,29 @@ export function diffRedactedForResult(
 
 const PLAIN_PATH_KEY = /^[A-Za-z_$][\w$-]*$/;
 
+// The marker as written, or as a URL parser writes it in userinfo. Fixed-length
+// alternatives and one plain run, so none of these can backtrack.
+const MARKER_IN_TEXT = /\[REDACTED\]|%5[Bb]REDACTED%5[Dd]/;
+const MARKER_BEFORE_AT = /(?:\[REDACTED\]|%5[Bb]REDACTED%5[Dd])@/;
+const WHITESPACE_FREE_RUN = /\S+/g;
+
+/**
+ * True when a string carries the mask a read put there: the whole value is the
+ * marker, the marker sits before an `@` (masked URL userinfo), or it sits in
+ * the same whitespace-free run as `://` (a URL whose query or path held a key).
+ * The last two also match the percent-encoded marker.
+ */
+function carriesRedactionMarker(value: string): boolean {
+	// Every spelling of the marker holds this word, so other strings cost one scan.
+	if (!value.includes("REDACTED")) return false;
+	if (value === REDACTED || MARKER_BEFORE_AT.test(value)) return true;
+	if (!value.includes("://")) return false;
+	for (const [run] of value.matchAll(WHITESPACE_FREE_RUN)) {
+		if (run.includes("://") && MARKER_IN_TEXT.test(run)) return true;
+	}
+	return false;
+}
+
 /**
  * Walks a write payload for the marker. Unlike the log walkers, it can't swap
  * a too-deep subtree for the marker and carry on: a marker hidden down there
@@ -194,7 +217,7 @@ function collectRedactedMarkers(
 	found: (path: string) => void,
 	depth = 0,
 ): void {
-	if (value === REDACTED) {
+	if (typeof value === "string" && carriesRedactionMarker(value)) {
 		found(path);
 		return;
 	}
@@ -227,11 +250,12 @@ function collectRedactedMarkers(
 }
 
 /**
- * Paths of every value that is exactly the redaction marker, in the same
+ * Paths of every string that carries the redaction marker, in the same
  * `a.b[0]` form the dry_run diff uses. Read tools show the marker in place of
- * a stored credential, so a write that carries it back would overwrite the
- * real value. Only whole-string matches count; a key named like the marker or
- * text that merely contains it does not.
+ * a stored credential, on its own or inside a URL, so a write that carries it
+ * back would overwrite the real value. See `carriesRedactionMarker` for what
+ * counts; a key named like the marker or prose that merely mentions it does
+ * not.
  */
 export function findRedactedMarkers(value: unknown): string[] {
 	const found: string[] = [];
@@ -268,7 +292,7 @@ export function assertNoRedactedMarkers(value: unknown): void {
 	if (total === 0) return;
 	const more = total > shown.length ? `, +${total - shown.length} more` : "";
 	throw new Error(
-		`Refusing to send ${REDACTED} at ${shown.join(", ")}${more}. ${REDACTED} is the mask read tools show in place of a stored credential, so writing it back would overwrite the real value. Send the real value, or omit the field to keep the stored one.`,
+		`Refusing to send ${REDACTED} at ${shown.join(", ")}${more}. ${REDACTED} is the mask read tools show in place of a stored credential, on its own or inside a URL, so writing it back would overwrite the real value. Send the real value, or omit the field to keep the stored one.`,
 	);
 }
 

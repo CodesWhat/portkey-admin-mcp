@@ -1,6 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactCredentials } from "../lib/credential-redaction.js";
+import {
+	assertNoRedactedMarkers,
+	redactCredentials,
+} from "../lib/credential-redaction.js";
 import {
 	assertResetCadenceExclusive,
 	buildRateLimitsRpm,
@@ -682,6 +685,7 @@ export function registerKeysTools(
 		},
 		async (params) => {
 			const validated = createVirtualKeySchema.parse(params);
+			assertNoRedactedMarkers(validated);
 			const result = await service.keys.createVirtualKey({
 				name: validated.name,
 				provider: validated.provider,
@@ -748,6 +752,9 @@ export function registerKeysTools(
 			inputSchema: KEYS_TOOL_SCHEMAS.updateVirtualKey,
 		},
 		async (params) => {
+			// list_audit_logs masks the bare `key` on a virtual key write, so a
+			// replayed body would overwrite the stored provider key.
+			assertNoRedactedMarkers(params);
 			assertResetCadenceExclusive(params);
 			const usageLimits = await mergeUsageLimitsUpdate(
 				buildUsageLimitsUpdate({

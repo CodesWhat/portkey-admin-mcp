@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { assertNoRedactedMarkers } from "../lib/credential-redaction.js";
 import {
 	AT_LEAST_ONE_FIELD,
 	CreateAuthDomainRequestSchema,
@@ -263,10 +264,14 @@ export function registerOrganisationTools(
 			inputSchema: UpdateOrganisationAuthSettingsRequestSchema,
 			annotations: POLICY_WRITE_ANNOTATIONS,
 		},
-		async (params) =>
-			jsonResult(
+		async (params) => {
+			// list_audit_logs masks client_secret, so a replayed body would
+			// overwrite the stored SSO secret.
+			assertNoRedactedMarkers(params);
+			return jsonResult(
 				await service.organisation.updateOrganisationAuthSettings(params),
-			),
+			);
+		},
 	);
 
 	server.registerTool(
