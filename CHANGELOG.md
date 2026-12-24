@@ -11,6 +11,41 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
+This release adds a low-context discover mode, per-caller Portkey keys for HTTP, a `.mcpb` desktop extension and three runbook prompts. Oversized list results now come back as a truncated page instead of an error, and credential masking covers more places. Clerk auth mode still works in 0.17.0, but it's deprecated and will be removed in 0.18.0, no earlier than 2027-01-31, so move to `MCP_AUTH_MODE=bearer`.
+
+### Added
+
+- `PORTKEY_TOOL_MODE=discover` lists three tools (`search_tools`, `describe_tool` and `call_tool`) in place of the full catalog, for clients with small context windows. The default is `full`. All writes go through `call_tool`, so auto-approving it approves them all unless you set `PORTKEY_READ_ONLY=true`.
+- Per-caller Portkey keys in HTTP mode: with `PORTKEY_CALLER_KEYS=true`, a request can send its own key in `x-portkey-api-key`, so Portkey's RBAC and audit trail apply per person. A request without the header still runs on `PORTKEY_API_KEY` if it's set. Only `PORTKEY_CALLER_KEYS=required` isolates callers.
+- A `.mcpb` desktop extension on each GitHub Release, for one-click install in Claude Desktop and other MCPB hosts.
+- Three runbook prompts: `rotate_api_key_runbook`, `audit_workspace_runbook` and `investigate_errors_runbook`. Each one is listed only when the tools it requires are enabled.
+
+### Changed
+
+- A list result over `PORTKEY_MAX_TOOL_RESULT_BYTES` now returns as many items as fit, plus a note on how to get the rest. Other oversized results, and a list whose first item alone is too big, still return an error.
+- Clerk auth mode (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings are still deprecated and log a warning at startup. They work in 0.17.0 and are removed in 0.18.0, no earlier than 2027-01-31. The replacement is `MCP_AUTH_MODE=bearer` with `MCP_AUTH_TOKEN`.
+- Startup now logs a warning when your tool domains, read-only mode and discover mode together leave no tools registered.
+- Credential masking on wide objects is about 1.5x to 2x faster.
+
+### Fixed
+
+- Upstream errors sent as `{"error": "..."}` or `{"detail": "..."}` now show that text instead of `HTTP error! status: N`.
+- An empty or blank `PORTKEY_BASE_URL` now falls back to the default Portkey URL instead of failing at startup.
+- A tool result marked `isError` can no longer come back as a success, and an error always has a message.
+- Leading or trailing whitespace in `PORTKEY_API_KEY`, such as a newline from a secrets file, is now trimmed.
+
+### Security
+
+- Tool results now mask your `PORTKEY_API_KEY` if an upstream response echoes it, and logs and error text catch its percent-encoded spellings too. Result masking applies to keys of 16 characters or more.
+- Credentials echoed in upstream error text are masked, and validation errors are scrubbed and cut to a bounded length. A config that isn't a valid JSON object now fails with a fixed message that doesn't quote it.
+- Masking covers more cases: passwords in URLs, truncated or malformed headers and inline configs, credential fields in `list_audit_logs` request bodies, and the provider `key` on integration, provider and virtual key writes.
+- Deeply nested or very large input can't run redaction, dry-run diffs or prompt lookups without limit. Redaction stops at 64 levels, and a long dry-run `changes` list is cut with a `changes_truncated` note.
+- Updated `hono` to 4.13.27, which includes the fix for GHSA-fchq-xxfc-3c5m. The bug is in Hono's AWS Lambda adapters, which this server doesn't use.
+
+For the full detail, see [0.17.0-rc.1](https://github.com/CodesWhat/portkey-admin-mcp/blob/v0.17.0/CHANGELOG.md#0170-rc1) and [0.17.0-rc.2](https://github.com/CodesWhat/portkey-admin-mcp/blob/v0.17.0/CHANGELOG.md#0170-rc2). rc.1 removed Clerk auth and rc.2 restored it.
+
 ## [0.17.0-rc.2]
 
 ### Changed
@@ -1377,7 +1412,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0
 [0.17.0-rc.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.1...v0.17.0-rc.2
 [0.17.0-rc.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0-rc.1
 [0.16.18]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.17...v0.16.18

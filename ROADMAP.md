@@ -1,6 +1,6 @@
 # Portkey Admin MCP roadmap
 
-> Last reviewed: 2026-12-18
+> Last reviewed: 2026-12-24
 > Status: active compatibility maintenance
 > Current catalog: 226 tools across 23 domains, including 58 Enterprise-gated tools
 
@@ -41,22 +41,23 @@ The complete generated tool catalog and route matrix lives in
 [ENDPOINTS.md](./ENDPOINTS.md). `npm run verify:readme-tools` checks the source,
 README, endpoint catalog, domain counts, and Enterprise-gated inventory together.
 
-## Next release
+## Published 0.17.0
 
-0.17.0-rc.2 is the current candidate for 0.17.0. It keeps Clerk auth mode, still
-deprecated. The candidate uses npm's `rc` dist-tag for opt-in testing, and stable
-0.17.0 follows once the candidate is verified. Clerk auth mode removal is planned
-for 0.18.0, on or after January 31, 2027. See the
-[changelog](./CHANGELOG.md#0170-rc2) for changes and the
-[release runbook](./docs/RELEASE.md) for publication and verification.
+[0.17.0](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.17.0)
+is the latest published release. It includes discover mode, per-caller Portkey
+keys for HTTP, the `.mcpb` desktop extension, runbook prompts, truncated list
+pages and more credential masking. See the
+[changelog](./CHANGELOG.md#0170---2026-12-24) for the full list.
 
-## Published 0.16.18
+Clerk auth mode still works in 0.17.0 and is deprecated. Its removal is planned
+for 0.18.0, on or after January 31, 2027.
 
-[0.16.18](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.16.18)
-is the latest published release. It includes pagination input fixes, server-side
-read-only mode, per-tool allow and deny lists, dry runs for config and guardrail
-updates, and coverage-guided fuzzing. See the [changelog](./CHANGELOG.md#01618---2026-12-14)
-for the full list.
+## Completed 2026-12-14 (0.16.18)
+
+- Published 0.16.18 with pagination input fixes, server-side read-only mode,
+  per-tool allow and deny lists, dry runs for config and guardrail updates, and
+  coverage-guided fuzzing. See the
+  [changelog](./CHANGELOG.md#01618---2026-12-14).
 
 ## Completed 2026-12-14 (0.16.17)
 
