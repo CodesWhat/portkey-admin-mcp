@@ -49,8 +49,8 @@ export const product: Product = {
       copy: "Select the tool domains you need instead of exposing the entire catalogue to every task.",
     },
     {
-      title: "Make compatibility explicit.",
-      copy: "The 0.15 line runs on the MCP v2 SDK and serves older clients on the same endpoint. Check the compatibility notes before upgrading from 0.14.x.",
+      title: "Check client compatibility.",
+      copy: "The server uses the MCP v2 SDK and supports older clients on the same endpoint. Check the compatibility notes before upgrading from 0.14.x.",
     },
   ],
 };

@@ -38,3 +38,17 @@ export function smokeExitCode(counts: {
 	if (counts.total > 0 && counts.passed === 0) return 1;
 	return 0;
 }
+
+const tenantAccessChecks = new Set([
+	"listWorkspaces",
+	"listConfigs",
+	"listApiKeys",
+]);
+
+export function hasVerifiedTenantAccess(
+	results: ReadonlyArray<{ name: string; status: "PASS" | "FAIL" | "SKIP" }>,
+): boolean {
+	return results.some(
+		({ name, status }) => status === "PASS" && tenantAccessChecks.has(name),
+	);
+}

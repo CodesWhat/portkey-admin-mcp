@@ -43,10 +43,11 @@ README, endpoint catalog, domain counts, and Enterprise-gated inventory together
 
 ## Next release
 
-0.17.0-rc.1 contains the changes planned for 0.17.0, including the removal
-of Clerk auth mode. The candidate uses npm's `rc` dist-tag for opt-in testing.
-Stable 0.17.0 is scheduled on or after January 31, 2027. See the
-[changelog](./CHANGELOG.md#0170-rc1) for changes and the
+0.17.0-rc.2 is the current candidate for 0.17.0. It keeps Clerk auth mode, still
+deprecated. The candidate uses npm's `rc` dist-tag for opt-in testing, and stable
+0.17.0 follows once the candidate is verified. Clerk auth mode removal is planned
+for 0.18.0, on or after January 31, 2027. See the
+[changelog](./CHANGELOG.md#0170-rc2) for changes and the
 [release runbook](./docs/RELEASE.md) for publication and verification.
 
 ## Published 0.16.18

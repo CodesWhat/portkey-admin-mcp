@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { FetchError } from "../src/lib/fetch.js";
-import { expectedSmokeSkipReason, smokeExitCode } from "./smoke-outcomes.js";
+import {
+	expectedSmokeSkipReason,
+	hasVerifiedTenantAccess,
+	smokeExitCode,
+} from "./smoke-outcomes.js";
 
 describe("live smoke outcome classification", () => {
 	it("skips endpoints blocked by the configured credential", () => {
@@ -125,5 +129,27 @@ describe("live smoke exit code", () => {
 
 	it("succeeds when there were no results", () => {
 		assert.equal(smokeExitCode({ passed: 0, failed: 0, total: 0 }), 0);
+	});
+});
+
+describe("live tenant access evidence", () => {
+	it("leaves tenant access unverified when only public endpoints pass", () => {
+		assert.equal(
+			hasVerifiedTenantAccess([
+				{ name: "listWorkspaces", status: "SKIP" },
+				{ name: "listConfigs", status: "FAIL" },
+				{ name: "listApiKeys", status: "SKIP" },
+				{ name: "getModelPricing", status: "PASS" },
+				{ name: "ping", status: "PASS" },
+			]),
+			false,
+		);
+		assert.equal(hasVerifiedTenantAccess([]), false);
+	});
+
+	it("verifies tenant access when an authenticated list check passes", () => {
+		for (const name of ["listWorkspaces", "listConfigs", "listApiKeys"]) {
+			assert.equal(hasVerifiedTenantAccess([{ name, status: "PASS" }]), true);
+		}
 	});
 });

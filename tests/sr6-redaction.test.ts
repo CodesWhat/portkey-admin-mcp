@@ -13,9 +13,10 @@ import {
 	redactLogHeaders,
 } from "../src/lib/credential-redaction.js";
 import { redactErrorText } from "../src/lib/error-text-redaction.js";
-import { createMcpServer, resolveRedactValues } from "../src/lib/mcp-server.js";
+import { createMcpServer } from "../src/lib/mcp-server.js";
 import { redactStringValues } from "../src/lib/redact-values.js";
 import { AuditService } from "../src/services/audit.service.js";
+import { resolveRedactValues } from "../src/services/base.service.js";
 import { LoggingService } from "../src/services/logging.service.js";
 import { McpIntegrationsService } from "../src/services/mcp-integrations.service.js";
 import { McpServersService } from "../src/services/mcp-servers.service.js";

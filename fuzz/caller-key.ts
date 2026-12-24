@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { FuzzedDataProvider } from "@jazzer.js/core";
 import {
 	CALLER_KEY_HEADER,
-	MIN_CALLER_KEY_LENGTH,
 	parseCallerKeyHeader,
 } from "../src/lib/caller-key.js";
-import { MISSING_API_KEY_PLACEHOLDER } from "../src/services/base.service.js";
+import {
+	MIN_CALLER_KEY_LENGTH,
+	MISSING_API_KEY_PLACEHOLDER,
+} from "../src/services/base.service.js";
 
 // Coverage-guided fuzz target for parseCallerKeyHeader in
 // src/lib/caller-key.ts, the gate in front of the x-portkey-api-key request

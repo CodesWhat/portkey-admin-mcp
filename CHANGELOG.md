@@ -11,6 +11,17 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.0-rc.2]
+
+### Changed
+
+- Clerk auth mode (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings, removed in 0.17.0-rc.1, are back. The mode is still deprecated and logs a warning at startup. Its removal moves to 0.18.0, no earlier than 2027-01-31.
+
+### Security
+
+- Update the locked `hono` from 4.13.19 to 4.13.27, which includes the fix for GHSA-fchq-xxfc-3c5m. The bug is in Hono's AWS Lambda adapters, which this server doesn't use.
+- Failed-request log lines and error text now mask the operator's `PORTKEY_API_KEY` when the request runs on a caller key.
+
 ## [0.17.0-rc.1]
 
 ### Removed
@@ -1366,7 +1377,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.1...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.2...HEAD
+[0.17.0-rc.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.1...v0.17.0-rc.2
 [0.17.0-rc.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0-rc.1
 [0.16.18]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.17...v0.16.18
 [0.16.17]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.16...v0.16.17

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
 import {
 	assertSafeHttpAuthConfig,
+	authorizeClerkClaims,
 	getPrincipalOwnerKey,
 	mcpAuthMiddleware,
 	resetHttpAuthStateForTest,
@@ -775,14 +776,14 @@ describe("origin security configuration", () => {
 		const first = createMockResponse();
 		const second = createMockResponse();
 		first.response.locals.authPrincipal = {
-			id: "bearer:user-a",
-			mode: "bearer",
+			id: "clerk:issuer:user-a",
+			mode: "clerk",
 			roles: [],
 			permissions: [],
 		};
 		second.response.locals.authPrincipal = {
-			id: "bearer:user-b",
-			mode: "bearer",
+			id: "clerk:issuer:user-b",
+			mode: "clerk",
 			roles: [],
 			permissions: [],
 		};
@@ -906,14 +907,14 @@ describe("origin security configuration", () => {
 		const first = createMockResponse();
 		const second = createMockResponse();
 		first.response.locals.authPrincipal = {
-			id: "bearer:user-a",
-			mode: "bearer",
+			id: "clerk:issuer:user-a",
+			mode: "clerk",
 			roles: [],
 			permissions: [],
 		};
 		second.response.locals.authPrincipal = {
-			id: "bearer:user-b",
-			mode: "bearer",
+			id: "clerk:issuer:user-b",
+			mode: "clerk",
 			roles: [],
 			permissions: [],
 		};
@@ -1052,6 +1053,48 @@ describe("origin security configuration", () => {
 			/^[a-f0-9]{64}$/,
 		);
 
+		const clerkConfig = {
+			mode: "clerk" as const,
+			issuer: "https://clerk.example.com",
+			allowedSubjects: ["user-2"],
+			allowedOrganizationIds: ["org-2"],
+			allowedRoles: ["org:admin"],
+			requiredPermissions: ["org:data:read"],
+		};
+		const clerkPrincipal = authorizeClerkClaims(
+			{
+				sub: "user-2",
+				v: 2,
+				fea: "o:data",
+				o: { id: "org-2", rol: "admin", per: "read,read", fpm: "1" },
+				roles: "ignored",
+			},
+			clerkConfig,
+		);
+		assert.deepEqual(clerkPrincipal, {
+			id: "clerk:https://clerk.example.com:user-2",
+			mode: "clerk",
+			subject: "user-2",
+			organizationId: "org-2",
+			roles: ["org:admin"],
+			permissions: ["org:data:read"],
+		});
+		for (const [payload, message] of [
+			[{}, /missing a subject/],
+			[{ sub: "other" }, /subject is not authorized/],
+			[{ sub: "user-2" }, /organization is not authorized/],
+			[
+				{ sub: "user-2", org_id: "org-2", org_role: "viewer" },
+				/role is not authorized/,
+			],
+			[
+				{ sub: "user-2", org_id: "org-2", org_role: "org:admin" },
+				/missing a required permission/,
+			],
+		] as const) {
+			assert.throws(() => authorizeClerkClaims(payload, clerkConfig), message);
+		}
+
 		assert.deepEqual(security.getAllowedOrigins(), [
 			"https://trusted.example:8443",
 			"internal.example",
@@ -1169,8 +1212,7 @@ describe("origin security configuration", () => {
 		try {
 			const request = createMockRequest({ ip: "203.0.113.99" });
 			const first = createMockResponse();
-			first.response.locals.authPrincipal =
-				authenticated.response.locals.authPrincipal;
+			first.response.locals.authPrincipal = clerkPrincipal;
 			let allowed = 0;
 			await security.principalRateLimitMiddleware(
 				request as never,
@@ -1181,8 +1223,7 @@ describe("origin security configuration", () => {
 			);
 
 			const limited = createMockResponse();
-			limited.response.locals.authPrincipal =
-				authenticated.response.locals.authPrincipal;
+			limited.response.locals.authPrincipal = clerkPrincipal;
 			await security.principalRateLimitMiddleware(
 				request as never,
 				limited.response as never,
@@ -1194,8 +1235,7 @@ describe("origin security configuration", () => {
 
 			now += 10;
 			const refilled = createMockResponse();
-			refilled.response.locals.authPrincipal =
-				authenticated.response.locals.authPrincipal;
+			refilled.response.locals.authPrincipal = clerkPrincipal;
 			await security.principalRateLimitMiddleware(
 				request as never,
 				refilled.response as never,

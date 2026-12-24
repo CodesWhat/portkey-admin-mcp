@@ -100,8 +100,9 @@ Everything after the merge is automatic:
     runs `mcpb validate` and `mcpb pack`) and uploads
     `portkey-admin-mcp-<version>.mcpb` as its own 14-day artifact. CI already
     smoke-tests the unpacked bundle (`npm run smoke:mcpb`, which starts it,
-    lists tools and checks no dev or test files ship) and fails on any
-    production `npm audit` finding.
+    lists tools and checks no dev or test files ship). The version reported
+    during initialization must match both the bundle's `manifest.json` and
+    its `package.json`. CI also fails on any production `npm audit` finding.
   - **`attest-release-assets`** runs beside `publish-npm`, after `package-npm`
     and `github-release`, and is skipped when the version is already on npm.
     It creates GitHub artifact attestations for the tarball and the MCPB bundle
@@ -144,6 +145,11 @@ for stable versions. Preview deployments can build the candidate. Refresh the
 stable catalogs when the GA tag ships.
 Keep Renovate on the currently published minor line through the candidate.
 Roll its base branch forward with the stable minor release.
+
+When the optional live smoke step runs, check its tenant access summary. It
+reports verified access when a workspace, configuration, or API key list
+check passes. If the step reports unverified access, confirm the staging
+credential and rerun the smoke before recording live tenant coverage.
 
 The website manual follows the stable tag. For a candidate deployment, use
 the [deployment guide](./VERCEL_DEPLOYMENT.md) and
