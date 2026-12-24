@@ -1,6 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactUrlUserinfo } from "../lib/credential-redaction.js";
+import {
+	assertNoRedactedMarkers,
+	redactUrlUserinfo,
+} from "../lib/credential-redaction.js";
 import { CurrentPageSchema, pageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type {
@@ -407,6 +410,7 @@ export function registerMcpIntegrationsTools(
 		},
 		async (rawParams) => {
 			const params = createMcpIntegrationSchema.parse(rawParams);
+			assertNoRedactedMarkers(params);
 			const { custom_headers, configurations, ...rest } = params;
 			const result = await service.mcpIntegrations.createMcpIntegration({
 				...rest,
@@ -458,6 +462,9 @@ export function registerMcpIntegrationsTools(
 		},
 		async (rawParams) => {
 			const params = updateMcpIntegrationSchema.parse(rawParams);
+			// get_mcp_integration masks userinfo in url, so a payload that still
+			// carries the marker would overwrite the stored password.
+			assertNoRedactedMarkers(params);
 			const { id, custom_headers, configurations, ...rest } = params;
 			await service.mcpIntegrations.updateMcpIntegration(id, {
 				...rest,
