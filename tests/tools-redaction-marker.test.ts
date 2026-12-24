@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
+	assertNoRedactedMarkers,
 	findRedactedMarkers,
 	REDACTED,
 } from "../src/lib/credential-redaction.js";
 import { ConfigsService } from "../src/services/configs.service.js";
 import { GuardrailsService } from "../src/services/guardrails.service.js";
 import { IntegrationsService } from "../src/services/integrations.service.js";
+import { KeysService } from "../src/services/keys.service.js";
+import { McpIntegrationsService } from "../src/services/mcp-integrations.service.js";
 import { SecretReferencesService } from "../src/services/secret-references.service.js";
 import { registerConfigsTools } from "../src/tools/configs.tools.js";
 import { registerGuardrailsTools } from "../src/tools/guardrails.tools.js";
 import { registerIntegrationsTools } from "../src/tools/integrations.tools.js";
+import { registerKeysTools } from "../src/tools/keys.tools.js";
+import { registerMcpIntegrationsTools } from "../src/tools/mcp-integrations.tools.js";
 import { registerSecretReferencesTools } from "../src/tools/secret-references.tools.js";
 import {
 	parseToolResult,
@@ -74,6 +79,18 @@ const integrationTool = (name: string) =>
 			integrations: new IntegrationsService("test-key", BASE_URL),
 		} as never),
 	);
+const mcpIntegrationTool = (name: string) =>
+	tool(name, (server) =>
+		registerMcpIntegrationsTools(server, {
+			mcpIntegrations: new McpIntegrationsService("test-key", BASE_URL),
+		} as never),
+	);
+const keyTool = (name: string) =>
+	tool(name, (server) =>
+		registerKeysTools(server, {
+			keys: new KeysService("test-key", BASE_URL),
+		} as never),
+	);
 const secretReferenceTool = (name: string) =>
 	tool(name, (server) =>
 		registerSecretReferencesTools(server, {
@@ -107,7 +124,7 @@ describe("findRedactedMarkers", () => {
 		);
 	});
 
-	it("matches the marker exactly, not as a substring or a key", () => {
+	it("ignores the marker inside prose, in another case or as a key", () => {
 		assert.deepEqual(
 			findRedactedMarkers({
 				a: `${REDACTED} suffix`,
@@ -127,6 +144,84 @@ describe("findRedactedMarkers", () => {
 		assert.deepEqual(findRedactedMarkers(null), []);
 		assert.deepEqual(findRedactedMarkers({ a: [{ b: "real" }] }), []);
 		assert.deepEqual(findRedactedMarkers("plain"), []);
+	});
+});
+
+describe("findRedactedMarkers on a marker inside a longer string", () => {
+	const refused: Array<[string, string]> = [
+		["the whole value", "[REDACTED]"],
+		["masked userinfo", "https://[REDACTED]@hook.example/x"],
+		["scheme-less userinfo", "[REDACTED]@llm.example:8443/v1"],
+		["bare // userinfo", "//[REDACTED]@llm.example"],
+		["a special scheme with no slashes", "https:[REDACTED]@hook.example"],
+		["userinfo in prose", "post to https://[REDACTED]@hook.example/x today"],
+		["userinfo with no URL around it", "[REDACTED]@example.com"],
+		["a query value", "https://hook.example/x?key=[REDACTED]"],
+		["a path segment", "https://hook.example/[REDACTED]/x"],
+		["a marker before the ://", "[REDACTED]://hook.example"],
+		["a later run", "see\nhttps://hook.example/?k=[REDACTED] please"],
+		["encoded userinfo", "https://%5BREDACTED%5D@hook.example/x"],
+		["encoded userinfo, lower case hex", "%5bREDACTED%5d@llm.example"],
+		["encoded userinfo, mixed hex", "https://%5bREDACTED%5D@hook.example"],
+		["an encoded query value", "https://hook.example/?k=%5bREDACTED%5d"],
+		["what new URL writes", new URL("https://[REDACTED]@h.example").href],
+	];
+	for (const [label, value] of refused) {
+		it(`reports ${label}`, () => {
+			assert.deepEqual(findRedactedMarkers({ a: [value] }), ["a[0]"]);
+		});
+	}
+
+	const passed: Array<[string, string]> = [
+		["a marker glued between letters", "x[REDACTED]x"],
+		["another case", "[redacted]"],
+		["another case before @", "https://[redacted]@hook.example"],
+		["prose", "replace it with [REDACTED] please"],
+		["prose next to a URL", "see https://docs.example and drop [REDACTED]"],
+		["a marker and a URL split by a tab", "[REDACTED]\thttps://a.example"],
+		["a marker and a URL split by a no-break space", "[REDACTED]\u00a0a://b"],
+		["a marker apart from the @", "[REDACTED] @example.com"],
+		["the encoded marker alone", "%5BREDACTED%5D"],
+		["the encoded marker in prose", "the mask is %5BREDACTED%5D here"],
+		["the encoded word in another case", "https://h/%5Bredacted%5D"],
+		["a half encoded marker", "https://h/%5BREDACTED]"],
+		["a real URL with userinfo", "https://u:p@hook.example/x"],
+		["an empty string", ""],
+	];
+	for (const [label, value] of passed) {
+		it(`lets ${label} through`, () => {
+			assert.deepEqual(findRedactedMarkers({ a: [value] }), []);
+			assert.doesNotThrow(() => assertNoRedactedMarkers({ a: value }));
+		});
+	}
+
+	it("never reads a key as a marker", () => {
+		assert.deepEqual(
+			findRedactedMarkers({ "https://[REDACTED]@hook.example": "x" }),
+			[],
+		);
+	});
+
+	it("stays fast on long strings", () => {
+		const size = 1024 * 1024;
+		const fill = (unit: string) => unit.repeat(Math.ceil(size / unit.length));
+		const cases: Array<[string, number]> = [
+			[fill("a"), 0],
+			[`${fill("a")}REDACTED://`, 0],
+			[fill("[REDACTED] "), 0],
+			[fill("[REDACTED]"), 0],
+			[`://${fill(" [REDACTED]")}`, 0],
+			[`[REDACTED] ${fill("a:// ")}`, 0],
+			[fill("%5BREDACTED%5"), 0],
+			[`${fill("a")}://[REDACTED]`, 1],
+			[`${fill("a ")}[REDACTED]@h`, 1],
+		];
+		const started = performance.now();
+		for (const [value, expected] of cases) {
+			assert.equal(findRedactedMarkers(value).length, expected);
+		}
+		const elapsed = performance.now() - started;
+		assert.ok(elapsed < 2_000, `took ${elapsed.toFixed(0)} ms`);
 	});
 });
 
@@ -458,5 +553,206 @@ describe("secret reference writes reject the redaction marker", () => {
 		assert.equal(result.success, true);
 		assert.equal(calls.length, 1);
 		assert.equal(calls[0]?.method, "PUT");
+	});
+});
+
+/** Runs a read tool against `upstream` and clears the recorded calls. */
+async function read(
+	run: (params: unknown) => Promise<unknown>,
+	params: unknown,
+	upstream: unknown,
+): Promise<Record<string, unknown>> {
+	getResponse = upstream;
+	const result = parseToolResult(await run(params));
+	calls = [];
+	return result;
+}
+
+const methods = () => calls.map((call) => call.method);
+
+describe("a read then a write of a masked URL", () => {
+	const storedUrl = "https://u:p@hook.example/x";
+	const maskedUrl = `https://${REDACTED}@hook.example/x`;
+	const webhook = (webhookURL: string) => [
+		{ id: "default.webhook", parameters: { webhookURL } },
+	];
+
+	it("update_guardrail refuses what get_guardrail returned", async () => {
+		const guardrail = await read(
+			guardrailTool("get_guardrail"),
+			{ guardrail_id: "guard_abc" },
+			{ id: "guard_abc", checks: webhook(storedUrl), actions: {} },
+		);
+		assert.deepEqual(guardrail.checks, webhook(maskedUrl));
+
+		for (const dry_run of [false, true]) {
+			await assertRejectedBeforeNetwork(
+				() =>
+					guardrailTool("update_guardrail")({
+						guardrail_id: "guard_abc",
+						checks: guardrail.checks,
+						dry_run,
+					}),
+				["checks[0].parameters.webhookURL"],
+			);
+		}
+	});
+
+	it("update_guardrail still sends a real URL", async () => {
+		writeResponse = { id: "guard_abc", slug: "g", version_id: "v2" };
+		await guardrailTool("update_guardrail")({
+			guardrail_id: "guard_abc",
+			checks: webhook(storedUrl),
+		});
+
+		assert.deepEqual(methods(), ["PUT"]);
+		const body = calls[0]?.body as { checks?: unknown } | undefined;
+		assert.deepEqual(body?.checks, webhook(storedUrl));
+	});
+
+	for (const [label, stored, masked] of [
+		[
+			"with a scheme",
+			"https://u:p@llm.example/v1",
+			`https://${REDACTED}@llm.example/v1`,
+		],
+		["without a scheme", "u:p@llm.example/v1", `${REDACTED}@llm.example/v1`],
+	] as const) {
+		const target = (custom_host: string) => ({
+			provider: "openai",
+			custom_host,
+		});
+		const storedConfig = { targets: [target(stored)] };
+
+		it(`update_config refuses a custom_host ${label} read from list_config_versions`, async () => {
+			const listed = await read(
+				configTool("list_config_versions"),
+				{ slug: "pc-demo" },
+				{
+					total: 1,
+					data: [{ version_id: "v1", config: storedConfig }],
+				},
+			);
+			const [version] = listed.versions as Array<{
+				config: { targets: unknown[] };
+			}>;
+			assert.deepEqual(version?.config.targets, [target(masked)]);
+
+			for (const dry_run of [false, true]) {
+				await assertRejectedBeforeNetwork(
+					() =>
+						configTool("update_config")({
+							slug: "pc-demo",
+							targets: version?.config.targets,
+							dry_run,
+						}),
+					["targets[0].custom_host"],
+				);
+			}
+		});
+
+		it(`update_config still goes through with a real custom_host ${label}`, async () => {
+			getResponse = {
+				id: "conf_1",
+				slug: "pc-demo",
+				name: "demo",
+				status: "active",
+				config: storedConfig,
+			};
+			writeResponse = { version_id: "v2" };
+			await configTool("update_config")({
+				slug: "pc-demo",
+				targets: [target(stored)],
+			});
+
+			assert.deepEqual(methods(), ["GET", "PUT"]);
+			// Targets replace whole and carry only provider and virtual_key, so
+			// custom_host is accepted here but not sent.
+			const body = calls[1]?.body as { config?: unknown } | undefined;
+			assert.deepEqual(body?.config, { targets: [{ provider: "openai" }] });
+		});
+	}
+
+	it("MCP integration writes refuse the url get_mcp_integration returned", async () => {
+		const integration = await read(
+			mcpIntegrationTool("get_mcp_integration"),
+			{ id: "mcp_1" },
+			{ id: "mcp_1", name: "m", url: storedUrl },
+		);
+		assert.equal(integration.url, maskedUrl);
+
+		await assertRejectedBeforeNetwork(
+			() =>
+				mcpIntegrationTool("update_mcp_integration")({
+					id: "mcp_1",
+					url: integration.url,
+				}),
+			["url"],
+		);
+		await assertRejectedBeforeNetwork(
+			() =>
+				mcpIntegrationTool("create_mcp_integration")({
+					name: "copy",
+					url: integration.url,
+					auth_type: "none",
+					transport: "http",
+				}),
+			["url"],
+		);
+		await assertRejectedBeforeNetwork(
+			() =>
+				mcpIntegrationTool("update_mcp_integration")({
+					id: "mcp_1",
+					configurations: { oauth_metadata: { issuer: maskedUrl } },
+				}),
+			["configurations.oauth_metadata.issuer"],
+		);
+		await assertRejectedBeforeNetwork(
+			() =>
+				mcpIntegrationTool("update_mcp_integration")({
+					id: "mcp_1",
+					custom_headers: { Authorization: REDACTED },
+				}),
+			["custom_headers.Authorization"],
+		);
+	});
+
+	it("MCP integration writes still send a real url", async () => {
+		writeResponse = { id: "mcp_1", slug: "m" };
+		await mcpIntegrationTool("update_mcp_integration")({
+			id: "mcp_1",
+			url: storedUrl,
+		});
+		await mcpIntegrationTool("create_mcp_integration")({
+			name: "copy",
+			url: storedUrl,
+			auth_type: "none",
+			transport: "http",
+		});
+
+		assert.deepEqual(methods(), ["PUT", "POST"]);
+	});
+
+	// list_audit_logs masks the bare `key` on a virtual key write, so a body
+	// replayed from the audit log carries the marker.
+	it("virtual key writes refuse a masked key", async () => {
+		await assertRejectedBeforeNetwork(
+			() =>
+				keyTool("update_virtual_key")({
+					slug: "vk-1",
+					key: REDACTED,
+					credit_limit: 5,
+				}),
+			["key"],
+		);
+		await assertRejectedBeforeNetwork(
+			() =>
+				keyTool("create_virtual_key")({
+					name: "copy",
+					provider: "openai",
+					key: REDACTED,
+				}),
+			["key"],
+		);
 	});
 });

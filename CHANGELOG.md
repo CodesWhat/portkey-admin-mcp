@@ -25,24 +25,24 @@ This release adds a low-context discover mode, per-caller Portkey keys for HTTP,
 ### Changed
 
 - A list result over `PORTKEY_MAX_TOOL_RESULT_BYTES` now returns as many items as fit, plus a note on how to get the rest. Other oversized results, and a list whose first item alone is too big, still return an error.
-- Clerk auth mode (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings are still deprecated and log a warning at startup. They work in 0.17.0 and are removed in 0.18.0, no earlier than 2027-01-31. The replacement is `MCP_AUTH_MODE=bearer` with `MCP_AUTH_TOKEN`.
-- Startup now logs a warning when your tool domains, read-only mode and discover mode together leave no tools registered.
+- Clerk auth mode (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings are still deprecated and work in 0.17.0. 0.16.18's warning said removal was coming in 0.17.0; that has moved to 0.18.0, no earlier than 2027-01-31. Only `MCP_AUTH_MODE=clerk` triggers the startup warning, not the `CLERK_*` settings. The replacement is `MCP_AUTH_MODE=bearer` with `MCP_AUTH_TOKEN`.
+- Startup now logs a warning when your tool domains and read-only mode together leave no tools registered.
 - Credential masking on wide objects is about 1.5x to 2x faster.
 
 ### Fixed
 
 - Upstream errors sent as `{"error": "..."}` or `{"detail": "..."}` now show that text instead of `HTTP error! status: N`.
 - An empty or blank `PORTKEY_BASE_URL` now falls back to the default Portkey URL instead of failing at startup.
-- A tool result marked `isError` can no longer come back as a success, and an error always has a message.
 - Leading or trailing whitespace in `PORTKEY_API_KEY`, such as a newline from a secrets file, is now trimmed.
 
 ### Security
 
-- Tool results now mask your `PORTKEY_API_KEY` if an upstream response echoes it, and logs and error text catch its percent-encoded spellings too. Result masking applies to keys of 16 characters or more.
+- Your `PORTKEY_API_KEY` is now masked in tool results, error messages and request-failure logs if an upstream response echoes it, including percent-encoded spellings. 0.16.18 passed an echoed key through as is, so check older logs if you share them. Result masking applies to keys of 16 characters or more.
 - Credentials echoed in upstream error text are masked, and validation errors are scrubbed and cut to a bounded length. A config that isn't a valid JSON object now fails with a fixed message that doesn't quote it.
 - Masking covers more cases: passwords in URLs, truncated or malformed headers and inline configs, credential fields in `list_audit_logs` request bodies, and the provider `key` on integration, provider and virtual key writes.
-- Deeply nested or very large input can't run redaction, dry-run diffs or prompt lookups without limit. Redaction stops at 64 levels, and a long dry-run `changes` list is cut with a `changes_truncated` note.
-- Updated `hono` to 4.13.27, which includes the fix for GHSA-fchq-xxfc-3c5m. The bug is in Hono's AWS Lambda adapters, which this server doesn't use.
+- Passwords in URLs, such as a guardrail webhook URL or an MCP integration URL, now read back as `https://[REDACTED]@host`. An update that still carries the masked URL is refused, so put the real password back first.
+- Very large or deeply nested input is now bounded. Redaction stops at 64 levels, and writes that are checked for `[REDACTED]` are refused past that depth. A long dry-run `changes` list is cut with a `changes_truncated` note. `migrate_prompt` and `promote_prompt` stop with an error, before writing anything, if a name search matches more than 5,000 prompts and the exact name isn't in the first 5,000.
+- The Docker image and `.mcpb` bundle now ship `hono` 4.13.27, which includes the fix for GHSA-fchq-xxfc-3c5m (an npm install resolves its own copy). The bug is in Hono's AWS Lambda adapters, which this server doesn't use.
 
 For the full detail, see [0.17.0-rc.1](https://github.com/CodesWhat/portkey-admin-mcp/blob/v0.17.0/CHANGELOG.md#0170-rc1) and [0.17.0-rc.2](https://github.com/CodesWhat/portkey-admin-mcp/blob/v0.17.0/CHANGELOG.md#0170-rc2). rc.1 removed Clerk auth and rc.2 restored it.
 
