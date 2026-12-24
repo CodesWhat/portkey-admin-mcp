@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	MISSING_API_KEY_PLACEHOLDER,
-	readOperatorApiKey,
+	resolveRedactValues,
 } from "../services/base.service.js";
 import { getSharedPortkeyService, PortkeyService } from "../services/index.js";
 import {
@@ -24,7 +24,6 @@ import {
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../tools/index.js";
-import { MIN_CALLER_KEY_LENGTH } from "./caller-key.js";
 import { parseStrictBooleanFlag } from "./config.js";
 import { Logger } from "./logger.js";
 import { registerRunbookPrompts } from "./runbook-prompts.js";
@@ -492,30 +491,6 @@ export interface CreateMcpServerOptions {
 	 * invalid PORTKEY_TOOL_MODE still throws when this is set.
 	 */
 	toolMode?: ToolMode;
-}
-
-/**
- * The keys a server's tool results and diagnostics must never carry: the
- * caller's key when one was given, and the operator's PORTKEY_API_KEY, read the
- * same way getSharedPortkeyService reads it. A caller's key is always scrubbed.
- * The operator key is scrubbed too, because an upstream record can hold it even
- * when the request ran on a caller's key. An operator key under the caller-key
- * minimum is left out, since scrubbing a short value would mangle every result.
- */
-export function resolveRedactValues(
-	portkeyApiKey: string | undefined,
-): string[] {
-	const values = portkeyApiKey === undefined ? [] : [portkeyApiKey];
-	const key = readOperatorApiKey();
-	if (
-		key !== undefined &&
-		key.length >= MIN_CALLER_KEY_LENGTH &&
-		key !== MISSING_API_KEY_PLACEHOLDER &&
-		key !== portkeyApiKey
-	) {
-		values.push(key);
-	}
-	return values;
 }
 
 /**

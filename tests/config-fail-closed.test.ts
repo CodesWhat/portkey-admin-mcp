@@ -126,18 +126,8 @@ describe("HTTP auth mode configuration", () => {
 		process.env.MCP_AUTH_MODE = "bogus";
 		assert.throws(
 			() => resetHttpAuthStateForTest(),
-			/Invalid MCP_AUTH_MODE value: bogus\. Must be 'none' or 'bearer'/,
+			/Invalid MCP_AUTH_MODE value: bogus\. Must be 'none', 'bearer', or 'clerk'/,
 		);
-	});
-
-	it("rejects retired Clerk mode with migration guidance", () => {
-		for (const mode of ["clerk", " Clerk "]) {
-			process.env.MCP_AUTH_MODE = mode;
-			assert.throws(
-				() => resetHttpAuthStateForTest(),
-				/MCP_AUTH_MODE=clerk was removed in 0\.17\.0.*MCP_AUTH_MODE=bearer.*MCP_AUTH_TOKEN/,
-			);
-		}
 	});
 
 	it("rejects bearer mode without MCP_AUTH_TOKEN", () => {

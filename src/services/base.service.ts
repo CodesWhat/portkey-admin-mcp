@@ -53,6 +53,35 @@ export function readOperatorApiKey(): string | undefined {
 	return key ? key : undefined;
 }
 
+// The key is scrubbed from every result by exact match, so a 1 to 3 character
+// value would mangle every response. 16 sits well under any real Portkey key
+// and above the 10 characters of "[REDACTED]", so a scrubbed result never grows.
+export const MIN_CALLER_KEY_LENGTH = 16;
+
+/**
+ * The keys a server's tool results and diagnostics must never carry: the
+ * caller's key when one was given, and the operator's PORTKEY_API_KEY, read the
+ * same way getSharedPortkeyService reads it. A caller's key is always scrubbed.
+ * The operator key is scrubbed too, because an upstream record can hold it even
+ * when the request ran on a caller's key. An operator key under the caller-key
+ * minimum is left out, since scrubbing a short value would mangle every result.
+ */
+export function resolveRedactValues(
+	portkeyApiKey: string | undefined,
+): string[] {
+	const values = portkeyApiKey === undefined ? [] : [portkeyApiKey];
+	const key = readOperatorApiKey();
+	if (
+		key !== undefined &&
+		key.length >= MIN_CALLER_KEY_LENGTH &&
+		key !== MISSING_API_KEY_PLACEHOLDER &&
+		key !== portkeyApiKey
+	) {
+		values.push(key);
+	}
+	return values;
+}
+
 /** How much of a request path a log line or error keeps. */
 const MAX_LOGGED_PATH_LENGTH = 512;
 
@@ -344,17 +373,18 @@ export class BaseService {
 	}
 
 	/**
-	 * Remove this service's API key from text headed for a log or an error.
+	 * Remove this service's API key, and the operator's on a caller-key request,
+	 * from text headed for a log or an error.
 	 * An upstream 401 body can echo the key it rejected, and that text becomes
 	 * a FetchError message, a log line and a tool result. It goes through the
 	 * same scrubber as tool results, so the JSON-escaped and percent-encoded
 	 * spellings of a key are removed here too.
 	 */
 	private redactApiKey(text: string): string {
-		if (this.apiKey === MISSING_API_KEY_PLACEHOLDER) {
-			return text;
-		}
-		return redactStringValues(text, [this.apiKey]);
+		// The placeholder isn't a key, so it stays readable.
+		const own =
+			this.apiKey === MISSING_API_KEY_PLACEHOLDER ? undefined : this.apiKey;
+		return redactStringValues(text, resolveRedactValues(own));
 	}
 
 	private redactApiError(apiError: PortkeyApiError): PortkeyApiError {

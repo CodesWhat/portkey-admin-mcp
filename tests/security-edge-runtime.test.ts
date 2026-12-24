@@ -115,7 +115,7 @@ function createRequest(options: {
 
 function createResponse(principal?: {
 	id: string;
-	mode: "none" | "bearer";
+	mode: "none" | "bearer" | "clerk";
 	roles: string[];
 	permissions: string[];
 }) {

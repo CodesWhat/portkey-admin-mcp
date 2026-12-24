@@ -51,6 +51,6 @@ The following describes the current security posture of the HTTP server (`src/li
 
 **HSTS.** The `Strict-Transport-Security` header is only emitted when `config.tls.enabled` is true — i.e., when the app is serving native HTTPS. When TLS is handled externally (reverse proxy, Vercel, etc.) the header is suppressed to avoid downgrade issues in mixed-mode deployments. There is no HSTS header in plain-HTTP mode.
 
-**`/auth/info` endpoint.** This endpoint is intentionally unauthenticated for client setup. It returns `mode`, `sessionMode`, `mcpEndpoint`, and TLS state.
+**`/auth/info` endpoint.** This endpoint is intentionally unauthenticated for client setup. It returns `mode`, `sessionMode`, `mcpEndpoint`, Clerk config boolean flags (`issuerConfigured`, `jwksConfigured`, `audienceConfigured`), and TLS state.
 
 **Service cache keys.** API keys are stored as `sha256(apiKey)` Map keys in the in-process service cache. Plaintext key material is not retained in the Map after the initial lookup resolves the cache entry.

@@ -74,7 +74,7 @@ The stdio entrypoint is intended for a local MCP client and relies on the
 client's process boundary. The HTTP entrypoint is a network service and adds a
 separate policy boundary:
 
-- bearer authentication;
+- bearer-token or Clerk JWT authentication (Clerk is deprecated: removed in 0.18.0, no earlier than 2027-01-31);
 - allowed-origin, host, and public-base-URL validation;
 - body-size, request-rate, and active-request limits;
 - a fresh MCP server for each modern or legacy HTTP request;

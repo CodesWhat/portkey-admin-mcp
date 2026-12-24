@@ -11,6 +11,8 @@ import net from "node:net";
 import { afterEach, describe, it, mock } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { withStubbedJwksFetch } from "./helpers/jwks-stub.js";
 
 // The logger reads LOG_LEVEL once at load. Debug level makes the log capture
 // below see every line the server can write, not only warnings and errors.
@@ -43,6 +45,13 @@ const ENV_KEY = "env-key-shared-by-the-server";
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
+	"CLERK_ALLOWED_ORGANIZATION_IDS",
+	"CLERK_ALLOWED_ROLES",
+	"CLERK_ALLOWED_SUBJECTS",
+	"CLERK_AUDIENCE",
+	"CLERK_ISSUER",
+	"CLERK_JWKS_URL",
+	"CLERK_REQUIRED_PERMISSIONS",
 	"MCP_ALLOW_UNAUTHENTICATED_HTTP",
 	"MCP_AUTH_MODE",
 	"MCP_AUTH_TOKEN",
@@ -61,11 +70,17 @@ const MANAGED_ENV_KEYS = [
 	"RATE_LIMIT_ENABLED",
 ] as const;
 
-type UpstreamMode = "ok" | "echo-401" | "echo-200" | "echo-operator";
+type UpstreamMode =
+	| "ok"
+	| "echo-401"
+	| "echo-200"
+	| "echo-operator"
+	| "echo-operator-401";
 
 interface UpstreamCall {
 	path: string;
 	key: string | undefined;
+	authorization: string | undefined;
 }
 
 interface Upstream {
@@ -96,13 +111,26 @@ async function startUpstream(): Promise<Upstream> {
 		(req: IncomingMessage, res: ServerResponse) => {
 			const header = req.headers["x-portkey-api-key"];
 			const key = typeof header === "string" ? header : undefined;
-			state.calls.push({ path: req.url ?? "", key });
+			state.calls.push({
+				path: req.url ?? "",
+				key,
+				authorization: req.headers.authorization,
+			});
 			const reply = () => {
 				if (state.mode === "echo-401") {
 					res.writeHead(401, { "content-type": "application/json" });
 					res.end(
 						JSON.stringify({
 							error: { message: `Invalid API key ${key} was rejected` },
+						}),
+					);
+					return;
+				}
+				if (state.mode === "echo-operator-401") {
+					res.writeHead(401, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							error: { message: `Rejected ${key}, expected ${ENV_KEY}` },
 						}),
 					);
 					return;
@@ -182,7 +210,8 @@ interface RuntimeContext {
 	upstream: Upstream;
 	callTool(options?: {
 		callerKey?: string;
-		bearer?: boolean;
+		/** false sends no Authorization header, a string replaces the bearer secret. */
+		bearer?: boolean | string;
 		tool?: string;
 		args?: Record<string, unknown>;
 	}): Promise<McpReply>;
@@ -258,7 +287,9 @@ async function withApp(
 			"mcp-name": options.tool ?? "list_workspaces",
 		};
 		if (options.bearer !== false) {
-			headers.authorization = `Bearer ${AUTH_SECRET}`;
+			headers.authorization = `Bearer ${
+				typeof options.bearer === "string" ? options.bearer : AUTH_SECRET
+			}`;
 		}
 		if (options.callerKey !== undefined) {
 			headers[CALLER_KEY_HEADER] = options.callerKey;
@@ -580,6 +611,97 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 						"the result leaked the operator key to a caller",
 					);
 				},
+			);
+		});
+
+		it("masks the operator key in the log and error when a caller-key request fails", async () => {
+			const callerKey = "caller-only-key-0010";
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "true", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					upstream.mode = "echo-operator-401";
+					const capture = captureStderr();
+					try {
+						const reply = await callTool({ callerKey });
+						assert.equal(reply.status, 200, reply.text);
+						assert.equal(reply.body.result?.isError, true, reply.text);
+						assert.deepEqual(
+							upstream.calls.map((call) => call.key),
+							[callerKey],
+						);
+						const logs = capture.lines();
+						const failed = logs
+							.split("\n")
+							.filter((line) => line.includes("HTTP request failed"));
+						assert.equal(failed.length, 1, logs);
+						assert.match(
+							failed[0] ?? "",
+							/Rejected \[REDACTED\], expected \[REDACTED\]/,
+						);
+						for (const secret of [ENV_KEY, callerKey]) {
+							assert.ok(!logs.includes(secret), "a log line leaked a key");
+							assert.ok(
+								!reply.text.includes(secret),
+								"the response leaked a key",
+							);
+						}
+					} finally {
+						capture.stop();
+					}
+				},
+			);
+		});
+
+		it("takes a Clerk JWT and a caller key together when the flag is required", async () => {
+			const issuer = "https://clerk.example.com";
+			const jwksUrl = `${issuer}/.well-known/jwks.json`;
+			const { publicKey, privateKey } = await generateKeyPair("RS256", {
+				extractable: true,
+			});
+			const publicJwk = await exportJWK(publicKey);
+			publicJwk.kid = "caller-key-clerk";
+			publicJwk.alg = "RS256";
+			publicJwk.use = "sig";
+			const jwt = await new SignJWT({})
+				.setProtectedHeader({ alg: "RS256", kid: publicJwk.kid })
+				.setSubject("user_test")
+				.setIssuer(issuer)
+				.setAudience("test-audience")
+				.setIssuedAt()
+				.setExpirationTime("5m")
+				.sign(privateKey);
+			const callerKey = "caller-only-key-0011";
+			await withStubbedJwksFetch(jwksUrl, { keys: [publicJwk] }, () =>
+				withApp(
+					{
+						MCP_AUTH_MODE: "clerk",
+						MCP_AUTH_TOKEN: undefined,
+						CLERK_ISSUER: issuer,
+						CLERK_AUDIENCE: "test-audience",
+						CLERK_ALLOWED_SUBJECTS: "user_test",
+						PORTKEY_CALLER_KEYS: "required",
+						PORTKEY_API_KEY: ENV_KEY,
+					},
+					async ({ upstream, callTool }) => {
+						const anonymous = await callTool({ callerKey, bearer: false });
+						assert.equal(anonymous.status, 401, anonymous.text);
+						assert.equal(upstream.calls.length, 0);
+
+						const reply = await callTool({ callerKey, bearer: jwt });
+						assert.equal(reply.status, 200, reply.text);
+						assert.match(
+							resultText(reply),
+							new RegExp(`ws-${label(callerKey)}`),
+						);
+						assert.deepEqual(
+							upstream.calls.map(({ key, authorization }) => ({
+								key,
+								authorization,
+							})),
+							[{ key: callerKey, authorization: undefined }],
+						);
+					},
+				),
 			);
 		});
 

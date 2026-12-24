@@ -48,18 +48,19 @@ upgrade to 0.15.0.
 
 ## Migration notes
 
-0.17.0 removes Clerk authentication. Before upgrading a deployment that uses
-`MCP_AUTH_MODE=clerk`, set `MCP_AUTH_MODE=bearer`, configure
+0.17.0 keeps Clerk authentication (`MCP_AUTH_MODE=clerk`), still deprecated, and
+logs a warning at startup. 0.18.0 removes it, no earlier than 2027-01-31. To
+migrate before upgrading to 0.18.0, set `MCP_AUTH_MODE=bearer`, configure
 `MCP_AUTH_TOKEN` with a long random value, and update clients to send it as an
 Authorization Bearer credential over HTTPS. Remove the obsolete `CLERK_*`
-settings. A deployment still configured for Clerk fails to start. The stable
-0.16.x line retains Clerk mode for operators who need time to migrate.
+settings.
 
 Bearer mode uses one shared credential and has no per-user authorization.
-If you relied on Clerk's subject, organization, role, or permission checks,
+If you rely on Clerk's subject, organization, role, or permission checks,
 enforce those controls at an authenticated proxy or isolate callers in separate
-deployments before switching. Revoke access to a shared bearer credential by
-rotating it and distributing the replacement only to authorized clients.
+deployments before you move to 0.18.0. Revoke access to a shared bearer
+credential by rotating it and distributing the replacement only to authorized
+clients.
 
 The migration shipped in 0.15.0, ahead of the original 2026-12-01 start-by
 date and the 2027-01-27 completion target. Those were project planning dates,
