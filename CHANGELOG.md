@@ -20,6 +20,7 @@ release until that reference and the release notes say so.
 ### Security
 
 - Update the locked `hono` from 4.13.19 to 4.13.27, which includes the fix for GHSA-fchq-xxfc-3c5m. The bug is in Hono's AWS Lambda adapters, which this server doesn't use.
+- Failed-request log lines and error text now mask the operator's `PORTKEY_API_KEY` when the request runs on a caller key.
 
 ## [0.17.0-rc.1]
 

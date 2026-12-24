@@ -15,7 +15,10 @@ import {
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import { readOperatorApiKey } from "../services/base.service.js";
+import {
+	readOperatorApiKey,
+	resolveRedactValues,
+} from "../services/base.service.js";
 import {
 	getSharedPortkeyService,
 	type HealthService,
@@ -39,7 +42,6 @@ import {
 	createMcpServer,
 	logToolFilter,
 	parseConfiguredToolDomains,
-	resolveRedactValues,
 	resolveToolDomains,
 } from "./mcp-server.js";
 import { redactStringValues } from "./redact-values.js";
