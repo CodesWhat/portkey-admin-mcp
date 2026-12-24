@@ -58,8 +58,9 @@ The principal trust boundaries are:
    turn untrusted JSON into encoded paths, query parameters, and request bodies.
 3. **Service to Portkey API.** The configured key crosses to an external admin
    API. Responses are untrusted and may contain tenant data.
-4. **HTTP process to Redis.** Hosted rate limiting crosses an external-service
-   boundary. Use TLS and scoped credentials.
+4. **HTTP process to Redis and Clerk.** Hosted rate-limit and
+   identity state cross external-service boundaries and require TLS and scoped
+   credentials.
 5. **Source to package and registry entry.** Review, CI, a prebuilt tarball, OIDC
    publication, provenance, and catalog verification protect releases.
 
@@ -67,7 +68,7 @@ The principal trust boundaries are:
 
 ### Fail-safe transport defaults and complete mediation
 
-The HTTP server requires bearer authentication by default. Deliberate
+The HTTP server requires bearer or Clerk authentication by default. Deliberate
 unauthenticated local testing requires `MCP_ALLOW_UNAUTHENTICATED_HTTP=true`.
 Authentication, origin handling, request limits, rate limiting, and security
 headers are applied by the shared HTTP application before MCP requests reach
@@ -75,7 +76,7 @@ tool handlers.
 
 Evidence: [`src/lib/http-app.ts`](src/lib/http-app.ts),
 [`tests/http-server.test.ts`](tests/http-server.test.ts),
-and the configuration in
+[`tests/auth-clerk.test.ts`](tests/auth-clerk.test.ts), and the configuration in
 [`README.md`](README.md).
 
 ### Input validation and credential handling
@@ -113,7 +114,7 @@ the tool-specific test suites under [`tests/`](tests).
 Tool domains can be restricted at startup. Deployment guidance requires exact
 origins, authenticated production transports, TLS Redis connections, separate
 environment credentials and secrets stored outside the repository. The server
-persists no MCP replay payloads. With bearer authentication, MCP
+persists no MCP replay payloads. With bearer or Clerk authentication, MCP
 requests are independent and authenticated every time; a retired session ID
 grants no authority. The `/health`, `/ready`, `/` and `/auth/info` routes stay
 unauthenticated. An interrupted mutation
@@ -191,7 +192,7 @@ nested deeper than 64 levels is refused before the `[REDACTED]` marker check
 rather than walked.
 
 The caller key is the caller's Portkey credential. It doesn't replace MCP
-authentication: bearer auth still runs first and gates the endpoint.
+authentication: bearer or Clerk auth still runs first and gates the endpoint.
 Keys travel in a header, so the endpoint must be served over TLS. A malicious
 or compromised server operator can read keys that pass through the process, so
 callers have to trust the operator; this feature moves authorization to Portkey

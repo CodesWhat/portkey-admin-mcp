@@ -205,8 +205,8 @@ describe("in-memory request rate limiting", () => {
 		const initialBucketCount = getRateLimitBucketCountForTest();
 		const principalResponse = createResponse();
 		principalResponse.response.locals.authPrincipal = {
-			id: "bearer:user-1",
-			mode: "bearer",
+			id: "clerk:issuer:user-1",
+			mode: "clerk",
 			roles: [],
 			permissions: [],
 		};
