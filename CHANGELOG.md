@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Changed
+
+- The website marks the events of a page opened with `?utm_source=codeswhat-test`, so our own checks of the live site can be filtered out. Following a link loads a new page, so each page a check opens needs the parameter. No other campaign parameter or click ID is collected.
+
 ### Fixed
 
 - `get_guardrail` masked a property like `password` in a check's `schema` or `jsonSchema`, so you couldn't write the check back. The property's schema is readable now, in dry runs too. Its `default`, `const` and `examples` are still masked. So is anything there that isn't a schema keyword. A schema sent as a JSON string reads as before.
