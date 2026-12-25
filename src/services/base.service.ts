@@ -14,6 +14,7 @@ import {
 import { Logger } from "../lib/logger.js";
 import { isInvalidPathSegment } from "../lib/path-segment.js";
 import { redactStringValues } from "../lib/redact-values.js";
+import { scrubSentCredentials } from "../lib/sent-credentials.js";
 
 export const DEFAULT_BASE_URL = "https://api.portkey.ai/v1";
 const DEFAULT_PUBLIC_BASE_URL = "https://api.portkey.ai";
@@ -276,6 +277,8 @@ interface ExecuteRequestOptions {
 	allowNoContent?: boolean;
 	baseUrl?: string;
 	authenticate?: boolean;
+	/** Credentials in the body, removed from an error before it is logged. */
+	sentSecrets?: unknown;
 }
 
 /**
@@ -471,6 +474,12 @@ export class BaseService {
 				const apiError = this.redactApiError(
 					await parseErrorResponse(response, maxBodyBytes),
 				);
+				if (options.sentSecrets !== undefined) {
+					apiError.message = scrubSentCredentials(
+						apiError.message,
+						options.sentSecrets,
+					);
+				}
 				Logger.error("HTTP request failed", {
 					requestId,
 					method,
@@ -567,9 +576,13 @@ export class BaseService {
 		);
 	}
 
-	protected async post<T>(path: string, body?: unknown): Promise<T> {
+	protected async post<T>(
+		path: string,
+		body?: unknown,
+		sentSecrets?: unknown,
+	): Promise<T> {
 		return this.rejectNoContent(
-			await this.executeRequest<T>("POST", path, { body }),
+			await this.executeRequest<T>("POST", path, { body, sentSecrets }),
 		);
 	}
 

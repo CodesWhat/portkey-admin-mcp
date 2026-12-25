@@ -1069,6 +1069,99 @@ export function redactCredentials(value: unknown): unknown {
 	return redactCredentialsAt(value, 0);
 }
 
+// JSON Schema keywords whose keys are names the author picked. `password` there
+// names a parameter; its schema isn't a stored secret.
+const SCHEMA_NAME_MAPS: ReadonlySet<string> = new Set([
+	"properties",
+	"patternProperties",
+	"$defs",
+	"definitions",
+	"dependentSchemas",
+	"dependentRequired",
+	"dependencies",
+]);
+// Keywords that hold actual values, which under a credential name are secrets.
+const SCHEMA_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
+	"default",
+	"const",
+	"enum",
+	"example",
+	"examples",
+]);
+
+/** `secret` is true under a parameter whose name says it holds a credential. */
+function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
+	if (!value || typeof value !== "object") {
+		return redactCredentialsAt(value, depth);
+	}
+	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+	if (Array.isArray(value)) {
+		return value.map((item) => redactSchema(item, secret, depth + 1));
+	}
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => {
+			if (SCHEMA_NAME_MAPS.has(key) && isPlainObject(inner)) {
+				return [key, redactSchemaNames(inner, secret, depth + 1)];
+			}
+			if (SCHEMA_VALUE_KEYWORDS.has(key) && secret) {
+				const unmasked = isUnset(inner) || typeof inner === "boolean";
+				return [key, unmasked ? inner : maskAllLeaves(inner, depth + 1)];
+			}
+			if (
+				SCHEMA_VALUE_KEYWORDS.has(key) ||
+				isRedactedKey(key) ||
+				!inner ||
+				typeof inner !== "object"
+			) {
+				const masked = redactCredentialsAt({ [key]: inner }, depth);
+				return [key, (masked as Record<string, unknown>)[key]];
+			}
+			return [key, redactSchema(inner, secret, depth + 1)];
+		}),
+	);
+}
+
+function redactSchemaNames(
+	names: Record<string, unknown>,
+	secret: boolean,
+	depth: number,
+): Record<string, unknown> {
+	return Object.fromEntries(
+		Object.entries(names).map(([name, schema]) => {
+			const named = secret || isRedactedKey(name);
+			if (isPlainObject(schema)) {
+				return [name, redactSchema(schema, named, depth + 1)];
+			}
+			// A list of parameter names, or a boolean schema. Anything else under a
+			// credential name isn't a schema, so it is a value.
+			const harmless =
+				!named ||
+				Array.isArray(schema) ||
+				typeof schema === "boolean" ||
+				isUnset(schema);
+			return [name, harmless ? redactCredentialsAt(schema, depth) : REDACTED];
+		}),
+	);
+}
+
+/**
+ * `redactCredentials` for a prompt's tool or function definition. Its parameter
+ * schema stays readable, so what a read shows can be written back.
+ */
+export function redactToolDefinition(definition: unknown): unknown {
+	const masked = redactCredentials(definition);
+	if (!isPlainObject(definition) || !isPlainObject(masked)) return masked;
+	for (const key of ["parameters", "input_schema"]) {
+		if (Object.hasOwn(definition, key)) {
+			masked[key] = redactSchema(definition[key], false, 1);
+		}
+	}
+	if (isPlainObject(definition.function)) {
+		masked.function = redactToolDefinition(definition.function);
+	}
+	return masked;
+}
+
 function redactCredentialsAt(value: unknown, depth: number): unknown {
 	if (typeof value === "string") {
 		return value.includes("://")

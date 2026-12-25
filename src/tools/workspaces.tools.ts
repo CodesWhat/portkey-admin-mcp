@@ -22,6 +22,10 @@ import type {
 	WorkspaceUser,
 } from "../services/workspaces.service.js";
 import {
+	assertNoRefusedArguments,
+	refusedArgumentShape,
+} from "./refused-arguments.js";
+import {
 	formatFullName,
 	jsonResult,
 	scrubWriteErrors,
@@ -166,6 +170,7 @@ const WORKSPACES_TOOL_SCHEMAS = {
 			.array(workspaceRateLimitSchema)
 			.optional()
 			.describe("Initial workspace rate-limit settings"),
+		...refusedArgumentShape("create_workspace"),
 	},
 	updateWorkspace: {
 		workspace_id: PathIdSchema.describe("The workspace ID to update"),
@@ -356,6 +361,13 @@ function storedWorkspaceDefaults(
 	return stored;
 }
 
+// A config slug isn't a secret, though its name reads as one. Given to
+// scrubWriteErrors it would be cut out of the error that names it.
+function withoutConfigSlug(body: UpdateWorkspaceRequest): unknown {
+	const { user_api_key_config: _slug, ...defaults } = body.defaults ?? {};
+	return { ...body, defaults };
+}
+
 interface WorkspaceProjectionFields {
 	is_default?: number;
 	defaults: Record<string, unknown> | null;
@@ -372,9 +384,15 @@ function formatWorkspaceFlagsAndLimits(workspace: {
 	usage_limits?: WorkspaceUsageLimit[] | null;
 	rate_limits?: WorkspaceRateLimit[] | null;
 }): WorkspaceProjectionFields {
+	const defaults = formatWorkspaceDefaults(workspace.defaults);
+	// The top-level flag is the one that counts (a write sends it), so a stored
+	// copy that differs isn't shown.
+	if (defaults && "is_default" in defaults && workspace.is_default != null) {
+		defaults.is_default = workspace.is_default;
+	}
 	return {
 		is_default: workspace.is_default ?? workspace.defaults?.is_default,
-		defaults: formatWorkspaceDefaults(workspace.defaults),
+		defaults,
 		usage_limits: workspace.usage_limits ?? null,
 		rate_limits: workspace.rate_limits ?? null,
 	};
@@ -587,6 +605,7 @@ export function registerWorkspacesTools(
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.createWorkspace,
 		},
 		async (params) => {
+			assertNoRefusedArguments("create_workspace", params);
 			assertNoRedactedMarkers(params, MASKED_WORKSPACE_HINT);
 			const body: CreateWorkspaceRequest = {
 				name: params.name,
@@ -664,7 +683,7 @@ export function registerWorkspacesTools(
 				...rest,
 				...(merged ? { defaults: merged } : {}),
 			};
-			const result = await scrubWriteErrors(body, () =>
+			const result = await scrubWriteErrors(withoutConfigSlug(body), () =>
 				service.workspaces.updateWorkspace(workspace_id, body),
 			);
 			return jsonResult({

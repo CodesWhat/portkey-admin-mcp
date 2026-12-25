@@ -1,14 +1,26 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
+	assertOneRateLimitForm,
 	buildRateLimits,
 	buildUsageLimits,
 	buildUsageLimitsUpdate,
+	mergeRequestRateLimit,
 	mergeUsageLimitsUpdate,
 } from "../lib/limits.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
+import {
+	assertNoRefusedArguments,
+	refusedArgumentShape,
+} from "./refused-arguments.js";
 import { jsonResult } from "./utils.js";
+
+const providerRateLimitSchema = z.object({
+	type: z.enum(["requests", "tokens"]).describe("What the limit counts"),
+	unit: z.enum(["rpm", "rph", "rpd"]).describe("Rate window"),
+	value: z.coerce.number().int().nonnegative().describe("Maximum per window"),
+});
 
 const PROVIDERS_TOOL_SCHEMAS = {
 	listProviders: {
@@ -93,6 +105,7 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.string()
 			.optional()
 			.describe("Expiration date in ISO 8601 format"),
+		...refusedArgumentShape("create_provider"),
 	},
 	getProvider: {
 		slug: z
@@ -151,7 +164,7 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.positive()
 			.optional()
 			.describe(
-				"New rate limit value. Must be provided together with rate_limit_unit.",
+				"Requests per window; needs rate_limit_unit. Other stored rate limits are kept.",
 			),
 		rate_limit_unit: z
 			.enum(["rpm", "rph", "rpd"])
@@ -159,6 +172,10 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.describe(
 				"Rate limit unit: 'rpm' (requests per minute), 'rph' (requests per hour), or 'rpd' (requests per day). Must be provided together with rate_limit_value.",
 			),
+		rate_limits: z
+			.array(providerRateLimitSchema)
+			.optional()
+			.describe("Replaces all rate limits; not with rate_limit_value"),
 		expires_at: z
 			.string()
 			.optional()
@@ -282,6 +299,7 @@ export function registerProvidersTools(
 			inputSchema: PROVIDERS_TOOL_SCHEMAS.createProvider,
 		},
 		async (rawParams) => {
+			assertNoRefusedArguments("create_provider", rawParams);
 			const params = createProviderSchema.parse(rawParams);
 			const result = await service.providers.createProvider({
 				name: params.name,
@@ -368,6 +386,23 @@ export function registerProvidersTools(
 		},
 		async (rawParams) => {
 			const params = updateProviderSchema.parse(rawParams);
+			assertOneRateLimitForm(
+				params.rate_limits,
+				"rate_limit_value",
+				params.rate_limit_value,
+			);
+			// The usage and rate limit merges share one read, and a failed read
+			// throws before anything is written.
+			let pendingRead:
+				| ReturnType<typeof service.providers.getProvider>
+				| undefined;
+			const readProvider = () => {
+				pendingRead ??= service.providers.getProvider(
+					params.slug,
+					params.workspace_id,
+				);
+				return pendingRead;
+			};
 			const usageLimits = await mergeUsageLimitsUpdate(
 				buildUsageLimitsUpdate({
 					credit_limit: params.credit_limit,
@@ -376,28 +411,24 @@ export function registerProvidersTools(
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
 				}),
-				async () =>
-					(
-						await service.providers.getProvider(
-							params.slug,
-							params.workspace_id,
-						)
-					).usage_limits,
+				async () => (await readProvider()).usage_limits,
 			);
+			const rateLimits =
+				params.rate_limit_value !== undefined &&
+				params.rate_limit_unit !== undefined
+					? mergeRequestRateLimit((await readProvider()).rate_limits, {
+							type: "requests",
+							unit: params.rate_limit_unit,
+							value: params.rate_limit_value,
+						})
+					: params.rate_limits;
 			const result = await service.providers.updateProvider(
 				params.slug,
 				{
 					name: params.name,
 					note: params.note,
 					usage_limits: usageLimits,
-					rate_limits:
-						params.rate_limit_value !== undefined &&
-						params.rate_limit_unit !== undefined
-							? buildRateLimits({
-									value: params.rate_limit_value,
-									unit: params.rate_limit_unit,
-								})
-							: undefined,
+					rate_limits: rateLimits,
 					expires_at: params.expires_at,
 					reset_usage: params.reset_usage,
 				},

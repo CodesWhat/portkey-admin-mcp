@@ -6,21 +6,36 @@ import type { ToolChoice } from "../services/prompts.types.js";
 import { isInvalidPathSegment } from "./path-segment.js";
 
 // ===== Prompt-Related Schemas =====
-export const PromptFunctionSchema = z.object({
+// Loose: Portkey stores these as free-form objects, so a key this server doesn't
+// list (cache_control, a vendor extension) goes through as given.
+export const PromptFunctionSchema = z.looseObject({
 	name: z.string().describe("Function name"),
 	description: z.string().optional().describe("Function description"),
 	parameters: z
 		.record(z.string(), z.unknown())
 		.optional()
 		.describe("Function parameters schema"),
+	strict: z
+		.boolean()
+		.nullable()
+		.optional()
+		.describe("Enforce the parameter schema exactly"),
 });
 
-export const PromptToolSchema = z.object({
-	type: z.literal("function").describe("Tool type"),
-	function: PromptFunctionSchema.describe("Function definition"),
-});
+export const PromptToolSchema = z
+	.looseObject({
+		type: z.string().describe("Tool type, usually 'function'"),
+		function: PromptFunctionSchema.optional().describe(
+			"Required when type is 'function'",
+		),
+	})
+	.refine((tool) => tool.type !== "function" || tool.function !== undefined, {
+		path: ["function"],
+		message: "function is required when type is 'function'",
+	});
 
-export const HyperparametersSchema = z.object({
+// Loose: any other model parameter is sent as given.
+export const HyperparametersSchema = z.looseObject({
 	max_tokens: z.coerce
 		.number()
 		.positive()
@@ -51,8 +66,37 @@ export const HyperparametersSchema = z.object({
 		.max(2)
 		.optional()
 		.describe("Frequency penalty (-2 to 2)"),
-	stop: z.array(z.string()).optional().describe("Stop sequences"),
+	stop: z
+		.union([z.string(), z.array(z.string())])
+		.optional()
+		.describe("Stop sequences"),
+	max_completion_tokens: z.coerce
+		.number()
+		.int()
+		.positive()
+		.optional()
+		.describe("Maximum completion tokens"),
+	seed: z.coerce.number().int().optional().describe("Sampling seed"),
+	response_format: z
+		.record(z.string(), z.unknown())
+		.optional()
+		.describe("Output format, such as JSON schema"),
 });
+
+/** Body fields the render and completion tools set themselves. */
+const RESERVED_HYPERPARAMETERS = ["variables", "metadata", "stream"] as const;
+
+export function assertNoReservedHyperparameters(
+	hyperparameters: Record<string, unknown> | undefined,
+): void {
+	const taken = RESERVED_HYPERPARAMETERS.filter(
+		(name) => hyperparameters && Object.hasOwn(hyperparameters, name),
+	);
+	if (taken.length === 0) return;
+	throw new Error(
+		`hyperparameters can't set ${taken.join(", ")}: pass variables and metadata as their own arguments, and stream is always false.`,
+	);
+}
 
 export const PromptAppIdentifierSchema = z
 	.string()
@@ -68,15 +112,21 @@ export const PromptEnvironmentIdentifierSchema = z
 		"Environment identifier (REQUIRED). Use your environment name, for example 'dev', 'staging', 'prod', or 'qa'.",
 	);
 
-export const BillingMetadataSchema = z.object({
-	client_id: z
-		.string()
-		.describe("Client ID for billing attribution (REQUIRED)"),
-	app: PromptAppIdentifierSchema,
-	env: PromptEnvironmentIdentifierSchema,
-	project_id: z.string().optional().describe("Project ID for granular billing"),
-	feature: z.string().optional().describe("Feature name for tracking"),
-});
+export const BillingMetadataSchema = z
+	.object({
+		client_id: z
+			.string()
+			.describe("Client ID for billing attribution (REQUIRED)"),
+		app: PromptAppIdentifierSchema,
+		env: PromptEnvironmentIdentifierSchema,
+		project_id: z
+			.string()
+			.optional()
+			.describe("Project ID for granular billing"),
+		feature: z.string().optional().describe("Feature name for tracking"),
+	})
+	// Portkey metadata values are strings, custom keys included.
+	.catchall(z.string());
 
 export const ToolChoiceSchema = z
 	.object({

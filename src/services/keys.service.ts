@@ -60,6 +60,26 @@ export interface CreateVirtualKeyRequest {
 	rate_limits?: VirtualKeyRateLimit[];
 	expires_at?: string;
 	secret_mappings?: SecretMapping[];
+	awsAuthType?: string;
+	awsAccessKeyId?: string;
+	awsSecretAccessKey?: string;
+	awsRegion?: string;
+	awsRoleArn?: string;
+	awsExternalId?: string;
+	vertexProjectId?: string;
+	vertexRegion?: string;
+	vertexServiceAccountJson?: Record<string, unknown>;
+	workersAiAccountId?: string;
+}
+
+/**
+ * What a virtual key create must keep out of errors and logs. `key` and the AWS
+ * external ID are listed under `secret` because their names don't say they are
+ * one. secret_mappings only names references, and its name would mask them.
+ */
+export function virtualKeySecrets(data: CreateVirtualKeyRequest): unknown {
+	const { secret_mappings: _references, ...sent } = data;
+	return { sent, secret: [data.key, data.awsExternalId] };
 }
 
 export interface CreateVirtualKeyResponse {
@@ -212,7 +232,11 @@ export class KeysService extends BaseService {
 	async createVirtualKey(
 		data: CreateVirtualKeyRequest,
 	): Promise<CreateVirtualKeyResponse> {
-		return this.post<CreateVirtualKeyResponse>("/virtual-keys", data);
+		return this.post<CreateVirtualKeyResponse>(
+			"/virtual-keys",
+			data,
+			virtualKeySecrets(data),
+		);
 	}
 
 	async getVirtualKey(slug: string): Promise<VirtualKey> {

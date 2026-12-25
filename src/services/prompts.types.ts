@@ -13,11 +13,15 @@ export interface PromptFunctionDefinition {
 	name: string;
 	description?: string;
 	parameters?: Record<string, unknown>;
+	strict?: boolean | null;
+	[key: string]: unknown;
 }
 
 export interface PromptToolDefinition {
-	type: "function";
-	function: PromptFunctionDefinition;
+	type: string;
+	/** Present on a function tool; other tool types carry their own keys. */
+	function?: PromptFunctionDefinition;
+	[key: string]: unknown;
 }
 
 export type ToolChoice =
@@ -40,7 +44,11 @@ export interface PromptHyperparameters {
 	top_k?: number;
 	presence_penalty?: number;
 	frequency_penalty?: number;
-	stop?: string[];
+	stop?: string | string[];
+	max_completion_tokens?: number;
+	seed?: number;
+	response_format?: Record<string, unknown>;
+	[key: string]: unknown;
 }
 
 // ===== Create Prompt =====

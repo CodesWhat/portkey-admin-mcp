@@ -1885,6 +1885,18 @@ describe("Curated tool responses", () => {
 			metadata: { app: "hourlink", env: "prod" },
 			function_names: ["lookup_ticket"],
 			tool_names: ["search_docs"],
+			functions: [
+				{ name: "lookup_ticket", description: "Find a support ticket" },
+			],
+			tools: [
+				{
+					type: "function",
+					function: {
+						name: "search_docs",
+						description: "Search documentation",
+					},
+				},
+			],
 			tool_choice: "auto",
 			created_at: "2026-01-01T00:00:00.000Z",
 			last_updated_at: "2026-01-02T00:00:00.000Z",
