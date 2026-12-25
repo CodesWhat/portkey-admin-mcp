@@ -1226,7 +1226,7 @@ describe("userinfo in embedded URLs and URL fields", () => {
 		});
 	});
 
-	it("leaves plain URL fields and other string keys alone", () => {
+	it("masks userinfo under other string keys and leaves the rest alone", () => {
 		const input = {
 			url: "https://h/x?email=a@b",
 			endpoint: "https://example.com/v1",
@@ -1234,7 +1234,10 @@ describe("userinfo in embedded URLs and URL fields", () => {
 			note: "https://u:p@h/x",
 			email: "me@example.com",
 		};
-		assert.deepEqual(redactCredentials(input), input);
+		assert.deepEqual(redactCredentials(input), {
+			...input,
+			note: `https://${MASK}@h/x`,
+		});
 	});
 
 	it("masks a scheme-less custom_host", () => {
@@ -1280,7 +1283,7 @@ describe("userinfo in embedded URLs and URL fields", () => {
 		assert.equal(out.host, `https://${MASK}@h:8080`);
 	});
 
-	it("leaves a plain host and other non-URL keys alone", () => {
+	it("leaves a plain host alone and masks userinfo under non-URL keys", () => {
 		const input = {
 			host: "api.example.com:8080",
 			hostname: "https://u:p@h/x",
@@ -1288,7 +1291,11 @@ describe("userinfo in embedded URLs and URL fields", () => {
 			server_url: "https://h/v1",
 			redirect_uri: "https://h/r?e=a@b",
 		};
-		assert.deepEqual(redactCredentials(input), input);
+		assert.deepEqual(redactCredentials(input), {
+			...input,
+			hostname: `https://${MASK}@h/x`,
+			note: `https://${MASK}@h/x`,
+		});
 	});
 
 	it("masks a second URL that starts inside the first one's authority run", () => {

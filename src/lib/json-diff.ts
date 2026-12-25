@@ -19,7 +19,7 @@ export interface JsonChange {
  */
 export interface DiffJsonOptions {
 	isSensitiveKey?: (key: string) => boolean;
-	mask?: (value: unknown) => unknown;
+	mask?: (value: unknown, key?: string) => unknown;
 	redact?: (value: unknown, key?: string) => unknown;
 	/** Stop walking once this many changes are collected. Unbounded when unset. */
 	maxChanges?: number;
@@ -132,7 +132,7 @@ function emit(
 		state.bytes += cost;
 	}
 	const show = (value: unknown): unknown => {
-		if (sensitive && mask) return mask(value);
+		if (sensitive && mask) return mask(value, key);
 		return redact ? redact(value, key) : value;
 	};
 	const change: JsonChange = { path, op };
@@ -214,7 +214,9 @@ function walk(
 				joinKey(path, key),
 				sensitive || (isSensitiveKey?.(key) ?? false),
 				state,
-				key,
+				// Below a sensitive key the name is dropped, so `mask` is told a key
+				// only for a change at the sensitive key itself.
+				sensitive ? undefined : key,
 			);
 		}
 		return;

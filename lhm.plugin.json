@@ -3036,7 +3036,7 @@
 		},
 		{
 			"name": "get_config",
-			"description": "Get one config by slug and return its routing, cache, retry, and target settings. Requires a known slug; use list_configs to discover one before editing.",
+			"description": "Get one config by slug and return the whole stored config: every routing, cache, retry, and target setting, with credential-like values such as a target's api_key, and URL passwords, masked as [REDACTED]. Requires a known slug; use list_configs to discover one. Read a config here before replacing its targets.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3102,18 +3102,173 @@
 						"enum": ["loadbalance", "fallback"]
 					},
 					"targets": {
-						"description": "Array of target providers with virtual keys",
+						"description": "Routing targets, sent as given for Portkey to validate. An empty target, or one with only null values, is refused",
 						"type": "array",
 						"items": {
 							"type": "object",
 							"properties": {
+								"strategy": {
+									"description": "Routing strategy over nested targets, such as {mode}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
 								"provider": {
 									"description": "Provider slug to route requests to",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"api_key": {
+									"description": "Provider API key",
+									"type": ["string", "null"]
 								},
 								"virtual_key": {
 									"description": "Virtual key slug to use for this routing target",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"cache": {
+									"description": "Cache settings: {mode, max_age}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"retry": {
+									"description": "Retry settings: {attempts, on_status_codes}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"weight": {
+									"description": "Load balancing weight",
+									"type": ["number", "null"]
+								},
+								"on_status_codes": {
+									"description": "Status codes that trigger fallback",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": ["number", "string"]
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"targets": {
+									"description": "Nested targets with these same fields",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"propertyNames": {
+													"type": "string"
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"request_timeout": {
+									"description": "Timeout in ms",
+									"type": ["number", "null"]
+								},
+								"custom_host": {
+									"description": "Base URL to use for the provider",
+									"type": ["string", "null"]
+								},
+								"forward_headers": {
+									"description": "Header names to forward to the provider",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"passthrough": {
+									"description": "When true, the target doesn't require provider; the provider is resolved from the incoming request.",
+									"type": ["boolean", "null"]
+								},
+								"override_params": {
+									"description": "Params that override the request's",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"default_params": {
+									"description": "Params used when the request omits them",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"drop_params": {
+									"description": "Paths of params to remove from the request",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								}
 							},
 							"additionalProperties": {}
@@ -3132,7 +3287,7 @@
 		},
 		{
 			"name": "update_config",
-			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask list_config_versions shows in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
+			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace as a whole list, so read them with get_config first and send every target back complete, supplying again any value shown as [REDACTED]), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask get_config and list_config_versions show in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3182,18 +3337,173 @@
 						"enum": ["loadbalance", "fallback"]
 					},
 					"targets": {
-						"description": "Array of target providers",
+						"description": "Replaces all targets. Read them with get_config first and send each back complete, with any value shown as [REDACTED] supplied again",
 						"type": "array",
 						"items": {
 							"type": "object",
 							"properties": {
+								"strategy": {
+									"description": "Routing strategy over nested targets, such as {mode}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
 								"provider": {
 									"description": "Provider slug to route requests to",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"api_key": {
+									"description": "Provider API key",
+									"type": ["string", "null"]
 								},
 								"virtual_key": {
 									"description": "Virtual key slug to use for this routing target",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"cache": {
+									"description": "Cache settings: {mode, max_age}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"retry": {
+									"description": "Retry settings: {attempts, on_status_codes}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"weight": {
+									"description": "Load balancing weight",
+									"type": ["number", "null"]
+								},
+								"on_status_codes": {
+									"description": "Status codes that trigger fallback",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": ["number", "string"]
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"targets": {
+									"description": "Nested targets with these same fields",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"propertyNames": {
+													"type": "string"
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"request_timeout": {
+									"description": "Timeout in ms",
+									"type": ["number", "null"]
+								},
+								"custom_host": {
+									"description": "Base URL to use for the provider",
+									"type": ["string", "null"]
+								},
+								"forward_headers": {
+									"description": "Header names to forward to the provider",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"passthrough": {
+									"description": "When true, the target doesn't require provider; the provider is resolved from the incoming request.",
+									"type": ["boolean", "null"]
+								},
+								"override_params": {
+									"description": "Params that override the request's",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"default_params": {
+									"description": "Params used when the request omits them",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"drop_params": {
+									"description": "Paths of params to remove from the request",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								}
 							},
 							"additionalProperties": {}

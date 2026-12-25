@@ -4,9 +4,9 @@ import {
 	createServer as createHttpServer,
 	type Server as HttpServer,
 } from "node:http";
-import net from "node:net";
 import { describe, it } from "node:test";
 import { Logger } from "../src/lib/logger.js";
+import { getFreePort } from "./helpers/free-port.js";
 
 const AUTH_TOKEN = "http-edge-secret";
 const _INIT_PAYLOAD = {
@@ -149,21 +149,6 @@ async function withListeningApp(
 			await closeServer(server);
 		}
 	});
-}
-
-async function getFreePort(): Promise<number> {
-	const server = net.createServer();
-	await new Promise<void>((resolveListen, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", resolveListen);
-	});
-	const address = server.address();
-	assert.ok(address && typeof address !== "string");
-	const { port } = address;
-	await new Promise<void>((resolveClose, reject) => {
-		server.close((error) => (error ? reject(error) : resolveClose()));
-	});
-	return port;
 }
 
 async function waitUntilListening(server: HttpServer): Promise<void> {

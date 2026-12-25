@@ -11,6 +11,20 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Fixed
+
+- `update_config` kept only `provider` and `virtual_key` on each target you passed in `targets`. Portkey replaces the whole config on update, so `weight`, `custom_host`, `api_key`, `override_params` and every other field stored on those targets were deleted. `create_config` ignored the same fields. Both now send every target field as given, including nested targets and fields this server doesn't list. If you updated targets with 0.17.0 or earlier, check them against `list_config_versions`.
+- `get_config` showed only some settings, so a read, edit and write back could lose the rest without any sign. It now returns the whole config, with credentials and URL passwords masked as `[REDACTED]`. Supply those values again when you send targets back.
+- A target no longer needs `provider` or `virtual_key`. Only an empty target, or one whose values are all null, is refused, and Portkey validates the rest.
+- Null values and string status codes stored on a target can be sent back as `get_config` shows them.
+- The refusal to write `[REDACTED]` back now says that leaving a field out inside `targets`, or inside a guardrail's `checks` or `actions`, removes it.
+- When a write fails, the credentials that were sent are removed from the error text, including header values and credentials inside URLs.
+
+### Changed
+
+- Masked output shows a null or empty credential as it is stored, not as `[REDACTED]`. This applies to every tool that masks credentials. Inside header maps such as `custom_headers`, every value still reads as `[REDACTED]`, null and empty ones included.
+- Masking now also covers `extra_headers`, the `user:password@` part of any URL, and the values of credential query parameters such as `api-key`, `sig`, `code`, `token` and `key`, whether `&` or `;` separates them. This covers configs, integration configurations, guardrails, secret references, API key `model_config`, audit log request bodies, and the URL fields of MCP integrations and MCP servers. A URL masked this way is refused if you send it back unchanged.
+
 ## [0.17.0] - 2026-12-24
 
 This release adds a low-context discover mode, per-caller Portkey keys for HTTP, a `.mcpb` desktop extension and three runbook prompts. Oversized list results now come back as a truncated page instead of an error, and credential masking covers more places. Clerk auth mode still works in 0.17.0, but it's deprecated and will be removed in 0.18.0, no earlier than 2027-01-31, so move to `MCP_AUTH_MODE=bearer`.

@@ -1532,7 +1532,8 @@ function generateMaskingCase(rng: () => number, sentinels: string[]) {
 	const credentialValue = (): Generated => {
 		const roll = rng();
 		if (roll < 0.6) return { input: sentinel(), expected: MASKED };
-		if (roll < 0.7) return { input: null, expected: MASKED };
+		if (roll < 0.65) return { input: null, expected: null };
+		if (roll < 0.7) return { input: "", expected: "" };
 		if (roll < 0.8) return { input: 12345, expected: MASKED };
 		if (roll < 0.85) return { input: true, expected: MASKED };
 		if (roll < 0.93) {
@@ -1554,9 +1555,16 @@ function generateMaskingCase(rng: () => number, sentinels: string[]) {
 
 	const customHeaders = (): Generated => {
 		const name = pick(["Authorization", "x-api-key", "X-Custom", "cookie"]);
-		const shape = Math.floor(rng() * 3);
+		const shape = Math.floor(rng() * 4);
 		if (shape === 0) {
 			return { input: { [name]: sentinel() }, expected: { [name]: MASKED } };
+		}
+		if (shape === 3) {
+			// Inside a header map every leaf is masked, null and empty included.
+			return {
+				input: { [name]: null, empty: "" },
+				expected: { [name]: MASKED, empty: MASKED },
+			};
 		}
 		if (shape === 1) {
 			return {

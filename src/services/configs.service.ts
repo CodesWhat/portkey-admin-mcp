@@ -21,26 +21,45 @@ export interface ListConfigsResponse {
 	data: Config[];
 }
 
-export interface ConfigTarget {
-	provider?: string;
-	virtual_key?: string;
-}
+type StatusCodes = Array<number | string> | null;
 
+// A config and each of its targets share one schema. Portkey also stores fields
+// that aren't listed here, such as provider-specific ones, and can store null or
+// string status codes.
 export interface ConfigDetails {
 	auto_caching?: boolean;
-	retry?: {
-		attempts?: number;
-		on_status_codes?: number[];
-	};
+	strategy?: {
+		mode?: string;
+		on_status_codes?: StatusCodes;
+		conditions?: unknown[];
+		default?: string;
+	} | null;
+	provider?: string | null;
+	api_key?: string | null;
+	virtual_key?: string | null;
 	cache?: {
 		mode?: string;
 		max_age?: number;
-	};
-	strategy?: {
-		mode?: string;
-	};
-	targets?: ConfigTarget[];
+	} | null;
+	retry?: {
+		attempts?: number;
+		on_status_codes?: StatusCodes;
+		use_retry_after_headers?: boolean;
+	} | null;
+	weight?: number | null;
+	on_status_codes?: StatusCodes;
+	targets?: ConfigTarget[] | null;
+	request_timeout?: number | null;
+	custom_host?: string | null;
+	forward_headers?: string[] | null;
+	passthrough?: boolean | null;
+	override_params?: Record<string, unknown> | null;
+	default_params?: Record<string, unknown> | null;
+	drop_params?: string[] | null;
+	[key: string]: unknown;
 }
+
+export type ConfigTarget = ConfigDetails;
 
 export interface GetConfigResponse {
 	id: string;
