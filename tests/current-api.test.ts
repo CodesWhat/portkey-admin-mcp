@@ -1126,6 +1126,7 @@ describe("current Portkey integration schemas and model pricing", () => {
 	it("forwards current model and workspace access configuration", async () => {
 		const calls: Array<{ method: string; args: unknown[] }> = [];
 		const integrations = {
+			getIntegration: async () => ({}),
 			updateIntegrationModels: async (...args: unknown[]) => {
 				calls.push({ method: "updateIntegrationModels", args });
 				return { success: true };

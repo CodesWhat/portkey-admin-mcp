@@ -1281,6 +1281,7 @@ describe("integration workspace access edge cases", () => {
 		let received: unknown;
 		const callback = callbacksForDomain("integrations", {
 			integrations: {
+				listIntegrationWorkspaces: async () => ({ total: 0, data: [] }),
 				updateIntegrationWorkspaces: async (slug: string, params: unknown) => {
 					received = [slug, params];
 					return { success: true };
@@ -1828,6 +1829,7 @@ describe("integrations tool guard corpus", () => {
 	it("requires global_workspace_access_enabled whenever a global limit is set", async () => {
 		let calls = 0;
 		const callback = integrationsWith({
+			getIntegration: async () => ({}),
 			updateIntegrationWorkspaces: async () => {
 				calls++;
 				return { success: true };
@@ -1868,6 +1870,7 @@ describe("integrations tool guard corpus", () => {
 	it("builds global usage limits from either credit limit or alert threshold alone", async () => {
 		const received: Array<{ global_workspace_access?: unknown }> = [];
 		const callback = integrationsWith({
+			getIntegration: async () => ({}),
 			updateIntegrationWorkspaces: async (
 				_slug: string,
 				params: { global_workspace_access?: unknown },

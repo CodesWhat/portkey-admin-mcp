@@ -80,16 +80,18 @@ export interface IntegrationConfigurations {
 export type IntegrationTags = Record<string, string>;
 
 export interface IntegrationUsageLimits {
-	type?: "cost" | "tokens";
-	credit_limit?: number;
-	alert_threshold?: number;
-	periodic_reset?: "monthly" | "weekly";
+	type?: "cost" | "tokens" | null;
+	credit_limit?: number | null;
+	alert_threshold?: number | null;
+	periodic_reset?: string | null;
+	periodic_reset_days?: number | null;
+	next_usage_reset_at?: string | null;
 }
 
 export interface IntegrationRateLimits {
-	type: "requests";
-	unit: "rpm";
-	value: number;
+	type?: "requests" | "tokens" | null;
+	unit?: "rpm" | "rph" | "rpd" | null;
+	value?: number | null;
 }
 
 export interface GlobalWorkspaceAccessSettings {
@@ -144,6 +146,7 @@ export interface Integration {
 	workspace_count?: number;
 	secret_mappings?: SecretMapping[];
 	pricing_adjustments?: PricingAdjustments | null;
+	tags?: IntegrationTags | null;
 }
 
 export interface ListIntegrationsResponse {
@@ -192,20 +195,22 @@ export interface UpdateIntegrationRequest {
 
 // Integration Model Types
 export interface IntegrationModelConfigurations {
-	custom_host?: string;
-	custom_headers?: Record<string, string>;
+	custom_host?: string | null;
+	custom_headers?: Record<string, string> | null;
 }
 
 export interface TokenPricing {
-	price: number;
+	price: number | null;
 }
 
 export interface IntegrationModelPricingConfig {
-	type?: "static";
+	type?: string;
 	pay_as_you_go?: {
-		request_token?: TokenPricing;
-		response_token?: TokenPricing;
-	};
+		request_token?: TokenPricing | null;
+		response_token?: TokenPricing | null;
+		cache_read_input_token?: TokenPricing | null;
+		cache_write_input_token?: TokenPricing | null;
+	} | null;
 }
 
 export interface IntegrationModel {
@@ -215,8 +220,9 @@ export interface IntegrationModel {
 	is_custom?: boolean | null;
 	is_finetune?: boolean | null;
 	base_model_slug?: string | null;
-	configurations?: IntegrationModelConfigurations;
-	pricing_config?: IntegrationModelPricingConfig;
+	configurations?: IntegrationModelConfigurations | null;
+	pricing_config?: IntegrationModelPricingConfig | null;
+	pricing_adjustments?: PricingAdjustments | null;
 	// Legacy response aliases retained for older Portkey deployments.
 	id?: string;
 	model_id?: string;
@@ -241,13 +247,14 @@ export interface UpdateIntegrationModelsRequest {
 	allow_all_models?: boolean;
 	models: Array<{
 		slug: string;
-		model_name?: string;
+		model_name?: string | null;
 		enabled: boolean;
-		is_custom?: boolean;
-		is_finetune?: boolean;
-		base_model_slug?: string;
-		configurations?: IntegrationModelConfigurations;
-		pricing_config?: IntegrationModelPricingConfig;
+		is_custom?: boolean | null;
+		is_finetune?: boolean | null;
+		base_model_slug?: string | null;
+		configurations?: IntegrationModelConfigurations | null;
+		pricing_config?: IntegrationModelPricingConfig | null;
+		pricing_adjustments?: PricingAdjustments | null;
 	}>;
 }
 
@@ -315,6 +322,17 @@ export interface ModelPricingConfig {
 	[key: string]: unknown;
 }
 
+/**
+ * A model flag as a boolean. Portkey can return 0, 1 or a string, which the
+ * write doesn't take. An unrecognised string is left as it is.
+ */
+function readFlag(value: boolean | number | string | null): boolean | null {
+	if (typeof value === "number") return value === 1;
+	if (value === "true" || value === "1") return true;
+	if (value === "false" || value === "0" || value === "") return false;
+	return value as boolean | null;
+}
+
 export class IntegrationsService extends BaseService {
 	// Get current public catalog pricing (USD cents per token/unit).
 	async getModelPricing(
@@ -374,8 +392,10 @@ export class IntegrationsService extends BaseService {
 		slug: string,
 		params?: ListIntegrationModelsParams,
 	): Promise<ListIntegrationModelsResponse> {
-		type ApiModel = Omit<IntegrationModel, "is_custom"> & {
-			is_custom?: boolean | 0 | 1 | null;
+		type ApiFlag = boolean | number | string | null;
+		type ApiModel = Omit<IntegrationModel, "is_custom" | "is_finetune"> & {
+			is_custom?: ApiFlag;
+			is_finetune?: ApiFlag;
 		};
 		const response = await this.get<
 			Omit<ListIntegrationModelsResponse, "data"> & {
@@ -387,14 +407,13 @@ export class IntegrationsService extends BaseService {
 			page_size: params?.page_size,
 		});
 		const data = (response.data ?? response.models ?? []).map(
-			({ is_custom, ...model }) =>
-				is_custom === undefined
-					? model
-					: {
-							...model,
-							is_custom:
-								typeof is_custom === "number" ? is_custom === 1 : is_custom,
-						},
+			({ is_custom, is_finetune, ...model }) => ({
+				...model,
+				...(is_custom === undefined ? {} : { is_custom: readFlag(is_custom) }),
+				...(is_finetune === undefined
+					? {}
+					: { is_finetune: readFlag(is_finetune) }),
+			}),
 		);
 		return {
 			object: response.object ?? "list",

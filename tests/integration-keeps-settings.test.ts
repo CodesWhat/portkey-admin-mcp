@@ -1,0 +1,1033 @@
+/**
+ * What an integration read shows must be writable without losing anything:
+ * model pricing, workspace limits, tags and pricing adjustments. Drives a real
+ * createMcpServer through an in-memory client, so the input schemas run the way
+ * they do for a caller.
+ */
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { createMcpServer } from "../src/lib/mcp-server.js";
+
+const ORIGINAL_ENV = { ...process.env };
+
+const MARKER = "[REDACTED]";
+
+type Json = Record<string, unknown>;
+type Call = { method: string; path: string; query: Json; body?: Json };
+
+let originalFetch: typeof globalThis.fetch;
+let calls: Call[];
+let storedModels: Json[];
+let storedWorkspaces: Json[];
+let storedIntegration: Json;
+let workspacePages: ((page: number) => Json) | undefined;
+let readFailure: boolean;
+
+beforeEach(() => {
+	process.env.PORTKEY_API_KEY = "test-key-integration-keeps-settings";
+	delete process.env.PORTKEY_TOOL_DOMAINS;
+	originalFetch = globalThis.fetch;
+	calls = [];
+	storedModels = [];
+	storedWorkspaces = [];
+	storedIntegration = {};
+	workspacePages = undefined;
+	readFailure = false;
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const method = init?.method ?? "GET";
+		const url = new URL(String(input));
+		const body =
+			init?.body === undefined
+				? undefined
+				: (JSON.parse(String(init.body)) as Json);
+		const query = Object.fromEntries(url.searchParams);
+		calls.push({ method, path: url.pathname, query, body });
+		if (method !== "GET") {
+			return Response.json({ id: "i-1", slug: "i", success: true });
+		}
+		if (readFailure) {
+			return Response.json(
+				{ error: { message: "not allowed to read" } },
+				{ status: 403 },
+			);
+		}
+		if (url.pathname.endsWith("/models")) {
+			return Response.json({
+				total: storedModels.length,
+				models: storedModels,
+			});
+		}
+		if (url.pathname.endsWith("/workspaces")) {
+			const page = Number(query.current_page ?? 0);
+			if (workspacePages) return Response.json(workspacePages(page));
+			const size = Number(query.page_size ?? 100);
+			return Response.json({
+				total: storedWorkspaces.length,
+				workspaces: storedWorkspaces.slice(page * size, (page + 1) * size),
+			});
+		}
+		return Response.json(storedIntegration);
+	}) as typeof globalThis.fetch;
+});
+
+afterEach(() => {
+	globalThis.fetch = originalFetch;
+	process.env = { ...ORIGINAL_ENV };
+});
+
+async function callTool(
+	name: string,
+	args: Json,
+): Promise<{ isError: boolean; text: string; data: Json }> {
+	const { server } = createMcpServer({ toolDomains: ["integrations"] });
+	const client = new Client({
+		name: "integration-keeps-test",
+		version: "1.0.0",
+	});
+	const [clientTransport, serverTransport] =
+		InMemoryTransport.createLinkedPair();
+	try {
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		const result = (await client.callTool({ name, arguments: args })) as {
+			isError?: boolean;
+			structuredContent?: { data?: Json };
+		};
+		return {
+			isError: result.isError === true,
+			text: JSON.stringify(result),
+			data: result.structuredContent?.data ?? {},
+		};
+	} finally {
+		await Promise.allSettled([client.close(), server.close()]);
+	}
+}
+
+async function ok(name: string, args: Json): Promise<Json> {
+	const result = await callTool(name, args);
+	assert.equal(result.isError, false, result.text);
+	return result.data;
+}
+
+async function refused(
+	name: string,
+	args: Json,
+	message: RegExp,
+): Promise<void> {
+	const result = await callTool(name, args);
+	assert.equal(result.isError, true, result.text);
+	assert.match(result.text, message);
+}
+
+function writes(): Call[] {
+	return calls.filter((call) => call.method !== "GET");
+}
+
+function reads(): Call[] {
+	return calls.filter((call) => call.method === "GET");
+}
+
+function sentBody(): Json {
+	const [write, ...more] = writes();
+	assert.ok(write?.body, "expected a write");
+	assert.equal(more.length, 0, "expected exactly one write");
+	return write.body;
+}
+
+const PRICES = {
+	request_token: { price: 0.001 },
+	response_token: { price: 0.002 },
+	cache_read_input_token: { price: 0.0001 },
+	cache_write_input_token: { price: 0.0002 },
+};
+
+const ADJUSTMENTS = {
+	multiplier: {
+		default: 0.8,
+		cache_read_input_token: 0.9,
+		image: { default: 1 },
+		additional_units: { web_search: 0.7 },
+	},
+};
+
+function customModel(): Json {
+	return {
+		id: "model-uuid-1",
+		slug: "my-model",
+		name: "My Model",
+		enabled: true,
+		is_custom: true,
+		is_finetune: false,
+		base_model_slug: "gpt-4o",
+		configurations: {
+			custom_host: "https://model.example.com/v1",
+			a_future_setting: "kept",
+		},
+		pricing_config: {
+			type: "static",
+			pay_as_you_go: { ...PRICES, request_audio_token: { price: 0.003 } },
+			a_future_pricing_key: { nested: 1 },
+		},
+		pricing_adjustments: ADJUSTMENTS,
+		created_at: "2026-01-01T00:00:00Z",
+		last_updated_at: "2026-01-02T00:00:00Z",
+	};
+}
+
+/** Every nullable setting stored as null. */
+function nullModel(): Json {
+	return {
+		slug: "catalog-model",
+		name: "Catalog Model",
+		enabled: false,
+		is_custom: null,
+		is_finetune: null,
+		base_model_slug: null,
+		configurations: null,
+		pricing_config: null,
+		pricing_adjustments: null,
+	};
+}
+
+/** A pricing type other than static, with nulls inside it. */
+function otherPricingModel(): Json {
+	return {
+		slug: "other-model",
+		name: "Other",
+		enabled: true,
+		configurations: { custom_host: null, custom_headers: null },
+		pricing_config: {
+			type: "calculated",
+			pay_as_you_go: {
+				request_token: null,
+				response_token: { price: null },
+			},
+		},
+	};
+}
+
+function written(model: Json): Json {
+	const {
+		id: _id,
+		name,
+		created_at: _created,
+		last_updated_at: _updated,
+		...rest
+	} = model;
+	return { ...rest, model_name: name };
+}
+
+describe("integration models keep their pricing", () => {
+	it("shows pricing_adjustments and prices unmasked", async () => {
+		storedModels = [customModel()];
+		const [shown] = (await ok("list_integration_models", { slug: "i" }))
+			.models as Json[];
+
+		assert.deepEqual(shown?.pricing_adjustments, ADJUSTMENTS);
+		assert.deepEqual(shown?.pricing_config, customModel().pricing_config);
+	});
+
+	it("writes back everything a read shows", async () => {
+		storedModels = [customModel(), nullModel(), otherPricingModel()];
+		const shown = (await ok("list_integration_models", { slug: "i" }))
+			.models as Json[];
+		calls = [];
+
+		await ok("update_integration_models", { slug: "i", models: shown });
+
+		assert.deepEqual(sentBody(), {
+			models: [
+				written(customModel()),
+				written(nullModel()),
+				written(otherPricingModel()),
+			],
+		});
+		assert.equal(reads().length, 0);
+	});
+
+	const FLAGS: Array<[unknown, boolean]> = [
+		[1, true],
+		[0, false],
+		["true", true],
+		["false", false],
+		["1", true],
+		["0", false],
+		["", false],
+	];
+
+	for (const field of ["is_custom", "is_finetune"]) {
+		it(`reads ${field} as a boolean, so it can be written back`, async () => {
+			storedModels = FLAGS.map(([stored], index) => ({
+				slug: `m-${index}`,
+				enabled: true,
+				[field]: stored,
+			}));
+			const shown = (await ok("list_integration_models", { slug: "i" }))
+				.models as Json[];
+			assert.deepEqual(
+				shown.map((model) => model[field]),
+				FLAGS.map(([, expected]) => expected),
+			);
+			calls = [];
+
+			await ok("update_integration_models", { slug: "i", models: shown });
+			assert.equal(writes().length, 1);
+		});
+	}
+
+	it("keeps model_name over name and sends unknown keys as given", async () => {
+		await ok("update_integration_models", {
+			slug: "i",
+			models: [
+				{
+					slug: "m",
+					enabled: true,
+					name: "Read name",
+					model_name: "New name",
+					a_future_field: { x: 1 },
+				},
+			],
+		});
+
+		assert.deepEqual(sentBody(), {
+			models: [
+				{
+					slug: "m",
+					enabled: true,
+					model_name: "New name",
+					a_future_field: { x: 1 },
+				},
+			],
+		});
+	});
+
+	it("masks model headers on read and refuses to write the mask back", async () => {
+		storedModels = [
+			{
+				slug: "m",
+				name: "M",
+				enabled: true,
+				configurations: { custom_headers: { "x-model-key": "real-secret" } },
+				pricing_config: { type: "static", pay_as_you_go: PRICES },
+			},
+		];
+		const listed = await callTool("list_integration_models", { slug: "i" });
+		assert.equal(listed.text.includes("real-secret"), false);
+		calls = [];
+
+		await refused(
+			"update_integration_models",
+			{ slug: "i", models: listed.data.models },
+			/Refusing to send \[REDACTED\] at models\[0\]\.configurations/,
+		);
+		assert.equal(calls.length, 0);
+	});
+
+	it("refuses the mask inside a key it doesn't list", async () => {
+		await refused(
+			"update_integration_models",
+			{
+				slug: "i",
+				models: [{ slug: "m", enabled: true, a_future_field: MARKER }],
+			},
+			/Refusing to send/,
+		);
+		assert.equal(calls.length, 0);
+	});
+
+	it("refuses an unknown pricing adjustment on a model", async () => {
+		await refused(
+			"update_integration_models",
+			{
+				slug: "i",
+				models: [
+					{
+						slug: "m",
+						enabled: true,
+						pricing_adjustments: { multiplier: { bogus: 1 } },
+					},
+				],
+			},
+			/bogus/,
+		);
+		assert.equal(calls.length, 0);
+	});
+});
+
+const WEEKLY_TOKENS = {
+	type: "tokens",
+	credit_limit: 500,
+	alert_threshold: 80,
+	periodic_reset: "weekly",
+	next_usage_reset_at: "2026-05-01T00:00:00Z",
+};
+
+/** Read back with a key this server doesn't list. */
+const EXTENDED_WEEKLY = { ...WEEKLY_TOKENS, a_future_limit_key: "kept" };
+const EXTENDED_HOURLY = {
+	type: "tokens",
+	unit: "rph",
+	value: 9,
+	a_future_limit_key: "kept",
+};
+
+const HOURLY_TOKENS = { type: "tokens", unit: "rph", value: 9 };
+const PER_MINUTE = { type: "requests", unit: "rpm", value: 9 };
+
+function workspace(id: string, over: Json = {}): Json {
+	return {
+		id,
+		workspace_id: id,
+		workspace_name: `Name of ${id}`,
+		enabled: true,
+		usage_limits: [WEEKLY_TOKENS],
+		rate_limits: [PER_MINUTE],
+		created_at: "2026-01-01T00:00:00Z",
+		last_updated_at: "2026-01-02T00:00:00Z",
+		...over,
+	};
+}
+
+function update(workspaces: Json[], over: Json = {}): Json {
+	return { slug: "i", workspaces, ...over };
+}
+
+describe("integration workspaces keep their limits", () => {
+	it("writes back everything a read shows", async () => {
+		storedWorkspaces = [
+			workspace("ws-1", { rate_limits: [PER_MINUTE, HOURLY_TOKENS] }),
+			workspace("ws-2", { usage_limits: null, rate_limits: null }),
+			workspace("ws-3", {
+				usage_limits: [
+					{
+						type: "cost",
+						credit_limit: null,
+						alert_threshold: null,
+						periodic_reset: null,
+						periodic_reset_days: 30,
+					},
+				],
+				rate_limits: [],
+			}),
+		];
+		const shown = (await ok("list_integration_workspaces", { slug: "i" }))
+			.workspaces as Json[];
+		calls = [];
+
+		await ok("update_integration_workspaces", update(shown));
+
+		assert.deepEqual(sentBody(), {
+			workspaces: storedWorkspaces.map((ws) => ({
+				id: ws.id,
+				enabled: true,
+				usage_limits: ws.usage_limits,
+				rate_limits: ws.rate_limits,
+			})),
+		});
+		assert.equal(reads().length, 0, "arrays need no read");
+	});
+
+	it("sends the documented fields and takes workspace_id for id", async () => {
+		await ok(
+			"update_integration_workspaces",
+			update([
+				{
+					workspace_id: "ws-1",
+					enabled: true,
+					usage_limits: [WEEKLY_TOKENS],
+					rate_limits: [HOURLY_TOKENS],
+					reset_usage: true,
+					create_default_provider: false,
+					default_provider_slug: "p",
+				},
+			]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				{
+					id: "ws-1",
+					enabled: true,
+					usage_limits: [WEEKLY_TOKENS],
+					rate_limits: [HOURLY_TOKENS],
+					reset_usage: true,
+					create_default_provider: false,
+					default_provider_slug: "p",
+				},
+			],
+		});
+		assert.equal(reads().length, 0);
+	});
+
+	const REFUSED: Array<[string, Json, RegExp]> = [
+		["no id", { enabled: true }, /id or workspace_id is required/],
+		[
+			"two different ids",
+			{ id: "ws-1", workspace_id: "ws-2", enabled: true },
+			/id and workspace_id differ/,
+		],
+		[
+			"an unknown key",
+			{ id: "ws-1", enabled: true, credit_limits: 5 },
+			/Unrecognized workspace field: credit_limits/,
+		],
+		[
+			"usage_limits with credit_limit",
+			{ id: "ws-1", enabled: true, usage_limits: [], credit_limit: 5 },
+			/either usage_limits or credit_limit/,
+		],
+		[
+			"usage_limits with alert_threshold",
+			{ id: "ws-1", enabled: true, usage_limits: null, alert_threshold: 5 },
+			/either usage_limits or credit_limit/,
+		],
+		[
+			"rate_limits with rate_limit_rpm",
+			{ id: "ws-1", enabled: true, rate_limits: [], rate_limit_rpm: 5 },
+			/either rate_limits or rate_limit_rpm/,
+		],
+	];
+
+	for (const [label, entry, message] of REFUSED) {
+		it(`refuses ${label}`, async () => {
+			await refused("update_integration_workspaces", update([entry]), message);
+			assert.equal(calls.length, 0);
+		});
+	}
+
+	it("changes only the flat values passed", async () => {
+		storedWorkspaces = [
+			workspace("ws-1", { rate_limits: [PER_MINUTE, HOURLY_TOKENS] }),
+			workspace("ws-2"),
+			workspace("ws-3", {
+				usage_limits: [
+					{
+						type: "tokens",
+						credit_limit: 500,
+						periodic_reset: null,
+						periodic_reset_days: 30,
+					},
+				],
+			}),
+		];
+
+		await ok(
+			"update_integration_workspaces",
+			update([
+				{ id: "ws-1", enabled: true, credit_limit: 600, rate_limit_rpm: 5 },
+				{ workspace_id: "ws-2", enabled: true, alert_threshold: 90 },
+				{ id: "ws-3", enabled: true, credit_limit: 700 },
+			]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				{
+					id: "ws-1",
+					enabled: true,
+					usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+					rate_limits: [{ ...PER_MINUTE, value: 5 }, HOURLY_TOKENS],
+				},
+				{
+					id: "ws-2",
+					enabled: true,
+					usage_limits: [{ ...WEEKLY_TOKENS, alert_threshold: 90 }],
+					rate_limits: [PER_MINUTE],
+				},
+				{
+					id: "ws-3",
+					enabled: true,
+					usage_limits: [
+						{ type: "tokens", credit_limit: 700, periodic_reset_days: 30 },
+					],
+					rate_limits: [PER_MINUTE],
+				},
+			],
+		});
+		assert.equal(reads().length, 1, "one read for the whole call");
+	});
+
+	it("sends the stored usage limits back with rate_limit_rpm", async () => {
+		const usage = [EXTENDED_WEEKLY, { type: "cost", credit_limit: 9 }];
+		storedWorkspaces = [workspace("ws-1", { usage_limits: usage })];
+
+		await ok(
+			"update_integration_workspaces",
+			update([{ id: "ws-1", enabled: true, rate_limit_rpm: 5 }]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				{
+					id: "ws-1",
+					enabled: true,
+					usage_limits: usage,
+					rate_limits: [{ ...PER_MINUTE, value: 5 }],
+				},
+			],
+		});
+	});
+
+	for (const flat of [{ credit_limit: 600 }, { alert_threshold: 90 }]) {
+		it(`sends the stored rate limits back with ${Object.keys(flat)}`, async () => {
+			const rates = [PER_MINUTE, EXTENDED_HOURLY];
+			storedWorkspaces = [workspace("ws-1", { rate_limits: rates })];
+
+			await ok(
+				"update_integration_workspaces",
+				update([{ id: "ws-1", enabled: true, ...flat }]),
+			);
+
+			assert.deepEqual(sentBody(), {
+				workspaces: [
+					{
+						id: "ws-1",
+						enabled: true,
+						usage_limits: [{ ...WEEKLY_TOKENS, ...flat }],
+						rate_limits: rates,
+					},
+				],
+			});
+		});
+	}
+
+	it("prefers the array the caller sent over the stored one", async () => {
+		storedWorkspaces = [workspace("ws-1"), workspace("ws-2")];
+
+		await ok(
+			"update_integration_workspaces",
+			update([
+				{ id: "ws-1", enabled: true, rate_limit_rpm: 5, usage_limits: [] },
+				{ id: "ws-2", enabled: true, credit_limit: 600, rate_limits: null },
+			]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				{
+					id: "ws-1",
+					enabled: true,
+					usage_limits: [],
+					rate_limits: [{ ...PER_MINUTE, value: 5 }],
+				},
+				{
+					id: "ws-2",
+					enabled: true,
+					usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+					rate_limits: null,
+				},
+			],
+		});
+	});
+
+	it("leaves out a kind with nothing stored", async () => {
+		storedWorkspaces = [
+			workspace("ws-1", { usage_limits: null }),
+			workspace("ws-2", { rate_limits: [] }),
+		];
+
+		await ok(
+			"update_integration_workspaces",
+			update([
+				{ id: "ws-1", enabled: true, rate_limit_rpm: 5 },
+				{ id: "ws-2", enabled: true, credit_limit: 600 },
+			]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				{
+					id: "ws-1",
+					enabled: true,
+					rate_limits: [{ ...PER_MINUTE, value: 5 }],
+				},
+				{
+					id: "ws-2",
+					enabled: true,
+					usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+				},
+			],
+		});
+	});
+
+	it("keeps the create defaults when nothing is stored", async () => {
+		storedWorkspaces = [
+			workspace("ws-1", { usage_limits: null, rate_limits: [] }),
+		];
+
+		await ok(
+			"update_integration_workspaces",
+			update([
+				{ id: "ws-1", enabled: true, credit_limit: 5, rate_limit_rpm: 2 },
+				{ id: "ws-new", enabled: true, credit_limit: 6, rate_limit_rpm: 3 },
+			]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				["ws-1", 5, 2],
+				["ws-new", 6, 3],
+			].map(([id, credit, rpm]) => ({
+				id,
+				enabled: true,
+				usage_limits: [
+					{ type: "cost", periodic_reset: "monthly", credit_limit: credit },
+				],
+				rate_limits: [{ type: "requests", unit: "rpm", value: rpm }],
+			})),
+		});
+	});
+
+	const AMBIGUOUS: Array<[string, Json, Json, RegExp]> = [
+		[
+			"credit_limit over two usage limits",
+			{
+				usage_limits: [WEEKLY_TOKENS, { type: "cost", credit_limit: 9 }],
+			},
+			{ credit_limit: 5 },
+			/2 stored usage limits.*usage_limits/,
+		],
+		[
+			"rate_limit_rpm over an hourly token limit",
+			{ rate_limits: [HOURLY_TOKENS] },
+			{ rate_limit_rpm: 5 },
+			/requests per minute.*rate_limits/,
+		],
+		[
+			"rate_limit_rpm over two per-minute limits",
+			{ rate_limits: [PER_MINUTE, PER_MINUTE] },
+			{ rate_limit_rpm: 5 },
+			/requests per minute.*rate_limits/,
+		],
+	];
+
+	for (const [label, stored, flat, message] of AMBIGUOUS) {
+		it(`refuses ${label}`, async () => {
+			storedWorkspaces = [workspace("ws-1", stored)];
+			await refused(
+				"update_integration_workspaces",
+				update([{ id: "ws-1", enabled: true, ...flat }]),
+				message,
+			);
+			assert.equal(writes().length, 0);
+		});
+	}
+
+	for (const flat of [{ credit_limit: 5 }, { rate_limit_rpm: 5 }]) {
+		it(`writes nothing when the read for ${Object.keys(flat)} fails`, async () => {
+			readFailure = true;
+			await refused(
+				"update_integration_workspaces",
+				update([{ id: "ws-1", enabled: true, ...flat }]),
+				/not allowed to read/,
+			);
+			assert.equal(writes().length, 0);
+		});
+	}
+
+	it("pages until it finds the workspace", async () => {
+		storedWorkspaces = Array.from({ length: 250 }, (_, index) =>
+			workspace(`ws-${index}`),
+		);
+
+		await ok(
+			"update_integration_workspaces",
+			update([{ id: "ws-149", enabled: true, credit_limit: 600 }]),
+		);
+
+		assert.deepEqual(
+			reads().map((call) => [call.query.current_page, call.query.page_size]),
+			[
+				["0", "100"],
+				["1", "100"],
+			],
+		);
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				{
+					id: "ws-149",
+					enabled: true,
+					usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+					rate_limits: [PER_MINUTE],
+				},
+			],
+		});
+	});
+
+	const UNREADABLE: Array<[string, (page: number) => Json, number]> = [
+		[
+			"the list never ends",
+			(page) => ({
+				total: 1_000_000,
+				workspaces: [workspace(`other-${page}`)],
+			}),
+			100,
+		],
+		[
+			"a page repeats",
+			() => ({ total: 500, workspaces: [workspace("other")] }),
+			2,
+		],
+		[
+			"a page is empty before the total",
+			(page) => ({
+				total: 500,
+				workspaces: page === 0 ? [workspace("other")] : [],
+			}),
+			2,
+		],
+	];
+
+	for (const [label, pages, expectedReads] of UNREADABLE) {
+		it(`writes nothing when ${label}`, async () => {
+			workspacePages = pages;
+			await refused(
+				"update_integration_workspaces",
+				update([{ id: "ws-1", enabled: true, credit_limit: 5 }]),
+				/Could not read every workspace/,
+			);
+			assert.equal(reads().length, expectedReads);
+			assert.equal(writes().length, 0);
+		});
+	}
+});
+
+describe("global workspace access keeps its limits", () => {
+	const GLOBAL = { global_workspace_access_enabled: true };
+
+	function integrationWith(settings: Json | null): Json {
+		return { slug: "i", global_workspace_access_settings: settings };
+	}
+
+	it("writes back the arrays get_integration shows", async () => {
+		storedIntegration = integrationWith({
+			enabled: true,
+			usage_limits: [WEEKLY_TOKENS],
+			rate_limits: [HOURLY_TOKENS],
+		});
+		const settings = (await ok("get_integration", { slug: "i" }))
+			.global_workspace_access_settings as Json;
+		calls = [];
+
+		await ok(
+			"update_integration_workspaces",
+			update([], {
+				...GLOBAL,
+				global_usage_limits: settings.usage_limits,
+				global_rate_limits: settings.rate_limits,
+			}),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [],
+			global_workspace_access: {
+				enabled: true,
+				usage_limits: [WEEKLY_TOKENS],
+				rate_limits: [HOURLY_TOKENS],
+			},
+		});
+		assert.equal(reads().length, 0);
+	});
+
+	it("changes only the flat global values passed", async () => {
+		storedIntegration = integrationWith({
+			enabled: true,
+			usage_limits: [WEEKLY_TOKENS],
+			rate_limits: [PER_MINUTE],
+		});
+
+		await ok(
+			"update_integration_workspaces",
+			update([], {
+				...GLOBAL,
+				global_credit_limit: 600,
+				global_rate_limit_rpm: 5,
+			}),
+		);
+
+		assert.deepEqual(sentBody().global_workspace_access, {
+			enabled: true,
+			usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+			rate_limits: [{ ...PER_MINUTE, value: 5 }],
+		});
+		assert.equal(reads().length, 1);
+	});
+
+	const ONE_KIND: Array<[string, Json, Json]> = [
+		[
+			"global_rate_limit_rpm",
+			{ global_rate_limit_rpm: 5 },
+			{
+				usage_limits: [EXTENDED_WEEKLY],
+				rate_limits: [{ ...PER_MINUTE, value: 5 }],
+			},
+		],
+		[
+			"global_credit_limit",
+			{ global_credit_limit: 600 },
+			{
+				usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+				rate_limits: [PER_MINUTE],
+			},
+		],
+		[
+			"global_rate_limit_rpm and its own global_usage_limits",
+			{ global_rate_limit_rpm: 5, global_usage_limits: [] },
+			{ usage_limits: [], rate_limits: [{ ...PER_MINUTE, value: 5 }] },
+		],
+		[
+			"global_credit_limit and its own global_rate_limits",
+			{ global_credit_limit: 600, global_rate_limits: null },
+			{
+				usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+				rate_limits: null,
+			},
+		],
+	];
+
+	for (const [label, args, expected] of ONE_KIND) {
+		it(`keeps the other global limits with ${label}`, async () => {
+			storedIntegration = integrationWith({
+				enabled: true,
+				usage_limits: [
+					label === "global_rate_limit_rpm" ? EXTENDED_WEEKLY : WEEKLY_TOKENS,
+				],
+				rate_limits: [PER_MINUTE],
+			});
+
+			await ok(
+				"update_integration_workspaces",
+				update([], { ...GLOBAL, ...args }),
+			);
+
+			assert.deepEqual(sentBody().global_workspace_access, {
+				enabled: true,
+				...expected,
+			});
+		});
+	}
+
+	it("leaves out a global kind with nothing stored", async () => {
+		storedIntegration = integrationWith({
+			usage_limits: null,
+			rate_limits: [PER_MINUTE],
+		});
+
+		await ok(
+			"update_integration_workspaces",
+			update([], { ...GLOBAL, global_rate_limit_rpm: 5 }),
+		);
+
+		assert.deepEqual(sentBody().global_workspace_access, {
+			enabled: true,
+			rate_limits: [{ ...PER_MINUTE, value: 5 }],
+		});
+	});
+
+	it("sends what it did before when nothing is stored", async () => {
+		storedIntegration = integrationWith(null);
+
+		await ok(
+			"update_integration_workspaces",
+			update([], {
+				...GLOBAL,
+				global_alert_threshold: 50,
+				global_rate_limit_rpm: 5,
+			}),
+		);
+
+		assert.deepEqual(sentBody().global_workspace_access, {
+			enabled: true,
+			usage_limits: [{ type: "cost", alert_threshold: 50 }],
+			rate_limits: [{ type: "requests", unit: "rpm", value: 5 }],
+		});
+	});
+
+	it("refuses a flat global value over several stored limits", async () => {
+		storedIntegration = integrationWith({
+			usage_limits: [WEEKLY_TOKENS, { type: "cost", credit_limit: 9 }],
+		});
+		await refused(
+			"update_integration_workspaces",
+			update([], { ...GLOBAL, global_credit_limit: 5 }),
+			/2 stored usage limits.*global_usage_limits/,
+		);
+		assert.equal(writes().length, 0);
+	});
+
+	it("writes nothing when the integration can't be read", async () => {
+		readFailure = true;
+		await refused(
+			"update_integration_workspaces",
+			update([], { ...GLOBAL, global_credit_limit: 5 }),
+			/not allowed to read/,
+		);
+		assert.equal(writes().length, 0);
+	});
+
+	const REFUSED: Array<[string, Json, RegExp]> = [
+		[
+			"global_usage_limits with global_credit_limit",
+			{ ...GLOBAL, global_usage_limits: [], global_credit_limit: 5 },
+			/either global_usage_limits or global_credit_limit/,
+		],
+		[
+			"global_rate_limits with global_rate_limit_rpm",
+			{ ...GLOBAL, global_rate_limits: [], global_rate_limit_rpm: 5 },
+			/either global_rate_limits or global_rate_limit_rpm/,
+		],
+		[
+			"a global array without global_workspace_access_enabled",
+			{ global_usage_limits: [] },
+			/global_workspace_access_enabled is required/,
+		],
+	];
+
+	for (const [label, args, message] of REFUSED) {
+		it(`refuses ${label}`, async () => {
+			await refused("update_integration_workspaces", update([], args), message);
+			assert.equal(calls.length, 0);
+		});
+	}
+});
+
+describe("integration tags", () => {
+	it("are shown by get_integration and write back whole", async () => {
+		const tags = { env: "prod", team: "core" };
+		storedIntegration = { slug: "i", tags };
+		const shown = (await ok("get_integration", { slug: "i" })).tags;
+		assert.deepEqual(shown, tags);
+		calls = [];
+
+		await ok("update_integration", { slug: "i", tags: shown });
+
+		assert.deepEqual(sentBody(), { tags });
+	});
+});
+
+describe("integration pricing adjustments", () => {
+	const UNKNOWN: Array<[string, Json]> = [
+		["beside multiplier", { multiplier: {}, bogus_key: 1 }],
+		["in multiplier", { multiplier: { default: 1, bogus_key: 1 } }],
+		["in image", { multiplier: { image: { default: 1, bogus_key: 2 } } }],
+	];
+	const TOOLS: Array<[string, Json]> = [
+		["create_integration", { name: "n", ai_provider_id: "openai" }],
+		["update_integration", { slug: "i" }],
+	];
+
+	for (const [tool, args] of TOOLS) {
+		for (const [where, pricing_adjustments] of UNKNOWN) {
+			it(`${tool} refuses an unknown key ${where}`, async () => {
+				await refused(tool, { ...args, pricing_adjustments }, /bogus_key/);
+				assert.equal(calls.length, 0);
+			});
+		}
+
+		it(`${tool} sends every listed multiplier`, async () => {
+			await ok(tool, { ...args, pricing_adjustments: ADJUSTMENTS });
+			assert.deepEqual(sentBody().pricing_adjustments, ADJUSTMENTS);
+		});
+	}
+});
