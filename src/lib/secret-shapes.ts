@@ -61,28 +61,55 @@ const OUTPUT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
 	["response", "text", "format", "schema"],
 ];
 
+/** The object in `root` that holds the last step of `path`, if there is one. */
+function holderOf(
+	root: unknown,
+	path: Path,
+): Record<string, unknown> | undefined {
+	let node = root;
+	for (const step of path.slice(0, -1)) {
+		if (!node || typeof node !== "object" || !Object.hasOwn(node, step)) return;
+		node = (node as Record<string | number, unknown>)[step];
+	}
+	return isObject(node) ? node : undefined;
+}
+
 /**
- * `value` without what sits at `path`, which goes into `taken`. Only the objects
- * and lists on the way are copied, so `value` is left as it was.
+ * `value` without what sits at each of `paths`, which goes into `taken`. Only the
+ * objects and lists on the way are copied, so `value` is left as it was, and each
+ * is copied once however many paths cross it.
  */
-function takePath(
+function takePaths(
 	value: unknown,
-	[key = "", ...rest]: Path,
+	paths: readonly Path[],
 	taken: unknown[],
 ): unknown {
-	if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) {
-		return value;
+	type Node = Record<string | number, unknown>;
+	const copies = new Set<unknown>();
+	const copyOf = (node: unknown): Node => {
+		if (copies.has(node)) return node as Node;
+		const copy = (
+			Array.isArray(node) ? [...node] : { ...(node as Node) }
+		) as Node;
+		copies.add(copy);
+		return copy;
+	};
+	let result = value;
+	for (const path of paths) {
+		const key = path.at(-1) as string;
+		const holder = holderOf(result, path);
+		if (!holder || !Object.hasOwn(holder, key)) continue;
+		let node = copyOf(result);
+		result = node;
+		for (const step of path.slice(0, -1)) {
+			const next = copyOf(node[step]);
+			node[step] = next;
+			node = next;
+		}
+		taken.push(node[key]);
+		delete node[key];
 	}
-	const copy = (Array.isArray(value) ? [...value] : { ...value }) as Record<
-		string | number,
-		unknown
-	>;
-	if (rest.length > 0) copy[key] = takePath(copy[key], rest, taken);
-	else {
-		taken.push(copy[key]);
-		delete copy[key];
-	}
-	return copy;
+	return result;
 }
 
 /**
@@ -94,10 +121,7 @@ export function splitOutputSchemas(value: unknown): {
 	schemas: unknown;
 } {
 	const taken: unknown[] = [];
-	const settings = OUTPUT_SCHEMA_PATHS.reduce(
-		(rest, path) => takePath(rest, path, taken),
-		value,
-	);
+	const settings = takePaths(value, OUTPUT_SCHEMA_PATHS, taken);
 	return { settings, schemas: schemaSecrets(taken) };
 }
 
@@ -205,19 +229,6 @@ function configSchemaPaths(node: unknown, at: Path = []): Path[] {
 	];
 }
 
-/** The object in `root` that holds the last step of `path`, if there is one. */
-function holderOf(
-	root: unknown,
-	path: Path,
-): Record<string, unknown> | undefined {
-	let node = root;
-	for (const step of path.slice(0, -1)) {
-		if (!node || typeof node !== "object" || !Object.hasOwn(node, step)) return;
-		node = (node as Record<string | number, unknown>)[step];
-	}
-	return isObject(node) ? node : undefined;
-}
-
 /**
  * Puts each of `stored`'s JSON schemas, read as a schema, into its masked copy
  * `shown`. `depth` is how far down the payload the config sits.
@@ -257,13 +268,11 @@ export function redactConfigRecord(record: { config?: unknown }): unknown {
  */
 export function configSecrets(config: unknown): unknown {
 	const schemas: unknown[] = [];
-	let sent = config;
-	for (const path of configSchemaPaths(config)) {
-		// A schema sent as a JSON string stays, for the rules for any string.
-		if (isObject(holderOf(config, path)?.[path.at(-1) as string])) {
-			sent = takePath(sent, path, schemas);
-		}
-	}
+	// A schema sent as a JSON string stays, for the rules for any string.
+	const paths = configSchemaPaths(config).filter((path) =>
+		isObject(holderOf(config, path)?.[path.at(-1) as string]),
+	);
+	const sent = takePaths(config, paths, schemas);
 	return { sent, schemas: schemaSecrets(schemas) };
 }
 
