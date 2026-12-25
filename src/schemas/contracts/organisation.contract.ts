@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { numberInput, optionalNumberInput } from "../../lib/schemas.js";
 
 /*
  * Request and response contracts for the organisation settings and
@@ -658,17 +659,10 @@ export const ListScimGroupMappingsResponseSchema = z.object({
 	page_size: z.number().int(),
 });
 export const ListScimGroupMappingsRequestSchema = z.object({
-	page: z.coerce
-		.number()
-		.int()
-		.min(0)
-		.optional()
-		.describe("Zero-indexed page number"),
-	page_size: z.coerce
-		.number()
-		.int()
-		.min(1)
-		.max(1000)
+	page: optionalNumberInput(z.number().int().min(0).optional()).describe(
+		"Zero-indexed page number",
+	),
+	page_size: numberInput(z.number().int().min(1).max(1000))
 		.optional()
 		.describe("Items per page, 1-1000"),
 	workspace_id: z.string().optional().describe("Filter by workspace"),

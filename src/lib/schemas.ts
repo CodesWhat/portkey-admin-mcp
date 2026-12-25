@@ -5,6 +5,77 @@ import { z } from "zod";
 import type { ToolChoice } from "../services/prompts.types.js";
 import { isInvalidPathSegment } from "./path-segment.js";
 
+// ===== Number Schemas =====
+
+function isBlank(value: unknown): boolean {
+	return value === null || (typeof value === "string" && value.trim() === "");
+}
+
+function describeValue(value: unknown): string {
+	if (value === null) return "null";
+	if (Array.isArray(value)) return "an array";
+	if (typeof value === "object") return "an object";
+	if (typeof value !== "string") return `a ${typeof value}`;
+	return isBlank(value) ? "an empty string" : "a non-numeric string";
+}
+
+/**
+ * A number or a numeric string. Zod's number coercion also turns null, "",
+ * false and [] into 0, and true into 1, so those are refused here, before the
+ * min or positive checks. A missing value is left to the schema.
+ */
+function toNumber(value: unknown, context: z.RefinementCtx): unknown {
+	if (value === undefined || typeof value === "number") return value;
+	if (typeof value === "string" && !isBlank(value)) {
+		const number = Number(value);
+		if (!Number.isNaN(number)) return number;
+	}
+	context.addIssue({
+		code: "custom",
+		message: `expected a number or a numeric string, received ${describeValue(value)}`,
+	});
+	return z.NEVER;
+}
+
+/**
+ * A number argument. Wrap `z.number()` with its checks, and put `.nullable()`
+ * outside when null means something.
+ */
+export function numberInput<T extends z.ZodType>(schema: T) {
+	return z.preprocess(toNumber, schema);
+}
+
+/** A 1-or-0 number that also takes true and false, sent as 1 and 0. */
+export function flagNumberInput() {
+	return z.preprocess(
+		(value, context) =>
+			typeof value === "boolean" ? Number(value) : toNumber(value, context),
+		z.number(),
+	);
+}
+
+/**
+ * `numberInput` for a required field that also takes null. `.nullable()` around
+ * the preprocess would drop the field from `required` in tools/list.
+ */
+export function nullableNumberInput<T extends z.ZodType>(schema: T) {
+	return z.preprocess(
+		(value, context) => (value === null ? null : toNumber(value, context)),
+		schema.nullable(),
+	);
+}
+
+/**
+ * An optional page or filter argument, where clients send null or a blank
+ * string for one they don't want. Both mean not set. `schema` is optional.
+ */
+export function optionalNumberInput<T extends z.ZodType>(schema: T) {
+	return z.preprocess(
+		(value, context) => (isBlank(value) ? undefined : toNumber(value, context)),
+		schema,
+	);
+}
+
 // ===== Prompt-Related Schemas =====
 // Loose: Portkey stores these as free-form objects, so a key this server doesn't
 // list (cache_control, a vendor extension) goes through as given.
@@ -30,15 +101,15 @@ export const PromptFunctionSchema = z.looseObject({
 export const PromptToolSchema = z
 	.looseObject({
 		type: z.string().describe("Tool type, usually 'function'"),
-		function: PromptFunctionSchema.optional().describe(
-			"Required when type is 'function', unless name is set",
-		),
+		function: PromptFunctionSchema.nullable()
+			.optional()
+			.describe("Required when type is 'function', unless name is set"),
 	})
 	// Some stored tools are flat: { type: "function", name, parameters }.
 	.refine(
 		(tool) =>
 			tool.type !== "function" ||
-			tool.function !== undefined ||
+			(tool.function !== undefined && tool.function !== null) ||
 			typeof tool.name === "string",
 		{
 			path: ["function"],
@@ -46,46 +117,30 @@ export const PromptToolSchema = z
 		},
 	);
 
-// Loose: any other model parameter is sent as given. Each field is nullable so
-// a null goes through, where coercion would turn it into 0.
+// Loose: any other model parameter is sent as given. Each field is nullable, so
+// a null goes through as null.
 export const HyperparametersSchema = z.looseObject({
-	max_tokens: z.coerce
-		.number()
-		.positive()
+	max_tokens: numberInput(z.number().positive())
 		.nullable()
 		.optional()
 		.describe("Maximum tokens to generate"),
-	temperature: z.coerce
-		.number()
-		.min(0)
-		.max(2)
+	temperature: numberInput(z.number().min(0).max(2))
 		.nullable()
 		.optional()
 		.describe("Sampling temperature (0-2)"),
-	top_p: z.coerce
-		.number()
-		.min(0)
-		.max(1)
+	top_p: numberInput(z.number().min(0).max(1))
 		.nullable()
 		.optional()
 		.describe("Top-p sampling (0-1)"),
-	top_k: z.coerce
-		.number()
-		.positive()
+	top_k: numberInput(z.number().positive())
 		.nullable()
 		.optional()
 		.describe("Top-k sampling"),
-	presence_penalty: z.coerce
-		.number()
-		.min(-2)
-		.max(2)
+	presence_penalty: numberInput(z.number().min(-2).max(2))
 		.nullable()
 		.optional()
 		.describe("Presence penalty (-2 to 2)"),
-	frequency_penalty: z.coerce
-		.number()
-		.min(-2)
-		.max(2)
+	frequency_penalty: numberInput(z.number().min(-2).max(2))
 		.nullable()
 		.optional()
 		.describe("Frequency penalty (-2 to 2)"),
@@ -94,14 +149,14 @@ export const HyperparametersSchema = z.looseObject({
 		.nullable()
 		.optional()
 		.describe("Stop sequences"),
-	max_completion_tokens: z.coerce
-		.number()
-		.int()
-		.positive()
+	max_completion_tokens: numberInput(z.number().int().positive())
 		.nullable()
 		.optional()
 		.describe("Maximum completion tokens"),
-	seed: z.coerce.number().int().nullable().optional().describe("Sampling seed"),
+	seed: numberInput(z.number().int())
+		.nullable()
+		.optional()
+		.describe("Sampling seed"),
 	response_format: z
 		.record(z.string(), z.unknown())
 		.nullable()

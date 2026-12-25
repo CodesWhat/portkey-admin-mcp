@@ -11,6 +11,7 @@ import {
 	BillingMetadataSchema,
 	CurrentPageSchema,
 	HyperparametersSchema,
+	numberInput,
 	PageSizeSchema,
 	PromptAppIdentifierSchema,
 	PromptEnvironmentIdentifierSchema,
@@ -191,10 +192,9 @@ const PROMPTS_TOOL_SCHEMAS = {
 	},
 	publishPrompt: {
 		prompt_id: z.string().describe("Prompt ID or slug to publish"),
-		version: z.coerce
-			.number()
-			.positive()
-			.describe("Version number to publish as the default"),
+		version: numberInput(z.number().positive()).describe(
+			"Version number to publish as the default",
+		),
 	},
 	listPromptVersions: {
 		prompt_id: z.string().describe("Prompt ID or slug to list versions for"),

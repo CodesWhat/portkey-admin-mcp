@@ -1110,11 +1110,15 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 			}
 			if (
 				SCHEMA_VALUE_KEYWORDS.has(key) ||
+				normalizeKey(key) === "auth" ||
 				isRedactedKey(key) ||
 				!inner ||
 				typeof inner !== "object"
 			) {
-				const masked = redactCredentialsAt({ [key]: inner }, depth);
+				const masked = maskAuthMembers(
+					redactCredentialsAt({ [key]: inner }, depth),
+					depth,
+				);
 				return [key, (masked as Record<string, unknown>)[key]];
 			}
 			return [key, redactSchema(inner, secret, depth + 1)];
@@ -1129,7 +1133,8 @@ function redactSchemaNames(
 ): Record<string, unknown> {
 	return Object.fromEntries(
 		Object.entries(names).map(([name, schema]) => {
-			const named = secret || isRedactedKey(name);
+			const named =
+				secret || isRedactedKey(name) || normalizeKey(name) === "auth";
 			if (isPlainObject(schema)) {
 				return [name, redactSchema(schema, named, depth + 1)];
 			}
@@ -1140,7 +1145,8 @@ function redactSchemaNames(
 				Array.isArray(schema) ||
 				typeof schema === "boolean" ||
 				isUnset(schema);
-			return [name, harmless ? redactCredentialsAt(schema, depth) : REDACTED];
+			if (!harmless) return [name, REDACTED];
+			return [name, maskAuthMembers(redactCredentialsAt(schema, depth), depth)];
 		}),
 	);
 }
@@ -1188,7 +1194,13 @@ export function redactToolDefinition(definition: unknown): unknown {
 	const masked = maskAuthMembers(redactCredentials(definition), 0);
 	if (!isPlainObject(definition) || !isPlainObject(masked)) return masked;
 	// Set after the `auth` walk, so a parameter named auth keeps its schema.
-	for (const key of ["parameters", "input_schema", "inputSchema"]) {
+	for (const key of [
+		"parameters",
+		"input_schema",
+		"inputSchema",
+		"output_schema",
+		"outputSchema",
+	]) {
 		if (Object.hasOwn(definition, key)) {
 			masked[key] = redactSchema(definition[key], false, 1);
 		}

@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	numberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type {
 	AnalyticsGroup,
@@ -78,24 +82,16 @@ const USERS_TOOL_SCHEMAS = {
 			.describe(
 				"End time for the analytics period (ISO8601 format, e.g., '2024-02-01T00:00:00Z')",
 			),
-		total_units_min: z.coerce
-			.number()
-			.positive()
+		total_units_min: numberInput(z.number().positive())
 			.optional()
 			.describe("Minimum number of total tokens to filter by"),
-		total_units_max: z.coerce
-			.number()
-			.positive()
+		total_units_max: numberInput(z.number().positive())
 			.optional()
 			.describe("Maximum number of total tokens to filter by"),
-		cost_min: z.coerce
-			.number()
-			.positive()
+		cost_min: numberInput(z.number().positive())
 			.optional()
 			.describe("Minimum cost in cents to filter by"),
-		cost_max: z.coerce
-			.number()
-			.positive()
+		cost_max: numberInput(z.number().positive())
 			.optional()
 			.describe("Maximum cost in cents to filter by"),
 		status_code: z
