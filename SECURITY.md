@@ -49,7 +49,7 @@ The following describes the current security posture of the HTTP server (`src/li
 
 **Request bounds.** HTTP body parsing follows authentication and defaults to 1 MB. Tool arguments also have a fixed budget of 10,000 array elements and object members across nested input, checked by the MCP SDK before schema validation. These limits address different validation costs; changing `MCP_MAX_REQUEST_SIZE` does not raise the element budget.
 
-**HSTS.** The `Strict-Transport-Security` header is only emitted when `config.tls.enabled` is true — i.e., when the app is serving native HTTPS. When TLS is handled externally (reverse proxy, Vercel, etc.) the header is suppressed to avoid downgrade issues in mixed-mode deployments. There is no HSTS header in plain-HTTP mode.
+**HSTS.** The `Strict-Transport-Security` header is only emitted when `config.tls.enabled` is true, meaning the app is serving native HTTPS. When TLS is handled externally (reverse proxy, Vercel, etc.) the header is suppressed to avoid downgrade issues in mixed-mode deployments. There is no HSTS header in plain-HTTP mode.
 
 **`/auth/info` endpoint.** This endpoint is intentionally unauthenticated for client setup. It returns `mode`, `sessionMode`, `mcpEndpoint`, Clerk config boolean flags (`issuerConfigured`, `jwksConfigured`, `audienceConfigured`), and TLS state.
 
