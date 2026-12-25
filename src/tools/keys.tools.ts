@@ -21,7 +21,7 @@ import type {
 	VirtualKeyRateLimit,
 	VirtualKeyUsageLimits,
 } from "../services/keys.service.js";
-import { jsonResult } from "./utils.js";
+import { jsonResult, withoutNullValues } from "./utils.js";
 
 const virtualKeySecretMappingSchema = z.object({
 	target_field: z
@@ -914,11 +914,35 @@ export function registerKeysTools(
 		"update_api_key",
 		{
 			description:
-				"Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them.",
+				"Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them. Passing any default_* argument also reads the key's defaults, overlays the passed fields and writes them back, so serialize those too.",
 			inputSchema: KEYS_TOOL_SCHEMAS.updateApiKey,
 		},
 		async (params) => {
+			const suppliedDefaults = {
+				...(params.default_config_id !== undefined
+					? { config_id: params.default_config_id }
+					: {}),
+				...(params.default_metadata !== undefined
+					? { metadata: params.default_metadata }
+					: {}),
+				...(params.default_allow_config_override !== undefined
+					? { allow_config_override: params.default_allow_config_override }
+					: {}),
+			};
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would overwrite the stored value.
+			assertNoRedactedMarkers(
+				{ default_metadata: params.default_metadata },
+				"default_metadata is sent whole, so leaving a key out removes it: send the real value, or leave default_metadata out altogether.",
+			);
 			assertResetCadenceExclusive(params);
+			// The usage limit and defaults merges share one read, and a failed read
+			// throws before anything is written.
+			let pendingRead: ReturnType<typeof service.keys.getApiKey> | undefined;
+			const readKey = () => {
+				pendingRead ??= service.keys.getApiKey(params.id);
+				return pendingRead;
+			};
 			const usageLimits = await mergeUsageLimitsUpdate(
 				buildUsageLimitsUpdate({
 					credit_limit: params.credit_limit,
@@ -927,8 +951,15 @@ export function registerKeysTools(
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
 				}),
-				async () => (await service.keys.getApiKey(params.id)).usage_limits,
+				async () => (await readKey()).usage_limits,
 			);
+			const defaults =
+				Object.keys(suppliedDefaults).length > 0
+					? {
+							...withoutNullValues((await readKey()).defaults),
+							...suppliedDefaults,
+						}
+					: undefined;
 			const result = await service.keys.updateApiKey(params.id, {
 				name: params.name,
 				description: params.description,
@@ -941,21 +972,7 @@ export function registerKeysTools(
 				...(params.reset_usage !== undefined
 					? { reset_usage: params.reset_usage }
 					: {}),
-				defaults:
-					params.default_config_id !== undefined ||
-					params.default_metadata !== undefined ||
-					params.default_allow_config_override !== undefined
-						? {
-								config_id: params.default_config_id,
-								metadata: params.default_metadata,
-								...(params.default_allow_config_override !== undefined
-									? {
-											allow_config_override:
-												params.default_allow_config_override,
-										}
-									: {}),
-							}
-						: undefined,
+				defaults,
 				alert_emails: params.alert_emails,
 				expires_at: params.expires_at,
 				...(params.allowed_ips !== undefined

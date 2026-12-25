@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
+	assertNoRedactedMarkers,
+	redactCredentials,
+} from "../lib/credential-redaction.js";
+import {
 	CurrentPageSchema,
 	PageSizeSchema,
 	PathIdSchema,
@@ -15,7 +19,7 @@ import type {
 	WorkspaceUsageLimit,
 	WorkspaceUser,
 } from "../services/workspaces.service.js";
-import { formatFullName, jsonResult } from "./utils.js";
+import { formatFullName, jsonResult, withoutNullValues } from "./utils.js";
 
 const scimWorkspaceMappingBaseShape = {
 	workspace_id: z
@@ -307,22 +311,33 @@ const WORKSPACES_TOOL_SCHEMAS = {
 	},
 } as const;
 
+// Metadata goes out as one object, so there's no way to keep one key of it by
+// leaving that key out.
+const MASKED_DEFAULTS_HINT =
+	"metadata is sent whole, so leaving a key out removes it: send the real value, or leave metadata out altogether.";
+
+// Every stored default, minus the `object` type tag. user_api_key_config is a
+// config slug or UUID, but its name reads as an API key to the redactor, so it
+// is checked as a bare value to survive a read then write back.
 function formatWorkspaceDefaults(
 	defaults: WorkspaceDefaults | null,
-): { is_default?: number; metadata?: Record<string, string> } | null {
+): Record<string, unknown> | null {
 	if (!defaults) {
 		return null;
 	}
 
+	const { object: _object, user_api_key_config, ...rest } = defaults;
 	return {
-		is_default: defaults.is_default,
-		metadata: defaults.metadata,
+		...(redactCredentials(rest) as Record<string, unknown>),
+		...(user_api_key_config === undefined
+			? {}
+			: { user_api_key_config: redactCredentials(user_api_key_config) }),
 	};
 }
 
 interface WorkspaceProjectionFields {
 	is_default?: number;
-	defaults: { is_default?: number; metadata?: Record<string, string> } | null;
+	defaults: Record<string, unknown> | null;
 	usage_limits: WorkspaceUsageLimit[] | null;
 	rate_limits: WorkspaceRateLimit[] | null;
 }
@@ -551,6 +566,7 @@ export function registerWorkspacesTools(
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.createWorkspace,
 		},
 		async (params) => {
+			assertNoRedactedMarkers(params, MASKED_DEFAULTS_HINT);
 			const workspace = await service.workspaces.createWorkspace({
 				name: params.name,
 				slug: params.slug,
@@ -582,10 +598,11 @@ export function registerWorkspacesTools(
 		"update_workspace",
 		{
 			description:
-				"Update a workspace's name, slug, description, default flag, or metadata by id, unlike update_workspace_member which changes role assignments within a workspace. Only provided fields change and updates take effect immediately; changing the slug can break URLs, API key references, and other external links, so confirm no dependencies first.",
+				"Update a workspace's name, slug, description, default flag, metadata, or default guardrails and config by id, unlike update_workspace_member which changes role assignments within a workspace. Only provided fields change (metadata and each guardrail list are replaced whole) and updates take effect immediately; changing the slug can break URLs, API key references, and other external links, so confirm no dependencies first. Changing any default reads the current defaults, overlays the passed fields and writes them back, and Portkey has no conditional writes, so concurrent updates to the same workspace can overwrite each other. Serialize them.",
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.updateWorkspace,
 		},
 		async (params) => {
+			assertNoRedactedMarkers(params, MASKED_DEFAULTS_HINT);
 			const {
 				workspace_id,
 				is_default,
@@ -606,9 +623,22 @@ export function registerWorkspacesTools(
 			if (user_api_key_config !== undefined)
 				defaults.user_api_key_config = user_api_key_config;
 
+			// The PUT replaces the whole `defaults` object, so the passed fields go
+			// on top of what's stored. A failed read throws before anything is
+			// written.
+			const merged =
+				Object.keys(defaults).length > 0
+					? {
+							...withoutNullValues(
+								(await service.workspaces.getWorkspace(workspace_id)).defaults,
+							),
+							...defaults,
+						}
+					: undefined;
+
 			const result = await service.workspaces.updateWorkspace(workspace_id, {
 				...rest,
-				...(Object.keys(defaults).length > 0 ? { defaults } : {}),
+				...(merged ? { defaults: merged } : {}),
 			});
 			return jsonResult({
 				message: "Successfully updated workspace",

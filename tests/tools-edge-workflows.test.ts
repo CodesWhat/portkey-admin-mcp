@@ -393,7 +393,9 @@ function guardrailTools(guardrails: Record<string, unknown> = {}) {
 	const schema = (name: string): z.ZodObject => {
 		const config = configs.get(name);
 		assert.ok(config, `expected ${name} config`);
-		return z.object(config.inputSchema as Record<string, z.ZodType>);
+		// A tool registers either a raw shape or a whole object schema.
+		const input = config.inputSchema as z.ZodObject | Record<string, z.ZodType>;
+		return input instanceof z.ZodObject ? input : z.object(input);
 	};
 	return { configs, schema, tool };
 }

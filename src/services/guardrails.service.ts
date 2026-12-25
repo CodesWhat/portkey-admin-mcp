@@ -17,17 +17,22 @@ export interface GuardrailCheck {
 	parameters?: GuardrailCheckParameters;
 }
 
+interface GuardrailFeedbackValues {
+	value?: number | null;
+	weight?: number | null;
+	metadata?: string | Record<string, unknown> | null;
+}
+
 /** Feedback configuration for guardrail actions */
-export interface GuardrailFeedback {
-	value?: number;
-	weight?: number;
-	metadata?: Record<string, unknown>;
+export interface GuardrailFeedback extends GuardrailFeedbackValues {
+	feedback?: GuardrailFeedbackValues;
 }
 
 /** Actions to take when guardrail checks pass or fail */
 export interface GuardrailAction {
 	deny?: boolean;
 	async?: boolean;
+	sequential?: boolean;
 	on_success?: GuardrailFeedback;
 	on_fail?: GuardrailFeedback;
 	on_fail_action?: string;

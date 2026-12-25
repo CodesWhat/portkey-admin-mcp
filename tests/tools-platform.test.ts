@@ -3995,6 +3995,7 @@ describe("workspaces tools guards", () => {
 	it("update_workspace keeps falsy and single-key defaults", async () => {
 		const updates: unknown[] = [];
 		const callbacks = workspaceCallbacks({
+			getWorkspace: async () => ({ defaults: null }),
 			updateWorkspace: async (id: string, params: unknown) => {
 				updates.push([id, params]);
 				return { success: true };

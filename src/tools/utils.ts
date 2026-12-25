@@ -6,6 +6,18 @@ export function formatFullName(firstName?: string, lastName?: string): string {
 }
 
 /**
+ * The stored defaults a write sends back, without the ones stored as null. A
+ * null default is unset, and Portkey could reject it sent back.
+ */
+export function withoutNullValues(
+	stored: object | null | undefined,
+): Record<string, unknown> {
+	return Object.fromEntries(
+		Object.entries(stored ?? {}).filter(([, value]) => value !== null),
+	);
+}
+
+/**
  * Build a standard single-text-block CallToolResult from arbitrary JSON-serializable
  * data. Replaces the hand-rolled `{ content: [{ type: "text", text: JSON.stringify(x) }] }`
  * envelope that was previously duplicated across every tool handler.
