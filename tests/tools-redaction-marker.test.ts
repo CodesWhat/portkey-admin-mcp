@@ -463,6 +463,107 @@ describe("a guardrail check's JSON schema on read", () => {
 		assert.ok(!JSON.stringify(shown).includes("made-up-"));
 	});
 
+	const dryRun = async (stored: unknown, sent: unknown) => {
+		getResponse = { id: "guard_abc", name: "g", checks: stored };
+		const result = await guardrailTool("update_guardrail")({
+			guardrail_id: "guard_abc",
+			checks: sent,
+			dry_run: true,
+		});
+		return parseToolResult(result).changes;
+	};
+	const check = (properties: unknown) => ({
+		id: "default.jsonSchema",
+		parameters: { schema: { type: "object", properties } },
+	});
+	const AT = "checks[0].parameters.schema.properties";
+
+	it("lists a changed default under auth without showing it", async () => {
+		const properties = (value: string) => ({
+			auth: { type: "string", default: value },
+			password: { type: "string", default: "made-up-kept-281" },
+		});
+
+		assert.deepEqual(
+			await dryRun(
+				[check(properties("made-up-old-282"))],
+				[check(properties("made-up-new-283"))],
+			),
+			[
+				{
+					path: `${AT}.auth.default`,
+					op: "replace",
+					before: REDACTED,
+					after: REDACTED,
+				},
+			],
+		);
+	});
+
+	it("shows a changed keyword under a credential name", async () => {
+		assert.deepEqual(
+			await dryRun(
+				[check({ password: { type: "string", minLength: 8 } })],
+				[check({ password: { type: "string", minLength: 12 } })],
+			),
+			[
+				{
+					path: `${AT}.password.minLength`,
+					op: "replace",
+					before: 8,
+					after: 12,
+				},
+			],
+		);
+	});
+
+	it("reports a change inside a hidden value where the value is hidden", async () => {
+		const properties = (name: string) => ({
+			api_key: [name],
+			password: { type: "string", value: { [name]: 1 } },
+			secret: { enum: ["a", { value: name }] },
+		});
+
+		assert.deepEqual(
+			await dryRun(
+				[check(properties("made-up-old-284"))],
+				[check(properties("made-up-new-285"))],
+			),
+			["api_key", "password.value", "secret.enum"].map((path) => ({
+				path: `${AT}.${path}`,
+				op: "replace",
+				before: REDACTED,
+				after: REDACTED,
+			})),
+		);
+		assert.deepEqual(
+			await dryRun(
+				[check(properties("made-up-old-284"))],
+				[check(properties("made-up-old-284"))],
+			),
+			[],
+		);
+	});
+
+	it("shows an added or removed check as a read does", async () => {
+		const kept = check({});
+
+		assert.deepEqual(await dryRun([kept], [kept, ...checks(loaded)]), [
+			...checks(masked).map((after, index) => ({
+				path: `checks[${index + 1}]`,
+				op: "add",
+				after,
+			})),
+		]);
+		assert.deepEqual(await dryRun([kept, ...checks(loaded)], [kept]), [
+			...checks(masked).map((before, index) => ({
+				path: `checks[${index + 1}]`,
+				op: "remove",
+				before,
+			})),
+		]);
+	});
+
 	it("leaves a schema sent as a JSON string as it was", async () => {
 		const stored = checks(JSON.stringify(plain));
 

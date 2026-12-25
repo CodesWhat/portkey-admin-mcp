@@ -182,14 +182,17 @@ function redactedDiffOptions(): DiffJsonOptions {
  * `diffRedacted` for a tool result: stops at DIFF_MAX_CHANGES changes or
  * DIFF_MAX_BYTES of estimated size, so a long key path repeated across many
  * changes can't grow the result without bound. Returns the `changes` that fit
- * and, only when the walk stopped early, a `changes_truncated` note.
+ * and, only when the walk stopped early, a `changes_truncated` note. A tool
+ * whose reads mask by more than key names passes those reads as `shown`.
  */
 export function diffRedactedForResult(
 	before: unknown,
 	after: unknown,
+	shown?: DiffJsonOptions["shown"],
 ): { changes: JsonChange[]; changes_truncated?: string } {
 	const { changes, truncated } = diffJsonBounded(before, after, {
 		...redactedDiffOptions(),
+		shown,
 		maxChanges: DIFF_MAX_CHANGES,
 		maxBytes: DIFF_MAX_BYTES,
 	});

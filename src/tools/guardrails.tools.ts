@@ -646,6 +646,7 @@ export function registerGuardrailsTools(
 					checks: guardrail.checks,
 					actions: guardrail.actions,
 				};
+				const after = { ...before, ...updateData };
 				return jsonResult({
 					dry_run: true,
 					guardrail_id: params.guardrail_id,
@@ -654,7 +655,10 @@ export function registerGuardrailsTools(
 					message: `Would update guardrail "${params.guardrail_id}"`,
 					would_send: redactGuardrail(updateData),
 					current: redactGuardrail(before),
-					...diffRedactedForResult(before, { ...before, ...updateData }),
+					...diffRedactedForResult(before, after, {
+						before: redactGuardrail(before),
+						after: redactGuardrail(after),
+					}),
 				});
 			}
 

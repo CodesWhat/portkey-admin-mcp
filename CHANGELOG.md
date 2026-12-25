@@ -14,7 +14,8 @@ release until that reference and the release notes say so.
 ### Fixed
 
 - `get_guardrail` masked a property like `password` in a check's `schema` or `jsonSchema`, so you couldn't write the check back. The property's schema is readable now, in dry runs too. Its `default`, `const` and `examples` are still masked. So is anything there that isn't a schema keyword. A schema sent as a JSON string reads as before.
-- In those schemas, values under `auth` are now masked.
+- In those schemas, a property named `auth` now has its `default`, `const` and `examples` masked, so send the real value if you write one back. An `auth` key anywhere else in them has its strings masked too, apart from `type`.
+- The `changes` list in an `update_guardrail` dry run now masks and shows the same things as `current` and `would_send`. A change inside a masked object or list is listed once, at that spot.
 - A failed write's error could lose ordinary words if a logged body held Gemini's `logprobsResult`, llama.cpp's `completion_probabilities`, or vLLM's `prompt_logprobs` or `stop_token_ids`.
 - It could also lose them to a JSON schema in `output_format`, `output_config.format`, `generationConfig.responseSchema`, `generationConfig.responseJsonSchema`, `guided_json` or a Responses API stream event.
 - Errors and log lines now also drop non-schema values under a credential-like name in guardrail and model output schemas.
