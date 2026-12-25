@@ -58,7 +58,7 @@ so in the placeholder and a hint under the input.
 
 ## Release label
 
-Every docs page shows "Docs for 0.15.0, the latest release" linking to the GitHub
+Every docs page shows "Docs for <version>, the latest release" linking to the GitHub
 release page. The version, tag and URL come from `release` in `src/lib/products.ts`;
 a test checks that its tag matches `tag` in `content/manual.config.json`.
 

@@ -469,7 +469,7 @@ export function registerGuardrailsTools(
 		"replace_guardrail_mcp_servers",
 		{
 			description:
-				"Replace the complete MCP-server mapping set for one guardrail. Requires a guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. Read list_guardrail_mcp_servers first. Repeating the same complete map is safe.",
+				"Replace the complete MCP-server mapping set for one guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. To add or replace one server and keep the rest, use upsert_guardrail_mcp_server. Read list_guardrail_mcp_servers first. Repeating the same map is safe.",
 			inputSchema: GUARDRAILS_TOOL_SCHEMAS.replaceGuardrailMcpServerMappings,
 			annotations: {
 				title: "Replace Guardrail MCP Servers",
@@ -495,7 +495,7 @@ export function registerGuardrailsTools(
 		"upsert_guardrail_mcp_server",
 		{
 			description:
-				"Create or replace one guardrail mapping for one MCP server without changing mappings for other servers. Requires a guardrail with target mcp_tools. run_on defaults to both input and output. Use list_guardrail_mcp_servers to inspect the current mapping set first. Repeating the same mapping is safe.",
+				"Add or replace one MCP-server mapping on a guardrail with target mcp_tools, leaving other servers' mappings unchanged. This replaces that server's whole mapping, so an omitted run_on goes back to both input and output. To set the whole list and remove links left out, use replace_guardrail_mcp_servers. Use list_guardrail_mcp_servers to inspect the current set first. Repeating the same mapping is safe.",
 			inputSchema: GUARDRAILS_TOOL_SCHEMAS.upsertGuardrailMcpServerMapping,
 			annotations: {
 				title: "Upsert Guardrail MCP Server",
