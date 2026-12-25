@@ -36,7 +36,12 @@ import {
 	assertNoRefusedArguments,
 	refusedArgumentShape,
 } from "./refused-arguments.js";
-import { jsonResult, scrubWriteErrors, withoutNullValues } from "./utils.js";
+import {
+	CREATE_MARKER_HINT,
+	jsonResult,
+	scrubWriteErrors,
+	withoutNullValues,
+} from "./utils.js";
 
 const virtualKeySecretMappingSchema = z.object({
 	target_field: z
@@ -137,6 +142,7 @@ const usageLimitCadenceFields = {
 const virtualKeyCredentialFields = {
 	aws_auth_type: z
 		.string()
+		.trim()
 		.optional()
 		.describe("AWS auth: accessKey, assumedRole, serviceRole or apiKey"),
 	aws_access_key_id: z.string().optional().describe("AWS access key ID"),
@@ -442,6 +448,9 @@ const KEYS_TOOL_SCHEMAS = {
 	},
 } as const;
 
+/** Providers that can't work without a credential, so a blank `key` is none. */
+const AWS_PROVIDERS: ReadonlySet<string> = new Set(["bedrock", "sagemaker"]);
+
 /** Why a virtual key create lacks a usable credential, or undefined if it has one. */
 function credentialProblem(
 	value: z.infer<z.ZodObject<typeof KEYS_TOOL_SCHEMAS.createVirtualKey>>,
@@ -463,8 +472,9 @@ function credentialProblem(
 		"model_config.awsSecretAccessKey",
 	);
 	const hasRoleArn = has(value.aws_role_arn, "model_config.awsRoleArn");
+	// The schema has trimmed aws_auth_type, so a blank one is empty here.
 	const authType =
-		(value.aws_auth_type?.trim() ? value.aws_auth_type : undefined) ??
+		(value.aws_auth_type || undefined) ??
 		(!hasRoleArn && (hasAccessKeyId || hasSecretKey) ? "accessKey" : undefined);
 
 	const missing: string[] = [];
@@ -492,10 +502,10 @@ function credentialProblem(
 			}
 			break;
 		default: {
-			// Outside AWS auth an empty `key` counts: a self-hosted provider
-			// may need none.
+			// Outside AWS an empty `key` counts: a self-hosted provider may
+			// need none.
 			if (
-				value.key !== undefined ||
+				(value.key !== undefined && !AWS_PROVIDERS.has(value.provider)) ||
 				hasKey ||
 				hasAccessKeyId ||
 				hasRoleArn ||
@@ -513,7 +523,7 @@ function credentialProblem(
 			].find((type) => type.toLowerCase() === authType?.toLowerCase());
 			return spelling
 				? `aws_auth_type is case-sensitive, use ${spelling}`
-				: "key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id with aws_secret_access_key, aws_role_arn or aws_auth_type serviceRole instead, Vertex AI vertex_service_account_json)";
+				: "key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id with aws_secret_access_key, aws_role_arn or aws_auth_type serviceRole instead, Vertex AI vertex_service_account_json; Vertex AI and Azure Entra credentials can also come through secret_mappings targeting model_config.vertexServiceAccountJson or model_config.azureEntraClientSecret)";
 		}
 	}
 	return missing.length === 0
@@ -984,44 +994,54 @@ export function registerKeysTools(
 		async (params) => {
 			assertNoRefusedArguments("create_api_key", params);
 			const validated = createApiKeySchema.parse(params);
-			const result = await service.keys.createApiKey(
-				validated.type,
-				validated.sub_type,
-				{
-					name: validated.name,
-					description: validated.description,
-					organisation_id: validated.organisation_id,
-					workspace_id: validated.workspace_id,
-					user_id: validated.user_id,
-					scopes: validated.scopes,
-					usage_limits: buildUsageLimits({
-						credit_limit: validated.credit_limit,
-						alert_threshold: validated.alert_threshold,
-						type: validated.usage_limit_type,
-						periodic_reset: validated.periodic_reset,
-						periodic_reset_days: validated.periodic_reset_days,
-					}),
-					rate_limits:
-						validated.rate_limits === undefined
-							? buildRateLimitsRpm(validated.rate_limit_rpm)
-							: validated.rate_limits,
-					defaults: (() => {
-						const d: Record<string, unknown> = {};
-						if (validated.default_config_id !== undefined)
-							d.config_id = validated.default_config_id;
-						if (validated.default_metadata !== undefined)
-							d.metadata = validated.default_metadata;
-						if (validated.default_allow_config_override !== undefined)
-							d.allow_config_override = validated.default_allow_config_override;
-						return Object.keys(d).length > 0 ? d : undefined;
-					})(),
-					alert_emails: validated.alert_emails,
-					expires_at: validated.expires_at,
-					...(validated.allowed_ips !== undefined
-						? { allowed_ips: validated.allowed_ips }
-						: {}),
-					rotation_policy: validated.rotation_policy,
-				},
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would store the mask.
+			assertNoRedactedMarkers(
+				{ default_metadata: validated.default_metadata },
+				CREATE_MARKER_HINT,
+			);
+			const body = {
+				name: validated.name,
+				description: validated.description,
+				organisation_id: validated.organisation_id,
+				workspace_id: validated.workspace_id,
+				user_id: validated.user_id,
+				scopes: validated.scopes,
+				usage_limits: buildUsageLimits({
+					credit_limit: validated.credit_limit,
+					alert_threshold: validated.alert_threshold,
+					type: validated.usage_limit_type,
+					periodic_reset: validated.periodic_reset,
+					periodic_reset_days: validated.periodic_reset_days,
+				}),
+				rate_limits:
+					validated.rate_limits === undefined
+						? buildRateLimitsRpm(validated.rate_limit_rpm)
+						: validated.rate_limits,
+				defaults: (() => {
+					const d: Record<string, unknown> = {};
+					if (validated.default_config_id !== undefined)
+						d.config_id = validated.default_config_id;
+					if (validated.default_metadata !== undefined)
+						d.metadata = validated.default_metadata;
+					if (validated.default_allow_config_override !== undefined)
+						d.allow_config_override = validated.default_allow_config_override;
+					return Object.keys(d).length > 0 ? d : undefined;
+				})(),
+				alert_emails: validated.alert_emails,
+				expires_at: validated.expires_at,
+				...(validated.allowed_ips !== undefined
+					? { allowed_ips: validated.allowed_ips }
+					: {}),
+				rotation_policy: validated.rotation_policy,
+			};
+			const result = await scrubWriteErrors(body, () =>
+				service.keys.createApiKey(
+					validated.type,
+					validated.sub_type,
+					body,
+					body,
+				),
 			);
 
 			return jsonResult({

@@ -1,4 +1,9 @@
+import {
+	isCredentialHeaderName,
+	isPlainHeaderName,
+} from "../lib/credential-redaction.js";
 import { BaseService } from "./base.service.js";
+import { completionSecrets } from "./prompts.service.js";
 
 // Insert Log Types
 export interface LogRequest {
@@ -266,6 +271,72 @@ export interface DownloadLogExportResponse {
 	signed_url: string;
 }
 
+// Where a model's output tokens sit, as text or as IDs. They aren't credentials.
+const MODEL_OUTPUT_LISTS: ReadonlySet<string> = new Set([
+	"logprobs",
+	"top_logprobs",
+	"token_ids",
+	"prompt_token_ids",
+]);
+
+function withoutModelOutputLists(value: unknown): unknown {
+	return JSON.parse(
+		JSON.stringify(value, (key, inner) =>
+			MODEL_OUTPUT_LISTS.has(key) ? undefined : inner,
+		),
+	);
+}
+
+/** An inline config parsed, so its credentials are found by name. */
+function parsedConfig(header: string): unknown {
+	try {
+		return JSON.parse(header);
+	} catch {
+		return header;
+	}
+}
+
+/**
+ * What a log insert must keep out of errors and logs: URL credentials,
+ * credential headers, and credential-named keys in metadata and bodies. Other
+ * headers stay readable.
+ */
+export function insertLogSecrets(
+	entries: InsertLogEntry | InsertLogEntry[],
+): unknown {
+	const url: unknown[] = [];
+	const secret: string[] = [];
+	const configs: unknown[] = [];
+	const plain: string[] = [];
+	const metadata: unknown[] = [];
+	const bodies: unknown[] = [];
+	for (const entry of [entries].flat()) {
+		url.push(entry.request?.url);
+		metadata.push(entry.metadata);
+		// A body holds definitions and schemas as a completion does.
+		for (const body of [entry.request?.body, entry.response?.body]) {
+			const sent = completionSecrets({
+				variables: {},
+				hyperparameters: body,
+			});
+			bodies.push({
+				...sent,
+				settings: withoutModelOutputLists(sent.settings),
+			});
+		}
+		for (const [name, value] of [
+			...Object.entries(entry.request?.headers ?? {}),
+			...Object.entries(entry.response?.headers ?? {}),
+		]) {
+			if (isCredentialHeaderName(name)) secret.push(value);
+			// The config header: an ID, or inline JSON.
+			else if (!isPlainHeaderName(name)) configs.push(parsedConfig(value));
+			else plain.push(value);
+		}
+	}
+	return { url, secret, configs, plain, metadata, bodies };
+}
+
 export class LoggingService extends BaseService {
 	/** Get one gateway log by ID. */
 	async getLog(logId: string, params?: GetLogParams): Promise<LogDetail> {
@@ -291,7 +362,11 @@ export class LoggingService extends BaseService {
 	async insertLog(
 		entries: InsertLogEntry | InsertLogEntry[],
 	): Promise<InsertLogResponse> {
-		return this.post<InsertLogResponse>("/logs", entries);
+		return this.post<InsertLogResponse>(
+			"/logs",
+			entries,
+			insertLogSecrets(entries),
+		);
 	}
 
 	/**
@@ -300,7 +375,11 @@ export class LoggingService extends BaseService {
 	async createLogExport(
 		data: CreateLogExportRequest,
 	): Promise<CreateLogExportResponse> {
-		return this.post<CreateLogExportResponse>("/logs/exports", data);
+		// Only the metadata filter: names such as prompt_token_min would read
+		// as credentials.
+		return this.post<CreateLogExportResponse>("/logs/exports", data, {
+			metadata: data.filters?.metadata,
+		});
 	}
 
 	/**
@@ -360,6 +439,8 @@ export class LoggingService extends BaseService {
 		return this.put<LogExportResponse>(
 			`/logs/exports/${this.encodePathSegment(exportId)}`,
 			data,
+			undefined,
+			{ metadata: data.filters?.metadata },
 		);
 	}
 }

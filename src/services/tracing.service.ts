@@ -31,7 +31,9 @@ export class TracingService extends BaseService {
 	async createFeedback(
 		data: CreateFeedbackRequest,
 	): Promise<CreateFeedbackResponse> {
-		return this.post<CreateFeedbackResponse>("/feedback", data);
+		return this.post<CreateFeedbackResponse>("/feedback", data, {
+			metadata: data.metadata,
+		});
 	}
 
 	async updateFeedback(
@@ -41,6 +43,8 @@ export class TracingService extends BaseService {
 		return this.put<UpdateFeedbackResponse>(
 			`/feedback/${this.encodePathSegment(id)}`,
 			data,
+			undefined,
+			{ metadata: data.metadata },
 		);
 	}
 }

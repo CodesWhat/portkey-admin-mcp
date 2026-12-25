@@ -18,17 +18,19 @@ import {
 	PageSizeSchema,
 } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
-import type {
-	IntegrationRateLimits,
-	IntegrationUsageLimits,
-	IntegrationWorkspace,
+import {
+	type IntegrationRateLimits,
+	type IntegrationUsageLimits,
+	type IntegrationWorkspace,
+	integrationModelSecrets,
+	integrationSecrets,
 } from "../services/integrations.service.js";
 import {
 	createSecretMappingSchema,
 	uniqueSecretMappingsSchema,
 } from "./secret-mapping.schemas.js";
 import { integrationTagsSchema } from "./tags.schemas.js";
-import { jsonResult } from "./utils.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 const integrationSecretMappingSchema = createSecretMappingSchema({
 	allowKeyTarget: true,
@@ -932,7 +934,7 @@ export function registerIntegrationsTools(
 		},
 		async (params) => {
 			assertNoRedactedMarkers(params);
-			const result = await service.integrations.createIntegration({
+			const body = {
 				name: params.name,
 				ai_provider_id: params.ai_provider_id,
 				slug: params.slug,
@@ -953,7 +955,10 @@ export function registerIntegrationsTools(
 					? { pricing_adjustments: params.pricing_adjustments }
 					: {}),
 				...(params.tags !== undefined ? { tags: params.tags } : {}),
-			});
+			};
+			const result = await scrubWriteErrors(integrationSecrets(body), () =>
+				service.integrations.createIntegration(body),
+			);
 
 			return jsonResult({
 				message: `Successfully created integration "${params.name}"`,
@@ -1021,7 +1026,7 @@ export function registerIntegrationsTools(
 			// get_integration masks credentials, so a payload that still carries the
 			// marker would overwrite the stored value.
 			assertNoRedactedMarkers(params);
-			const result = await service.integrations.updateIntegration(params.slug, {
+			const body = {
 				name: params.name,
 				key: params.key,
 				description: params.description,
@@ -1029,7 +1034,10 @@ export function registerIntegrationsTools(
 				secret_mappings: params.secret_mappings,
 				pricing_adjustments: params.pricing_adjustments,
 				...(params.tags !== undefined ? { tags: params.tags } : {}),
-			});
+			};
+			const result = await scrubWriteErrors(integrationSecrets(body), () =>
+				service.integrations.updateIntegration(params.slug, body),
+			);
 
 			return jsonResult({
 				message: `Successfully updated integration "${params.slug}"`,
@@ -1116,18 +1124,18 @@ export function registerIntegrationsTools(
 				params,
 				"Send the real value. Leaving it out may remove the stored one.",
 			);
-			const result = await service.integrations.updateIntegrationModels(
-				params.slug,
-				{
-					// A read calls model_name `name`; the other three are read-only.
-					models: params.models.map(
-						({ id, name, created_at, last_updated_at, ...model }) =>
-							model.model_name === undefined && typeof name === "string"
-								? { ...model, model_name: name }
-								: model,
-					),
-					allow_all_models: params.allow_all_models,
-				},
+			const body = {
+				// A read calls model_name `name`; the other three are read-only.
+				models: params.models.map(
+					({ id, name, created_at, last_updated_at, ...model }) =>
+						model.model_name === undefined && typeof name === "string"
+							? { ...model, model_name: name }
+							: model,
+				),
+				allow_all_models: params.allow_all_models,
+			};
+			const result = await scrubWriteErrors(integrationModelSecrets(body), () =>
+				service.integrations.updateIntegrationModels(params.slug, body),
 			);
 
 			return jsonResult({

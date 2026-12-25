@@ -1,3 +1,4 @@
+import { vertexSecrets } from "../lib/secret-shapes.js";
 import { BaseService } from "./base.service.js";
 import type { SecretMapping } from "./shared.types.js";
 
@@ -80,9 +81,16 @@ export interface CreateVirtualKeyRequest {
 export function virtualKeySecrets(
 	data: CreateVirtualKeyRequest | UpdateVirtualKeyRequest,
 ): unknown {
-	const { secret_mappings: _references, ...sent } = data;
-	const externalId = "awsExternalId" in data ? data.awsExternalId : undefined;
-	return { sent, secret: [data.key, externalId] };
+	const {
+		secret_mappings: _references,
+		vertexServiceAccountJson: account,
+		...sent
+	} = data as CreateVirtualKeyRequest;
+	return {
+		sent,
+		vertex: vertexSecrets(account),
+		secret: [data.key, sent.awsExternalId],
+	};
 }
 
 export interface CreateVirtualKeyResponse {
@@ -271,10 +279,12 @@ export class KeysService extends BaseService {
 		type: "organisation" | "workspace",
 		subType: "user" | "service",
 		data: CreateApiKeyRequest,
+		sentSecrets?: unknown,
 	): Promise<CreateApiKeyResponse> {
 		return this.post<CreateApiKeyResponse>(
 			`/api-keys/${this.encodePathSegment(type)}/${this.encodePathSegment(subType)}`,
 			data,
+			sentSecrets,
 		);
 	}
 

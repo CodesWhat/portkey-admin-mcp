@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { definitionSecrets } from "../lib/credential-redaction.js";
+import { splitOutputSchemas } from "../lib/secret-shapes.js";
 import { BaseService, isNoContent } from "./base.service.js";
 import type {
 	BillingMetadata,
@@ -36,6 +37,60 @@ const PROMOTE_INCOMPLETE_SOURCE_MESSAGE =
 
 /** Pages (100 prompts each) the exact-name lookup reads before it gives up. */
 const MAX_PROMPT_LOOKUP_PAGES = 50;
+
+/**
+ * What a prompt write must keep out of errors and logs: credentials in its
+ * definitions, parameters and template_metadata.
+ */
+export function promptSecrets({
+	tools,
+	functions,
+	parameters,
+	template_metadata,
+}: {
+	tools?: unknown[];
+	functions?: unknown[];
+	parameters?: unknown;
+	template_metadata?: unknown;
+}): unknown {
+	const { settings, schemas } = splitOutputSchemas(parameters);
+	return {
+		definitions: definitionSecrets({ tools, functions }),
+		parameters: settings,
+		schemas,
+		template_metadata,
+	};
+}
+
+/**
+ * What a render or completion must keep out of errors and logs: credentials in
+ * variables, metadata and hyperparameters.
+ */
+export function completionSecrets({
+	variables,
+	metadata,
+	hyperparameters,
+}: Pick<
+	PromptCompletionRequest,
+	"variables" | "metadata" | "hyperparameters"
+>) {
+	const { tools, functions, ...other } = (hyperparameters ?? {}) as Record<
+		string,
+		unknown
+	>;
+	const { settings, schemas } = splitOutputSchemas(other);
+	const list = (value: unknown) => (Array.isArray(value) ? value : undefined);
+	return {
+		variables,
+		metadata,
+		settings,
+		schemas,
+		definitions: definitionSecrets({
+			tools: list(tools),
+			functions: list(functions),
+		}),
+	};
+}
 
 export class PromptsService extends BaseService {
 	async createPrompt(
@@ -237,6 +292,7 @@ export class PromptsService extends BaseService {
 				...data.hyperparameters,
 				variables: data.variables,
 			},
+			completionSecrets(data),
 		);
 	}
 
@@ -264,6 +320,7 @@ export class PromptsService extends BaseService {
 				metadata: data.metadata,
 				stream: false,
 			},
+			completionSecrets(data),
 		);
 	}
 
@@ -442,7 +499,7 @@ export class PromptsService extends BaseService {
 		}
 
 		// Both writes copy the source's definitions, stored credentials included.
-		const sentSecrets = definitionSecrets(sourceVersion);
+		const sentSecrets = promptSecrets(sourceVersion);
 
 		const targetName =
 			data.target_name ||

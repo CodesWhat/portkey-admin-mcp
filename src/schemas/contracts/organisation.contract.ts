@@ -463,7 +463,7 @@ export const JwtAuthSettingsSchema = z.object({
 		.object({ keys: z.array(z.record(z.string(), z.unknown())).optional() })
 		.nullable(),
 });
-const JWK_PRIVATE_MEMBERS = [
+export const JWK_PRIVATE_MEMBERS = [
 	"d",
 	"p",
 	"q",

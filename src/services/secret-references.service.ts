@@ -70,11 +70,26 @@ export interface ListSecretReferencesParams {
 	page_size?: number;
 }
 
+/**
+ * What a Secret Reference write must keep out of errors and logs: auth_config
+ * only, since secret_path and secret_key are locators an error needs. The AWS
+ * external ID is listed under `secret` because its name doesn't say it is one.
+ */
+export function secretReferenceSecrets({
+	auth_config,
+}: Pick<UpdateSecretReferenceRequest, "auth_config">): unknown {
+	return { sent: auth_config, secret: auth_config?.aws_external_id };
+}
+
 export class SecretReferencesService extends BaseService {
 	async createSecretReference(
 		data: CreateSecretReferenceRequest,
 	): Promise<CreateSecretReferenceResponse> {
-		return this.post<CreateSecretReferenceResponse>("/secret-references", data);
+		return this.post<CreateSecretReferenceResponse>(
+			"/secret-references",
+			data,
+			secretReferenceSecrets(data),
+		);
 	}
 
 	async listSecretReferences(
@@ -96,6 +111,8 @@ export class SecretReferencesService extends BaseService {
 		return this.put<Record<string, unknown>>(
 			`/secret-references/${this.encodePathSegment(id)}`,
 			data,
+			undefined,
+			secretReferenceSecrets(data),
 		);
 	}
 
