@@ -1477,14 +1477,45 @@ const SCHEMA_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
 	"examples",
 ]);
 
-/** `secret` is true under a parameter whose name says it holds a credential. */
-function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
+/** True for a list of plain values, which `enum` and a list of names are. */
+function isScalarList(value: unknown): boolean {
+	return (
+		Array.isArray(value) &&
+		value.every((item) => item === null || typeof item !== "object")
+	);
+}
+
+// What a strict walk shows under a credential name, besides the name maps and
+// the value keywords. Any other member there isn't schema, so it is a value.
+const SCHEMA_KEYWORDS: ReadonlySet<string> = new Set(
+	`$anchor $comment $dynamicAnchor $dynamicRef $id $recursiveAnchor $recursiveRef
+	$ref $schema $vocabulary additionalItems additionalProperties allOf anyOf
+	contains contentEncoding contentMediaType contentSchema deprecated description
+	discriminator else enum exclusiveMaximum exclusiveMinimum format id if items
+	mapping maxContains maxItems maxLength maxProperties maximum minContains
+	minItems minLength minProperties minimum multipleOf not nullable oneOf pattern
+	prefixItems propertyName propertyNames propertyOrdering readOnly required then
+	title type unevaluatedItems unevaluatedProperties uniqueItems writeOnly`.split(
+		/\s+/,
+	),
+);
+
+/**
+ * `secret` is true under a parameter whose name says it holds a credential.
+ * `strict` shows only schema members there.
+ */
+function redactSchema(
+	value: unknown,
+	secret: boolean,
+	depth: number,
+	strict: boolean,
+): unknown {
 	if (!value || typeof value !== "object") {
 		return redactCredentialsAt(value, depth);
 	}
 	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 	if (Array.isArray(value)) {
-		return value.map((item) => redactSchema(item, secret, depth + 1));
+		return value.map((item) => redactSchema(item, secret, depth + 1, strict));
 	}
 	return Object.fromEntries(
 		Object.entries(value).map(([key, inner]) => {
@@ -1494,14 +1525,21 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 				isPlainObject(inner.mapping) &&
 				depth + 2 < MAX_REDACTION_DEPTH
 			) {
-				return [key, redactDiscriminator(inner, secret, depth + 1)];
+				return [key, redactDiscriminator(inner, secret, depth + 1, strict)];
 			}
 			if (SCHEMA_NAME_MAPS.has(key) && isPlainObject(inner)) {
-				return [key, redactSchemaNames(inner, secret, depth + 1)];
+				return [key, redactSchemaNames(key, inner, secret, depth + 1, strict)];
 			}
+			const unmasked = isUnset(inner) || typeof inner === "boolean";
 			if (SCHEMA_VALUE_KEYWORDS.has(key) && key !== "enum" && secret) {
-				const unmasked = isUnset(inner) || typeof inner === "boolean";
 				return [key, unmasked ? inner : maskAllLeaves(inner, depth + 1)];
+			}
+			if (
+				strict &&
+				secret &&
+				(!SCHEMA_KEYWORDS.has(key) || (key === "enum" && !isScalarList(inner)))
+			) {
+				return [key, unmasked ? inner : REDACTED];
 			}
 			if (
 				SCHEMA_VALUE_KEYWORDS.has(key) ||
@@ -1516,7 +1554,7 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 				);
 				return [key, (masked as Record<string, unknown>)[key]];
 			}
-			return [key, redactSchema(inner, secret, depth + 1)];
+			return [key, redactSchema(inner, secret, depth + 1, strict)];
 		}),
 	);
 }
@@ -1549,8 +1587,9 @@ function redactDiscriminator(
 	discriminator: Record<string, unknown>,
 	secret: boolean,
 	depth: number,
+	strict: boolean,
 ): unknown {
-	const shown = redactSchema(discriminator, secret, depth) as Record<
+	const shown = redactSchema(discriminator, secret, depth, strict) as Record<
 		string,
 		unknown
 	>;
@@ -1566,27 +1605,47 @@ function redactDiscriminator(
 	return { ...shown, mapping };
 }
 
+/** `keyword` is the name map's own, such as `properties`. */
 function redactSchemaNames(
+	keyword: string,
 	names: Record<string, unknown>,
 	secret: boolean,
 	depth: number,
+	strict: boolean,
 ): Record<string, unknown> {
+	// The two maps whose lists are property names. A strict walk takes any other
+	// list under a credential name as a value.
+	const isNameList = (list: unknown) =>
+		strict
+			? (keyword === "dependentRequired" || keyword === "dependencies") &&
+				isScalarList(list)
+			: Array.isArray(list);
 	return Object.fromEntries(
 		Object.entries(names).map(([name, schema]) => {
 			const named =
 				secret || isRedactedKey(name) || normalizeKey(name) === "auth";
 			if (isPlainObject(schema)) {
-				return [name, redactSchema(schema, named, depth + 1)];
+				return [name, redactSchema(schema, named, depth + 1, strict)];
 			}
 			// A list of parameter names, or a boolean schema. Anything else under a
 			// credential name isn't a schema, so it is a value.
 			const harmless =
 				!named ||
-				Array.isArray(schema) ||
+				isNameList(schema) ||
 				typeof schema === "boolean" ||
 				isUnset(schema);
 			if (!harmless) return [name, REDACTED];
-			return [name, maskAuthMembers(redactCredentialsAt(schema, depth), depth)];
+			// A strict walk keeps the name, for the rules a URL field's name adds.
+			const shown =
+				strict && !named
+					? (
+							redactCredentialsAt({ [name]: schema }, depth) as Record<
+								string,
+								unknown
+							>
+						)[name]
+					: redactCredentialsAt(schema, depth);
+			return [name, maskAuthMembers(shown, depth)];
 		}),
 	);
 }
@@ -1642,7 +1701,7 @@ export function redactToolDefinition(definition: unknown): unknown {
 		"outputSchema",
 	]) {
 		if (Object.hasOwn(definition, key)) {
-			masked[key] = redactSchema(definition[key], false, 1);
+			masked[key] = redactSchema(definition[key], false, 1, false);
 		}
 	}
 	if (isPlainObject(definition.function)) {
@@ -1651,18 +1710,27 @@ export function redactToolDefinition(definition: unknown): unknown {
 	return masked;
 }
 
+/** How deep a guardrail check's schema sits: `checks[0].parameters.schema`. */
+const CHECK_SCHEMA_DEPTH = 3;
+
 /**
- * What a read would mask in the definitions, for a write's error and log scrubbing.
+ * A JSON schema that stands on its own, such as a guardrail check's or a model's
+ * output schema. It reads like a tool's parameters, except that under a
+ * credential name only schema members show.
+ */
+export function redactParameterSchema(schema: unknown): unknown {
+	return redactSchema(schema, false, CHECK_SCHEMA_DEPTH, true);
+}
+
+/**
+ * What `redact` would mask in the values, for a write's error and log scrubbing.
  * Given them whole, it would also count the `type` and `description` of a
  * parameter named `password` as secret, and cut those words out of errors.
  */
-export function definitionSecrets({
-	tools,
-	functions,
-}: {
-	tools?: unknown[];
-	functions?: unknown[];
-}): unknown {
+export function maskedSecrets(
+	values: unknown[],
+	redact: (value: unknown) => unknown,
+): unknown {
 	const secret: unknown[] = [];
 	const url: string[] = [];
 	const collect = (sent: unknown, shown: unknown) => {
@@ -1676,10 +1744,22 @@ export function definitionSecrets({
 			}
 		}
 	};
-	for (const definition of [...(tools ?? []), ...(functions ?? [])]) {
-		collect(definition, redactToolDefinition(definition));
-	}
+	for (const value of values) collect(value, redact(value));
 	return { secret, url };
+}
+
+/** `maskedSecrets` for a prompt's tool and function definitions. */
+export function definitionSecrets({
+	tools,
+	functions,
+}: {
+	tools?: unknown[];
+	functions?: unknown[];
+}): unknown {
+	return maskedSecrets(
+		[...(tools ?? []), ...(functions ?? [])],
+		redactToolDefinition,
+	);
 }
 
 function redactCredentialsAt(value: unknown, depth: number): unknown {

@@ -730,6 +730,35 @@ function schema(secret: string): Json {
 
 const SCHEMA_ERROR = "answer field expected string, got object";
 
+function typed(of: Json): Json {
+	return { type: "json_schema", schema: of };
+}
+
+/** A credential-named property with a secret everywhere a value can sit. */
+function loaded(): Json {
+	return {
+		type: "object",
+		properties: {
+			password: {
+				type: "string",
+				const: "made-up-const-241",
+				examples: ["made-up-example-242"],
+				value: "made-up-unknown-243",
+				"x-samples": ["made-up-extension-244"],
+			},
+			api_key: ["made-up-not-a-schema-245"],
+		},
+	};
+}
+
+const LOADED_SECRETS = [
+	"made-up-const-241",
+	"made-up-example-242",
+	"made-up-unknown-243",
+	"made-up-extension-244",
+	"made-up-not-a-schema-245",
+];
+
 /** A failure whose upstream text holds no credential reaches both as sent. */
 async function assertReadable(
 	tool: string,
@@ -861,6 +890,38 @@ const SCHEMA_WRITES: Array<
 			},
 		}),
 	],
+	...(
+		[
+			["output_format.schema", (s) => ({ output_format: typed(s) })],
+			[
+				"output_config.format.schema",
+				(s) => ({ output_config: { format: typed(s) } }),
+			],
+			[
+				"generationConfig.responseSchema",
+				(s) => ({ generationConfig: { responseSchema: s } }),
+			],
+			[
+				"generationConfig.responseJsonSchema",
+				(s) => ({ generationConfig: { responseJsonSchema: s } }),
+			],
+			["guided_json", (s) => ({ guided_json: s })],
+			[
+				"response.text.format.schema",
+				(s) => ({
+					type: "response.completed",
+					response: { text: { format: typed(s) } },
+				}),
+			],
+		] as Array<[string, (schema: Json) => Json]>
+	).map(([path, body]): (typeof SCHEMA_WRITES)[number] => [
+		`a logged ${path}`,
+		"insert_log",
+		(secret) => ({
+			request_body: body(schema(secret)),
+			response_body: body(schema(secret)),
+		}),
+	]),
 ];
 
 describe("a JSON schema's property names aren't credentials", () => {
@@ -882,6 +943,110 @@ describe("a JSON schema's property names aren't credentials", () => {
 			);
 		});
 	}
+});
+
+describe("a value in a credential-named property is still removed", () => {
+	const cases: Array<[string, string, Json]> = [
+		[
+			"a guardrail's jsonSchema check",
+			"update_guardrail",
+			{
+				guardrail_id: "guard_plain",
+				checks: [
+					{ id: "default.jsonSchema", parameters: { schema: loaded() } },
+				],
+			},
+		],
+		[
+			"a logged output_config.format.schema",
+			"insert_log",
+			{ request_body: { output_config: { format: typed(loaded()) } } },
+		],
+		[
+			"a logged guided_json",
+			"insert_log",
+			{ request_body: { guided_json: loaded() } },
+		],
+	];
+	for (const [label, tool, args] of cases) {
+		it(label, async () => {
+			await assertRemoved(tool, args, LOADED_SECRETS, SCHEMA_ERROR);
+		});
+	}
+});
+
+describe("insert_log leaves other providers' output tokens readable", () => {
+	const words = ["The", " request", " is", " missing", " a", " trace", " id"];
+	const message = "The request is missing a trace id. See 101 and 102.";
+	const shapes: Array<[string, Json]> = [
+		[
+			"Gemini logprobsResult",
+			{
+				candidates: [
+					{
+						logprobsResult: {
+							chosenCandidates: words.map((token) => ({ token })),
+							topCandidates: [
+								{ candidates: words.map((token) => ({ token })) },
+							],
+						},
+					},
+				],
+			},
+		],
+		[
+			"llama.cpp completion_probabilities",
+			{
+				completion_probabilities: words.map((token) => ({
+					id: 1,
+					token,
+					top_probs: [{ token, prob: 0.5 }],
+				})),
+			},
+		],
+		[
+			"vLLM prompt_logprobs",
+			{
+				prompt_logprobs: [
+					null,
+					...words.map((decoded_token) => ({ 5: { decoded_token } })),
+				],
+			},
+		],
+		["vLLM stop_token_ids", { stop_token_ids: [101, 102] }],
+	];
+
+	for (const [label, body] of shapes) {
+		it(label, async () => {
+			await assertReadable(
+				"insert_log",
+				{ request_body: body, response_body: body },
+				message,
+			);
+		});
+	}
+
+	it("still removes a credential inside those lists", async () => {
+		const secrets = [
+			"made-up-gemini-251",
+			"made-up-llama-252",
+			"made-up-vllm-253",
+			"made-up-stop-254",
+		];
+		await assertRemoved(
+			"insert_log",
+			{
+				request_body: {
+					logprobsResult: { api_key: secrets[0] },
+					completion_probabilities: [{ password: secrets[1] }],
+					prompt_logprobs: [{ 5: { client_secret: secrets[2] } }],
+					stop_token_ids: secrets[3],
+				},
+			},
+			secrets,
+			"The request is missing a trace id.",
+		);
+	});
 });
 
 describe("MCP OAuth metadata stays readable", () => {
