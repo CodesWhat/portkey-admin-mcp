@@ -68,7 +68,7 @@ export class OrganisationService extends BaseService {
 		data: z.infer<typeof UpdateOrganisationSettingsRequestSchema>,
 	): Promise<z.infer<typeof OrganisationSettingsSchema>> {
 		return OrganisationSettingsSchema.parse(
-			await this.putV2(SETTINGS_PATH, data),
+			await this.putV2(SETTINGS_PATH, data, data),
 		);
 	}
 
@@ -186,7 +186,7 @@ export class OrganisationService extends BaseService {
 		data: z.infer<typeof UpdateOrganisationAuthSettingsRequestSchema>,
 	): Promise<z.infer<typeof OrganisationAuthSettingsUpdateResponseSchema>> {
 		return OrganisationAuthSettingsUpdateResponseSchema.parse(
-			await this.putV2(AUTH_PATH, data),
+			await this.putV2(AUTH_PATH, data, organisationAuthSecrets(data)),
 		);
 	}
 
@@ -197,7 +197,7 @@ export class OrganisationService extends BaseService {
 		data: z.infer<typeof UpdateJwtAuthSettingsRequestSchema>,
 	): Promise<z.infer<typeof JwtAuthSettingsSchema>> {
 		return JwtAuthSettingsSchema.parse(
-			await this.putV2(`${AUTH_PATH}/jwt`, data),
+			await this.putV2(`${AUTH_PATH}/jwt`, data, data),
 		);
 	}
 

@@ -39,7 +39,7 @@ release until that reference and the release notes say so.
 - A failed write's error could keep the last word of a key you sent if a header's value ended in the same word, or if `%20` came right before it. Both are removed now.
 - A failed integration, secret reference, guardrail or MCP integration write could repeat a credential you'd sent, in the error and the log. It's removed now.
 - The same goes for `insert_log`, `render_prompt`, `run_prompt_completion`, `create_api_key`, `invite_user`, feedback and log export metadata, and a prompt's `parameters` and `template_metadata`.
-- Deployment and organisation settings writes now remove your credentials from the error too. Their log line isn't changed by this.
+- So do deployment and organisation settings writes, in the error and the log.
 - `update_jwt_auth_settings`, `update_organisation_settings`, `register_deployment` and `update_deployment` sent `[REDACTED]` as a real value. They refuse it now.
 - So do `create_prompt`, `update_prompt` and `migrate_prompt` for `parameters` and `template_metadata`, and `create_api_key`, `invite_user`, feedback and log export writes for their metadata.
 - `create_virtual_key` sent an empty or blank `key` for `bedrock` and `sagemaker`. It's refused now. Other providers can still send one.

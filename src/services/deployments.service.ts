@@ -126,7 +126,7 @@ export class DeploymentsService extends BaseService {
 	async registerDeployment(
 		data: RegisterDeploymentRequest,
 	): Promise<RegisterDeploymentResponse> {
-		return this.postV2<RegisterDeploymentResponse>("/deployments", data);
+		return this.postV2<RegisterDeploymentResponse>("/deployments", data, data);
 	}
 
 	async getDeployment(
@@ -147,6 +147,7 @@ export class DeploymentsService extends BaseService {
 		if (!id.trim()) throw new Error("Deployment ID is required");
 		return this.putV2<Record<string, unknown>>(
 			`/deployments/${this.encodePathSegment(id)}`,
+			data,
 			data,
 		);
 	}

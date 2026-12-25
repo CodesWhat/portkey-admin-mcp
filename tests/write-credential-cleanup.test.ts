@@ -119,7 +119,6 @@ interface Write {
 	ordinary: string;
 }
 
-/** Writes on /v1, whose log line can be scrubbed. */
 const WRITES: Write[] = [
 	{
 		label: "create_integration",
@@ -526,10 +525,6 @@ const WRITES: Write[] = [
 		secrets: ["made-up-invite-191"],
 		ordinary: "person@example.com is already a member of ws-plain",
 	},
-];
-
-/** Writes on /v2. postV2 and putV2 take nothing to scrub the log line with. */
-const V2_WRITES: Write[] = [
 	{
 		label: "register_deployment",
 		tool: "register_deployment",
@@ -645,32 +640,39 @@ describe("a failed write keeps what it sent out of the error and log", () => {
 			assert.ok(!text.includes(MARKER), text);
 		});
 	}
+});
 
-	for (const { label, tool, args, secrets, ordinary } of V2_WRITES) {
-		it(`${label}: upstream error`, async () => {
-			writeFailure = `rejected ${secrets.join(" and ")}; ${ordinary}`;
+// Upstream text is also pattern-scrubbed, which stops a value at `&` or `;`.
+// A name inside the value after a harmless one is only seen by the last pattern
+// pass, so the sent secrets have to be removed before it, or the rest of one
+// stays.
+describe("a secret holding & and ; is removed whole", () => {
+	const secret = "made-up-cut&q7;zx9";
 
-			const { text } = await failing(tool, args);
+	for (const [tool, args] of [
+		[
+			"update_deployment",
+			{ id: "dep-plain", deployment_config: { client_secret: secret } },
+		],
+		[
+			"update_organisation_auth_settings",
+			{ sso_settings: { type: "oidc", client_secret: secret } },
+		],
+		["update_feedback", { id: "fb-1", metadata: { client_secret: secret } }],
+	] as Array<[string, Json]>) {
+		it(tool, async () => {
+			writeFailure = `rejected detail:client_secret=${secret} for this record`;
 
-			assertNoSecrets(text, secrets, "the error");
-			assert.ok(text.includes(ordinary), text);
-		});
+			const { text, logged } = await failing(tool, args);
 
-		it(`${label}: network error`, async () => {
-			networkFailure = `socket closed after ${secrets.join(" and ")}`;
-
-			const { text } = await failing(tool, args);
-
-			assertNoSecrets(text, secrets, "the error");
-		});
-
-		it(`${label}: an ordinary error is unchanged`, async () => {
-			writeFailure = ordinary;
-
-			const { text } = await failing(tool, args);
-
-			assert.ok(text.includes(ordinary), text);
-			assert.ok(!text.includes(MARKER), text);
+			for (const [where, output] of [
+				["the error", text],
+				["the log", logged],
+			] as const) {
+				assert.ok(!output.includes("q7"), `${where}: ${output}`);
+				assert.ok(!output.includes("zx9"), `${where}: ${output}`);
+				assert.ok(output.includes("for this record"), `${where}: ${output}`);
+			}
 		});
 	}
 });
