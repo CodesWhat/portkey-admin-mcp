@@ -1,6 +1,10 @@
-import { definitionSecrets } from "./credential-redaction.js";
+import {
+	maskedSecrets,
+	redactCredentials,
+	redactParameterSchema,
+} from "./credential-redaction.js";
 
-// Parts of a write where the field names alone sort wrongly into secret or not.
+// Parts of a payload where the field names alone sort wrongly into secret or not.
 
 function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -11,30 +15,74 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * type and description, and only its values, such as a default, are secret.
  */
 export function schemaSecrets(schemas: unknown[]): unknown {
-	return definitionSecrets({
-		functions: schemas.map((parameters) => ({ parameters })),
-	});
+	return maskedSecrets(schemas, redactParameterSchema);
 }
 
 /**
- * `value` without the JSON schemas a model request or response holds
- * (`response_format`, and the Responses API's `text.format.schema`), and those
+ * A guardrail's checks as a read shows them. A check's JSON schema is read as a
+ * schema, so a property named like a credential can be written back.
+ */
+export function redactGuardrailChecks(checks: unknown): unknown {
+	const masked = redactCredentials(checks);
+	if (!Array.isArray(checks)) return masked;
+	return (masked as unknown[]).map((shown, index) => {
+		const check: unknown = checks[index];
+		if (!isObject(check) || !isObject(check.parameters)) return shown;
+		const { parameters } = shown as { parameters: Record<string, unknown> };
+		for (const key of ["schema", "jsonSchema"]) {
+			// A schema sent as a JSON string is left to the rules for any string.
+			if (isObject(check.parameters[key])) {
+				parameters[key] = redactParameterSchema(check.parameters[key]);
+			}
+		}
+		return shown;
+	});
+}
+
+// Where a model request or response holds a JSON schema: `response_format`,
+// vLLM's `guided_json`, Gemini's `generationConfig`, Anthropic's `output_format`
+// and `output_config`, and the Responses API's `text.format`, also inside the
+// `response` of a stream event.
+const OUTPUT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
+	["response_format"],
+	["guided_json"],
+	["generationConfig", "responseSchema"],
+	["generationConfig", "responseJsonSchema"],
+	["output_format", "schema"],
+	["output_config", "format", "schema"],
+	["text", "format", "schema"],
+	["response", "text", "format", "schema"],
+];
+
+/** `value` without what sits at `path`, which goes into `taken`. */
+function takePath(
+	value: unknown,
+	[key = "", ...rest]: readonly string[],
+	taken: unknown[],
+): unknown {
+	if (!isObject(value) || !Object.hasOwn(value, key)) return value;
+	if (rest.length > 0) {
+		return { ...value, [key]: takePath(value[key], rest, taken) };
+	}
+	const { [key]: found, ...others } = value;
+	taken.push(found);
+	return others;
+}
+
+/**
+ * `value` without the JSON schemas a model request or response holds, and those
  * schemas on their own.
  */
 export function splitOutputSchemas(value: unknown): {
 	settings: unknown;
 	schemas: unknown;
 } {
-	if (!isObject(value)) return { settings: value, schemas: undefined };
-	const { response_format, ...settings } = value;
-	const schemas = [response_format];
-	const { text } = settings;
-	if (isObject(text) && isObject(text.format)) {
-		const { schema, ...format } = text.format;
-		schemas.push(schema);
-		settings.text = { ...text, format };
-	}
-	return { settings, schemas: schemaSecrets(schemas) };
+	const taken: unknown[] = [];
+	const settings = OUTPUT_SCHEMA_PATHS.reduce(
+		(rest, path) => takePath(rest, path, taken),
+		value,
+	);
+	return { settings, schemas: schemaSecrets(taken) };
 }
 
 /**

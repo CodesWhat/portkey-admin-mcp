@@ -11,6 +11,7 @@ import {
 	PageSizeSchema,
 	PathIdSchema,
 } from "../lib/schemas.js";
+import { redactGuardrailChecks } from "../lib/secret-shapes.js";
 import {
 	type GuardrailMcpServerMappingConfig,
 	guardrailSecrets,
@@ -310,6 +311,14 @@ function buildUpdateGuardrailBody(params: {
 	return body;
 }
 
+/** A guardrail's name, checks and actions as a dry run shows them. */
+function redactGuardrail(data: { checks?: unknown }): Record<string, unknown> {
+	return {
+		...(redactCredentials(data) as Record<string, unknown>),
+		checks: redactGuardrailChecks(data.checks),
+	};
+}
+
 const replaceGuardrailMcpServerMappingsSchema = z.object(
 	GUARDRAILS_TOOL_SCHEMAS.replaceGuardrailMcpServerMappings,
 );
@@ -487,7 +496,7 @@ export function registerGuardrailsTools(
 				status: guardrail.status,
 				workspace_id: guardrail.workspace_id,
 				organisation_id: guardrail.organisation_id,
-				checks: redactCredentials(guardrail.checks),
+				checks: redactGuardrailChecks(guardrail.checks),
 				actions: redactCredentials(guardrail.actions),
 				created_at: guardrail.created_at,
 				last_updated_at: guardrail.last_updated_at,
@@ -637,15 +646,19 @@ export function registerGuardrailsTools(
 					checks: guardrail.checks,
 					actions: guardrail.actions,
 				};
+				const after = { ...before, ...updateData };
 				return jsonResult({
 					dry_run: true,
 					guardrail_id: params.guardrail_id,
 					id: guardrail.id,
 					slug: guardrail.slug,
 					message: `Would update guardrail "${params.guardrail_id}"`,
-					would_send: redactCredentials(updateData),
-					current: redactCredentials(before),
-					...diffRedactedForResult(before, { ...before, ...updateData }),
+					would_send: redactGuardrail(updateData),
+					current: redactGuardrail(before),
+					...diffRedactedForResult(before, after, {
+						before: redactGuardrail(before),
+						after: redactGuardrail(after),
+					}),
 				});
 			}
 

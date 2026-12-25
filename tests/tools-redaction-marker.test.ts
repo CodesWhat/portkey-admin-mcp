@@ -338,6 +338,239 @@ describe("guardrail writes reject the redaction marker", () => {
 	});
 });
 
+describe("a guardrail check's JSON schema on read", () => {
+	const checks = (schema: unknown, jsonSchema: unknown = schema) => [
+		{ id: "default.jsonSchema", parameters: { schema, not: true } },
+		{ id: "default.jsonSchema", parameters: { jsonSchema } },
+	];
+	const plain = {
+		type: "object",
+		properties: {
+			password: { type: "string", minLength: 8, description: "Login" },
+			api_key: {
+				anyOf: [{ type: "string", format: "uuid" }, { type: "null" }],
+			},
+			token_type: { type: "string", enum: ["a", "b"] },
+			credentials: {
+				type: "object",
+				properties: { user: { type: "string", default: null } },
+				required: ["user"],
+			},
+		},
+		required: ["password"],
+		dependentRequired: { password: ["api_key"] },
+	};
+	const loaded = {
+		type: "object",
+		properties: {
+			password: {
+				type: "string",
+				default: "made-up-default-261",
+				const: "made-up-const-262",
+				examples: ["made-up-example-263"],
+				value: "made-up-unknown-264",
+				"x-samples": ["made-up-extension-265"],
+			},
+			api_key: ["made-up-not-a-schema-266"],
+			credentials: {
+				type: "object",
+				properties: {
+					user: { type: "string", default: "made-up-nested-267" },
+				},
+			},
+			endpoint_url: "https://u:made-up-url-268@h.example",
+			secret: { enum: [{ value: "made-up-enum-270" }] },
+		},
+		default: { password: "made-up-object-269" },
+		dependencies: { password: [{ value: "made-up-list-271" }] },
+	};
+	const masked = {
+		type: "object",
+		properties: {
+			password: {
+				type: "string",
+				default: REDACTED,
+				const: REDACTED,
+				examples: [REDACTED],
+				value: REDACTED,
+				"x-samples": REDACTED,
+			},
+			api_key: REDACTED,
+			credentials: {
+				type: "object",
+				properties: { user: { type: "string", default: REDACTED } },
+			},
+			endpoint_url: `https://${REDACTED}@h.example`,
+			secret: { enum: REDACTED },
+		},
+		default: { password: REDACTED },
+		dependencies: { password: REDACTED },
+	};
+
+	const readChecks = async (stored: unknown) => {
+		getResponse = { id: "guard_abc", name: "g", checks: stored };
+		const result = await guardrailTool("get_guardrail")({
+			guardrail_id: "guard_abc",
+		});
+		return parseToolResult(result).checks;
+	};
+
+	it("shows a credential-named property's schema and writes it back", async () => {
+		const shown = await readChecks(checks(plain));
+		assert.deepEqual(shown, checks(plain));
+
+		calls = [];
+		await guardrailTool("update_guardrail")({
+			guardrail_id: "guard_abc",
+			checks: shown,
+		});
+		assert.deepEqual(calls[0]?.body, { checks: checks(plain) });
+	});
+
+	it("masks the values and refuses them on write", async () => {
+		const shown = await readChecks(checks(loaded));
+		assert.deepEqual(shown, checks(masked));
+
+		calls = [];
+		await assertRejectedBeforeNetwork(
+			() =>
+				guardrailTool("update_guardrail")({
+					guardrail_id: "guard_abc",
+					checks: shown,
+				}),
+			[
+				"checks[0].parameters.schema.properties.password.default",
+				"checks[1].parameters.jsonSchema.properties.password.const",
+				"checks[1].parameters.jsonSchema.properties.api_key",
+			],
+		);
+	});
+
+	it("reads a dry run the same way", async () => {
+		getResponse = { id: "guard_abc", name: "g", checks: checks(loaded) };
+		const result = await guardrailTool("update_guardrail")({
+			guardrail_id: "guard_abc",
+			checks: checks(plain),
+			dry_run: true,
+		});
+		const shown = parseToolResult(result) as {
+			would_send: { checks: unknown };
+			current: { checks: unknown };
+		};
+
+		assert.deepEqual(shown.would_send.checks, checks(plain));
+		assert.deepEqual(shown.current.checks, checks(masked));
+		assert.ok(!JSON.stringify(shown).includes("made-up-"));
+	});
+
+	const dryRun = async (stored: unknown, sent: unknown) => {
+		getResponse = { id: "guard_abc", name: "g", checks: stored };
+		const result = await guardrailTool("update_guardrail")({
+			guardrail_id: "guard_abc",
+			checks: sent,
+			dry_run: true,
+		});
+		return parseToolResult(result).changes;
+	};
+	const check = (properties: unknown) => ({
+		id: "default.jsonSchema",
+		parameters: { schema: { type: "object", properties } },
+	});
+	const AT = "checks[0].parameters.schema.properties";
+
+	it("lists a changed default under auth without showing it", async () => {
+		const properties = (value: string) => ({
+			auth: { type: "string", default: value },
+			password: { type: "string", default: "made-up-kept-281" },
+		});
+
+		assert.deepEqual(
+			await dryRun(
+				[check(properties("made-up-old-282"))],
+				[check(properties("made-up-new-283"))],
+			),
+			[
+				{
+					path: `${AT}.auth.default`,
+					op: "replace",
+					before: REDACTED,
+					after: REDACTED,
+				},
+			],
+		);
+	});
+
+	it("shows a changed keyword under a credential name", async () => {
+		assert.deepEqual(
+			await dryRun(
+				[check({ password: { type: "string", minLength: 8 } })],
+				[check({ password: { type: "string", minLength: 12 } })],
+			),
+			[
+				{
+					path: `${AT}.password.minLength`,
+					op: "replace",
+					before: 8,
+					after: 12,
+				},
+			],
+		);
+	});
+
+	it("reports a change inside a hidden value where the value is hidden", async () => {
+		const properties = (name: string) => ({
+			api_key: [name],
+			password: { type: "string", value: { [name]: 1 } },
+			secret: { enum: ["a", { value: name }] },
+		});
+
+		assert.deepEqual(
+			await dryRun(
+				[check(properties("made-up-old-284"))],
+				[check(properties("made-up-new-285"))],
+			),
+			["api_key", "password.value", "secret.enum"].map((path) => ({
+				path: `${AT}.${path}`,
+				op: "replace",
+				before: REDACTED,
+				after: REDACTED,
+			})),
+		);
+		assert.deepEqual(
+			await dryRun(
+				[check(properties("made-up-old-284"))],
+				[check(properties("made-up-old-284"))],
+			),
+			[],
+		);
+	});
+
+	it("shows an added or removed check as a read does", async () => {
+		const kept = check({});
+
+		assert.deepEqual(await dryRun([kept], [kept, ...checks(loaded)]), [
+			...checks(masked).map((after, index) => ({
+				path: `checks[${index + 1}]`,
+				op: "add",
+				after,
+			})),
+		]);
+		assert.deepEqual(await dryRun([kept, ...checks(loaded)], [kept]), [
+			...checks(masked).map((before, index) => ({
+				path: `checks[${index + 1}]`,
+				op: "remove",
+				before,
+			})),
+		]);
+	});
+
+	it("leaves a schema sent as a JSON string as it was", async () => {
+		const stored = checks(JSON.stringify(plain));
+
+		assert.deepEqual(await readChecks(stored), stored);
+	});
+});
+
 describe("config writes reject the redaction marker", () => {
 	const targets = [{ provider: "openai" }, { virtual_key: REDACTED }];
 
