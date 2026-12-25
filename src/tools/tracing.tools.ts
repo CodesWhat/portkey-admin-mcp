@@ -1,8 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { assertNoRedactedMarkers } from "../lib/credential-redaction.js";
 import { numberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
-import { jsonResult } from "./utils.js";
+import { CREATE_MARKER_HINT, jsonResult, scrubWriteErrors } from "./utils.js";
 
 const TRACING_TOOL_SCHEMAS = {
 	createFeedback: {
@@ -56,12 +57,17 @@ export function registerTracingTools(
 			inputSchema: TRACING_TOOL_SCHEMAS.createFeedback,
 		},
 		async (params) => {
-			const result = await service.tracing.createFeedback({
-				trace_id: params.trace_id,
-				value: params.value,
-				weight: params.weight,
-				metadata: params.metadata,
-			});
+			const { metadata } = params;
+			// Audit logs mask credential-named metadata keys.
+			assertNoRedactedMarkers({ metadata }, CREATE_MARKER_HINT);
+			const result = await scrubWriteErrors({ metadata }, () =>
+				service.tracing.createFeedback({
+					trace_id: params.trace_id,
+					value: params.value,
+					weight: params.weight,
+					metadata,
+				}),
+			);
 			return jsonResult({
 				message: `Successfully created feedback for trace "${params.trace_id}"`,
 				status: result.status,
@@ -79,11 +85,17 @@ export function registerTracingTools(
 			inputSchema: TRACING_TOOL_SCHEMAS.updateFeedback,
 		},
 		async (params) => {
-			const result = await service.tracing.updateFeedback(params.id, {
-				value: params.value,
-				weight: params.weight,
-				metadata: params.metadata,
-			});
+			const { metadata } = params;
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would overwrite the stored values.
+			assertNoRedactedMarkers({ metadata });
+			const result = await scrubWriteErrors({ metadata }, () =>
+				service.tracing.updateFeedback(params.id, {
+					value: params.value,
+					weight: params.weight,
+					metadata,
+				}),
+			);
 			return jsonResult({
 				message: `Successfully updated feedback "${params.id}"`,
 				status: result.status,

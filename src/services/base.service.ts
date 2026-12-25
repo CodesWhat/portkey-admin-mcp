@@ -602,21 +602,31 @@ export class BaseService {
 	}
 
 	/** Write to a `/v2`-only admin endpoint. See {@link toV2BaseUrl}. */
-	protected async postV2<T>(path: string, body?: unknown): Promise<T> {
+	protected async postV2<T>(
+		path: string,
+		body?: unknown,
+		sentSecrets?: unknown,
+	): Promise<T> {
 		return this.rejectNoContent(
 			await this.executeRequest<T>("POST", path, {
 				body,
 				baseUrl: this.v2BaseUrl,
+				sentSecrets,
 			}),
 		);
 	}
 
 	/** Update a `/v2`-only admin endpoint. See {@link toV2BaseUrl}. */
-	protected async putV2<T>(path: string, body?: unknown): Promise<T> {
+	protected async putV2<T>(
+		path: string,
+		body?: unknown,
+		sentSecrets?: unknown,
+	): Promise<T> {
 		return this.rejectNoContent(
 			await this.executeRequest<T>("PUT", path, {
 				body,
 				baseUrl: this.v2BaseUrl,
+				sentSecrets,
 			}),
 		);
 	}

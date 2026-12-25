@@ -2,7 +2,6 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	assertNoRedactedMarkers,
-	definitionSecrets,
 	redactToolDefinition,
 } from "../lib/credential-redaction.js";
 import { redactActiveValues } from "../lib/redact-values.js";
@@ -22,6 +21,10 @@ import {
 } from "../lib/schemas.js";
 import { detectTemplateFormat } from "../lib/template-format.js";
 import type { PortkeyService } from "../services/index.js";
+import {
+	completionSecrets,
+	promptSecrets,
+} from "../services/prompts.service.js";
 import type { RawGetPromptResponse } from "../services/prompts.types.js";
 import { jsonResult, scrubWriteErrors } from "./utils.js";
 
@@ -377,17 +380,22 @@ function extractPromptTemplateString(template: unknown): string {
 	return typeof inner === "string" ? inner : JSON.stringify(inner);
 }
 
-// Prompt text may mention the marker, so only the definitions are checked.
-function assertNoMaskedDefinitions({
+// Prompt text may mention the marker, so it isn't checked. Reads mask the
+// definitions, and audit logs mask credential names in all four of these.
+function assertNoMaskedValues({
 	tools,
 	functions,
+	parameters,
+	template_metadata,
 }: {
 	tools?: unknown;
 	functions?: unknown;
+	parameters?: unknown;
+	template_metadata?: unknown;
 }): void {
 	assertNoRedactedMarkers(
-		{ tools, functions },
-		"tools and functions are sent whole: send the real value, or leave that argument out.",
+		{ tools, functions, parameters, template_metadata },
+		"tools, functions, parameters and template_metadata are sent whole: send the real value, or leave that argument out.",
 	);
 }
 
@@ -541,7 +549,7 @@ export function registerPromptsTools(
 		},
 		async (rawParams) => {
 			const params = createPromptSchema.parse(rawParams);
-			assertNoMaskedDefinitions(params);
+			assertNoMaskedValues(params);
 			// createPromptSchema.superRefine already requires string or messages,
 			// so normalizePromptTemplateString cannot return undefined here.
 			const templateString = normalizePromptTemplateString(params) as string;
@@ -561,7 +569,7 @@ export function registerPromptsTools(
 				});
 			}
 
-			const secrets = definitionSecrets(params);
+			const secrets = promptSecrets(params);
 			const result = await scrubWriteErrors(secrets, () =>
 				service.prompts.createPrompt(
 					{
@@ -696,7 +704,7 @@ export function registerPromptsTools(
 			inputSchema: PROMPTS_TOOL_SCHEMAS.updatePrompt,
 		},
 		async (params) => {
-			assertNoMaskedDefinitions(params);
+			assertNoMaskedValues(params);
 			const { prompt_id, dry_run, messages, ...updateData } = params;
 			const templateString = normalizePromptTemplateString({
 				string: updateData.string,
@@ -720,7 +728,7 @@ export function registerPromptsTools(
 				});
 			}
 
-			const secrets = definitionSecrets(updateData);
+			const secrets = promptSecrets(updateData);
 			const result = await scrubWriteErrors(secrets, () =>
 				service.prompts.updatePrompt(
 					prompt_id,
@@ -861,10 +869,12 @@ export function registerPromptsTools(
 		},
 		async (params) => {
 			assertNoReservedHyperparameters(params.hyperparameters);
-			const result = await service.prompts.renderPrompt(params.prompt_id, {
-				variables: params.variables,
-				hyperparameters: params.hyperparameters,
-			});
+			const result = await scrubWriteErrors(completionSecrets(params), () =>
+				service.prompts.renderPrompt(params.prompt_id, {
+					variables: params.variables,
+					hyperparameters: params.hyperparameters,
+				}),
+			);
 
 			// The render response is the full request body Portkey would send, so
 			// pass every key other than messages/model through as a hyperparameter.
@@ -893,14 +903,13 @@ export function registerPromptsTools(
 		},
 		async (params) => {
 			assertNoReservedHyperparameters(params.hyperparameters);
-			const result = await service.prompts.runPromptCompletion(
-				params.prompt_id,
-				{
+			const result = await scrubWriteErrors(completionSecrets(params), () =>
+				service.prompts.runPromptCompletion(params.prompt_id, {
 					variables: params.variables,
 					metadata: params.metadata,
 					hyperparameters: params.hyperparameters,
 					stream: false,
-				},
+				}),
 			);
 
 			const choice = result.choices?.[0];
@@ -957,12 +966,12 @@ export function registerPromptsTools(
 		},
 		async (rawParams) => {
 			const params = migratePromptSchema.parse(rawParams);
-			assertNoMaskedDefinitions(params);
+			assertNoMaskedValues(params);
 			// migratePromptSchema.superRefine already requires string or messages,
 			// so normalizePromptTemplateString cannot return undefined here.
 			const templateString = normalizePromptTemplateString(params) as string;
 
-			const secrets = definitionSecrets(params);
+			const secrets = promptSecrets(params);
 			const result = await scrubWriteErrors(secrets, () =>
 				service.prompts.migratePrompt(
 					{

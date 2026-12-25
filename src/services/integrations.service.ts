@@ -1,3 +1,4 @@
+import { configurationSecrets } from "../lib/secret-shapes.js";
 import { BaseService } from "./base.service.js";
 import type { SecretMapping } from "./shared.types.js";
 
@@ -335,6 +336,29 @@ function readFlag(value: boolean | number | string | null): boolean | null {
 	return value as boolean | null;
 }
 
+/**
+ * What an integration write must keep out of errors and logs. `key` and the AWS
+ * external ID are listed under `secret` because their names don't say they are
+ * one. Pricing is left out, since names such as request_token would read as
+ * credentials, and so are the secret_mappings references.
+ */
+export function integrationSecrets({
+	key,
+	configurations,
+}: Pick<UpdateIntegrationRequest, "key" | "configurations">): unknown {
+	return {
+		sent: configurationSecrets(configurations),
+		secret: [key, configurations?.aws_external_id],
+	};
+}
+
+/** `integrationSecrets` for the per-model hosts and headers. */
+export function integrationModelSecrets({
+	models,
+}: UpdateIntegrationModelsRequest): unknown {
+	return models.map((model) => configurationSecrets(model.configurations));
+}
+
 export class IntegrationsService extends BaseService {
 	// Get current public catalog pricing (USD cents per token/unit).
 	async getModelPricing(
@@ -364,7 +388,11 @@ export class IntegrationsService extends BaseService {
 	async createIntegration(
 		data: CreateIntegrationRequest,
 	): Promise<CreateIntegrationResponse> {
-		return this.post<CreateIntegrationResponse>("/integrations", data);
+		return this.post<CreateIntegrationResponse>(
+			"/integrations",
+			data,
+			integrationSecrets(data),
+		);
 	}
 
 	// Get a specific integration by slug
@@ -379,7 +407,12 @@ export class IntegrationsService extends BaseService {
 		slug: string,
 		data: UpdateIntegrationRequest,
 	): Promise<{ success: boolean }> {
-		await this.put(`/integrations/${this.encodePathSegment(slug)}`, data);
+		await this.put(
+			`/integrations/${this.encodePathSegment(slug)}`,
+			data,
+			undefined,
+			integrationSecrets(data),
+		);
 		return { success: true };
 	}
 
@@ -432,6 +465,8 @@ export class IntegrationsService extends BaseService {
 		await this.put(
 			`/integrations/${this.encodePathSegment(slug)}/models`,
 			data,
+			undefined,
+			integrationModelSecrets(data),
 		);
 		return { success: true };
 	}

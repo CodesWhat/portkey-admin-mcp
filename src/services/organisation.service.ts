@@ -6,6 +6,7 @@ import {
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
+	JWK_PRIVATE_MEMBERS,
 	JwtAuthSettingsSchema,
 	ListAuthDomainsResponseSchema,
 	type ListScimGroupMappingsRequestSchema,
@@ -40,6 +41,23 @@ const ENFORCEMENTS_PATH = "/admin/organisation/enforcements";
 const SECURITY_PATH = "/admin/organisation/security-settings";
 const AUTH_PATH = "/admin/organisation/auth-settings";
 
+/**
+ * What an auth settings write must keep out of errors. The private members of
+ * the SSO client key set are listed under `secret` because their names don't
+ * say they are one.
+ */
+export function organisationAuthSecrets(
+	data: z.infer<typeof UpdateOrganisationAuthSettingsRequestSchema>,
+): unknown {
+	const keys = (data.sso_settings ?? data.oidc_settings)?.jwks?.keys;
+	const secret = (Array.isArray(keys) ? keys : []).flatMap((key) =>
+		JWK_PRIVATE_MEMBERS.map(
+			(member) => (key as Record<string, unknown> | null)?.[member],
+		),
+	);
+	return { sent: data, secret };
+}
+
 export class OrganisationService extends BaseService {
 	async getOrganisationSettings(): Promise<
 		z.infer<typeof OrganisationSettingsSchema>
@@ -50,7 +68,7 @@ export class OrganisationService extends BaseService {
 		data: z.infer<typeof UpdateOrganisationSettingsRequestSchema>,
 	): Promise<z.infer<typeof OrganisationSettingsSchema>> {
 		return OrganisationSettingsSchema.parse(
-			await this.putV2(SETTINGS_PATH, data),
+			await this.putV2(SETTINGS_PATH, data, data),
 		);
 	}
 
@@ -168,7 +186,7 @@ export class OrganisationService extends BaseService {
 		data: z.infer<typeof UpdateOrganisationAuthSettingsRequestSchema>,
 	): Promise<z.infer<typeof OrganisationAuthSettingsUpdateResponseSchema>> {
 		return OrganisationAuthSettingsUpdateResponseSchema.parse(
-			await this.putV2(AUTH_PATH, data),
+			await this.putV2(AUTH_PATH, data, organisationAuthSecrets(data)),
 		);
 	}
 
@@ -179,7 +197,7 @@ export class OrganisationService extends BaseService {
 		data: z.infer<typeof UpdateJwtAuthSettingsRequestSchema>,
 	): Promise<z.infer<typeof JwtAuthSettingsSchema>> {
 		return JwtAuthSettingsSchema.parse(
-			await this.putV2(`${AUTH_PATH}/jwt`, data),
+			await this.putV2(`${AUTH_PATH}/jwt`, data, data),
 		);
 	}
 

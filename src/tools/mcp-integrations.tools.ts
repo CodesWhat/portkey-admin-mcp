@@ -6,17 +6,18 @@ import {
 } from "../lib/credential-redaction.js";
 import { CurrentPageSchema, pageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
-import type {
-	McpIntegration,
-	McpIntegrationMetadata,
-	McpIntegrationWorkspace,
+import {
+	type McpIntegration,
+	type McpIntegrationMetadata,
+	type McpIntegrationWorkspace,
+	mcpIntegrationSecrets,
 } from "../services/mcp-integrations.service.js";
 import {
 	createSecretMappingSchema,
 	uniqueSecretMappingsSchema,
 } from "./secret-mapping.schemas.js";
 import { resourceTagsSchema } from "./tags.schemas.js";
-import { jsonResult } from "./utils.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 const mcpSecretMappingSchema = createSecretMappingSchema({
 	allowKeyTarget: false,
@@ -412,7 +413,7 @@ export function registerMcpIntegrationsTools(
 			const params = createMcpIntegrationSchema.parse(rawParams);
 			assertNoRedactedMarkers(params);
 			const { custom_headers, configurations, ...rest } = params;
-			const result = await service.mcpIntegrations.createMcpIntegration({
+			const body = {
 				...rest,
 				...(configurations !== undefined || custom_headers !== undefined
 					? {
@@ -422,7 +423,10 @@ export function registerMcpIntegrationsTools(
 							},
 						}
 					: {}),
-			});
+			};
+			const result = await scrubWriteErrors(mcpIntegrationSecrets(body), () =>
+				service.mcpIntegrations.createMcpIntegration(body),
+			);
 			return jsonResult({
 				message: `Successfully created MCP integration "${params.name}"`,
 				id: result.id,
@@ -466,7 +470,7 @@ export function registerMcpIntegrationsTools(
 			// carries the marker would overwrite the stored password.
 			assertNoRedactedMarkers(params);
 			const { id, custom_headers, configurations, ...rest } = params;
-			await service.mcpIntegrations.updateMcpIntegration(id, {
+			const body = {
 				...rest,
 				...(configurations !== undefined || custom_headers !== undefined
 					? {
@@ -476,7 +480,10 @@ export function registerMcpIntegrationsTools(
 							},
 						}
 					: {}),
-			});
+			};
+			await scrubWriteErrors(mcpIntegrationSecrets(body), () =>
+				service.mcpIntegrations.updateMcpIntegration(id, body),
+			);
 			return jsonResult({
 				message: `Successfully updated MCP integration "${id}"`,
 				success: true,

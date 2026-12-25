@@ -41,6 +41,14 @@ release until that reference and the release notes say so.
 - A failed write's error could keep the last word of a key you sent if a header's value ended in the same word, or if `%20` came right before it. It could also keep the end of a secret you sent that holds a character such as `&`, `;` or a space, when Portkey repeated it after a name like `client_secret=`. All of these are removed now.
 - A failed write's error could keep a secret you sent in its `code`, `slug` or `type`. They're scrubbed like the message now.
 - Error text that already had `[REDACTED]` after a credential name came back with an extra `]`. It doesn't now.
+- A failed integration, secret reference, guardrail or MCP integration write could repeat a credential you'd sent, in the error and the log. It's removed now.
+- The same goes for `insert_log`, `render_prompt`, `run_prompt_completion`, `create_api_key`, `invite_user`, feedback and log export metadata, and a prompt's `parameters` and `template_metadata`.
+- Deployment and organisation settings writes did the same. They remove your credentials from both now.
+- `update_jwt_auth_settings`, `update_organisation_settings`, `register_deployment` and `update_deployment` sent `[REDACTED]` as a real value. They refuse it now.
+- So do `create_prompt`, `update_prompt` and `migrate_prompt` for `parameters` and `template_metadata`, and `create_api_key`, `invite_user`, feedback and log export writes for their metadata.
+- `create_virtual_key` sent an empty or blank `key` for `bedrock` and `sagemaker` when it was the only credential. That's refused now. Other providers can still send one.
+- A failed `create_virtual_key` with a Vertex service account blanked the whole account in the error, project ID and client email included. Only its credentials are removed now.
+- `create_virtual_key` now trims `aws_auth_type`. Its missing-credential error also says Vertex and Azure Entra credentials can come through `secret_mappings`.
 
 ## [0.17.1] - 2026-12-24
 

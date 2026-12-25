@@ -11,12 +11,13 @@ import {
 	PageSizeSchema,
 	PathIdSchema,
 } from "../lib/schemas.js";
-import type {
-	GuardrailMcpServerMappingConfig,
-	UpdateGuardrailRequest,
+import {
+	type GuardrailMcpServerMappingConfig,
+	guardrailSecrets,
+	type UpdateGuardrailRequest,
 } from "../services/guardrails.service.js";
 import type { PortkeyService } from "../services/index.js";
-import { jsonResult } from "./utils.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 // Zod schemas for guardrail check parameters. `checks` is sent whole, so an
 // entry is loose: a stripped field would be removed from the stored check.
@@ -509,14 +510,17 @@ export function registerGuardrailsTools(
 		async (rawParams) => {
 			const params = createGuardrailSchema.parse(rawParams);
 			assertNoRedactedMarkers(params);
-			const result = await service.guardrails.createGuardrail({
+			const body = {
 				name: params.name,
 				...(params.target === undefined ? {} : { target: params.target }),
 				checks: params.checks,
 				actions: params.actions,
 				workspace_id: params.workspace_id,
 				organisation_id: params.organisation_id,
-			});
+			};
+			const result = await scrubWriteErrors(guardrailSecrets(body), () =>
+				service.guardrails.createGuardrail(body),
+			);
 			return jsonResult({
 				message: `Successfully created guardrail "${params.name}"`,
 				id: result.id,
@@ -645,9 +649,8 @@ export function registerGuardrailsTools(
 				});
 			}
 
-			const result = await service.guardrails.updateGuardrail(
-				params.guardrail_id,
-				updateData,
+			const result = await scrubWriteErrors(guardrailSecrets(updateData), () =>
+				service.guardrails.updateGuardrail(params.guardrail_id, updateData),
 			);
 			return jsonResult({
 				message: `Successfully updated guardrail "${params.guardrail_id}"`,

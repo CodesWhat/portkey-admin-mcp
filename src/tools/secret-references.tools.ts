@@ -6,8 +6,11 @@ import {
 } from "../lib/credential-redaction.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
-import type { SecretManagerType } from "../services/secret-references.service.js";
-import { jsonResult } from "./utils.js";
+import {
+	type SecretManagerType,
+	secretReferenceSecrets,
+} from "../services/secret-references.service.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 const authFields = {
 	aws_auth_type: z
@@ -470,8 +473,10 @@ export function registerSecretReferencesTools(
 			assertNoRedactedMarkers(params);
 			validateWorkspaceAccess(params);
 			validateManagerAuth(params.manager_type, params.auth_config);
-			const result =
-				await service.secretReferences.createSecretReference(params);
+			const result = await scrubWriteErrors(
+				secretReferenceSecrets(params),
+				() => service.secretReferences.createSecretReference(params),
+			);
 			return jsonResult({
 				message: `Successfully created Secret Reference "${result.slug}"`,
 				id: result.id,
@@ -560,7 +565,9 @@ export function registerSecretReferencesTools(
 				throw new Error("Provide at least one field to update");
 			}
 			if (updates.auth_config) validateAuthUpdate(updates.auth_config);
-			await service.secretReferences.updateSecretReference(id, updates);
+			await scrubWriteErrors(secretReferenceSecrets(updates), () =>
+				service.secretReferences.updateSecretReference(id, updates),
+			);
 			return jsonResult({
 				message: `Successfully updated Secret Reference "${id}"`,
 				success: true,

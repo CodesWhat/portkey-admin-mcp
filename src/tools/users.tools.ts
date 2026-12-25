@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { assertNoRedactedMarkers } from "../lib/credential-redaction.js";
 import {
 	CurrentPageSchema,
 	numberInput,
@@ -11,7 +12,13 @@ import type {
 	PortkeyUser,
 	UserInvite,
 } from "../services/users.service.js";
-import { formatFullName, jsonResult } from "./utils.js";
+import { inviteSecrets } from "../services/users.service.js";
+import {
+	CREATE_MARKER_HINT,
+	formatFullName,
+	jsonResult,
+	scrubWriteErrors,
+} from "./utils.js";
 
 const USERS_TOOL_SCHEMAS = {
 	listAllUsers: {
@@ -236,7 +243,19 @@ export function registerUsersTools(
 			inputSchema: USERS_TOOL_SCHEMAS.inviteUser,
 		},
 		async (params) => {
-			const result = await service.users.inviteUser(params);
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would store the mask.
+			assertNoRedactedMarkers(
+				{
+					workspace_api_key_details: {
+						metadata: params.workspace_api_key_details?.metadata,
+					},
+				},
+				CREATE_MARKER_HINT,
+			);
+			const result = await scrubWriteErrors(inviteSecrets(params), () =>
+				service.users.inviteUser(params),
+			);
 			return jsonResult({
 				message: `Successfully invited ${params.email} as ${params.role}`,
 				invite_id: result.id,
