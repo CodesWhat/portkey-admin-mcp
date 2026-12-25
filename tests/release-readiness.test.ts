@@ -306,12 +306,62 @@ test("release assets get an SBOM and attestations without gating the npm publish
 	assert.match(attestJob, /actions\/attest@[0-9a-f]{40}/);
 	assert.match(attestJob, /sbom-path:/);
 	assert.match(attestJob, /gh release upload .* --clobber/);
+	// The signed provenance bundles ship as <asset>.intoto.jsonl assets.
+	assert.match(
+		attestJob,
+		/Attest tarball build provenance\n\s+id: attest-tarball\n/,
+	);
+	assert.match(
+		attestJob,
+		/TARBALL_BUNDLE: \$\{\{ steps\.attest-tarball\.outputs\.bundle-path \}\}/,
+	);
+	assert.equal(
+		attestJob.match(/outputs\.bundle-path/g)?.length,
+		2,
+		"bundle paths reach the shell through env only",
+	);
+	assert.match(attestJob, /if \[\[ ! -s "\$bundle" \]\]; then[\s\S]*?exit 1/);
+	assert.match(attestJob, /\$\(basename "\$asset"\)\.intoto\.jsonl/);
+	assert.match(
+		attestJob,
+		/Release tag moved after validation[\s\S]*?attach_provenance "\$TARBALL" "\$TARBALL_BUNDLE"[\s\S]*?gh release upload/,
+		"the tag-moved check must run before any asset is prepared or uploaded",
+	);
 	assert.doesNotMatch(
 		publishJob,
 		/attest-release-assets/,
 		"publish-npm must not wait on the attestation job",
 	);
 	assert.match(publishJob, /--provenance/);
+});
+
+test("the dev PR CodeQL scan never uploads and only reads", () => {
+	const workflow = readFileSync(
+		`${root}.github/workflows/codeql-dev.yml`,
+		"utf8",
+	);
+
+	assert.match(workflow, /pull_request:\n\s+branches: \["dev\/\*\*"\]/);
+	assert.doesNotMatch(workflow, /^\s*(push|schedule|pull_request_target):/m);
+	assert.doesNotMatch(workflow, /^\s*paths(-ignore)?:/m);
+	assert.match(workflow, /^permissions: \{\}$/m);
+	assert.match(workflow, /^ {4}permissions:\n {6}contents: read\n(?! {6})/m);
+	assert.doesNotMatch(workflow, /:\s*write\b/);
+	// Anchored, so the header comment can't satisfy it.
+	assert.match(workflow, /^ {10}upload: never$/m);
+	assert.match(
+		workflow,
+		/^ {6}CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"$/m,
+		"the gate has to see the whole tree, not only the PR's lines",
+	);
+	assert.doesNotMatch(workflow, /continue-on-error/);
+	assert.doesNotMatch(workflow, /upload: (always|failure-only)|upload-sarif/);
+	assert.match(workflow, /upload-database: false/);
+	assert.match(workflow, /persist-credentials: false/);
+	assert.match(
+		workflow,
+		/node scripts\/check-codeql-results\.mjs "\$SARIF_DIR"/,
+	);
 });
 
 test("the MCPB manifest tracks the package and keeps the API key in the secret store", () => {
@@ -415,10 +465,18 @@ test("the release workflow builds, attests and uploads the MCPB bundle", () => {
 	);
 	assert.match(
 		attestJob,
-		/Attest MCPB build provenance\n\s+if: needs\.package-mcpb\.result == 'success'\n\s+uses: actions\/attest-build-provenance@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+subject-path: \$\{\{ steps\.assets\.outputs\.mcpb \}\}/,
+		/Attest MCPB build provenance\n\s+if: needs\.package-mcpb\.result == 'success'\n\s+id: attest-mcpb\n\s+uses: actions\/attest-build-provenance@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+subject-path: \$\{\{ steps\.assets\.outputs\.mcpb \}\}/,
 	);
 	assert.match(attestJob, /::warning::[^\n]*no \.mcpb bundle/);
 	assert.match(attestJob, /assets\+=\("\$MCPB"\)/);
+	assert.match(
+		attestJob,
+		/MCPB_BUNDLE: \$\{\{ steps\.attest-mcpb\.outputs\.bundle-path \}\}/,
+	);
+	assert.match(
+		attestJob,
+		/if \[\[ -n "\$MCPB" \]\]; then\n\s+attach_provenance "\$MCPB" "\$MCPB_BUNDLE"/,
+	);
 	assert.match(
 		attestJob,
 		/gh release upload "\$RELEASE_TAG" "\$\{assets\[@\]\}" --clobber/,

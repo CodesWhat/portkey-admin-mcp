@@ -1,0 +1,63 @@
+# CodeQL for PRs into dev branches. The repo's CodeQL default setup only covers
+# main and PRs into main, and it stays as it is. This scan never uploads
+# (upload: never): GitHub rejects SARIF from a workflow while default setup is
+# enabled, and main's code_scanning rule should only see default setup's results.
+# scripts/check-codeql-results.mjs gates the SARIF here instead.
+name: CodeQL (dev PRs)
+
+on:
+  pull_request:
+    branches: ["dev/**"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: codeql-dev-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    env:
+      # Report the whole tree, not only lines in the PR diff, so the gate sees
+      # close to what the promotion PR will.
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          upload: never
+          upload-database: false
+          output: ${{ runner.temp }}/codeql-results
+          category: /language:${{ matrix.language }}
+
+      - name: Check results
+        env:
+          SARIF_DIR: ${{ runner.temp }}/codeql-results
+        run: node scripts/check-codeql-results.mjs "$SARIF_DIR"

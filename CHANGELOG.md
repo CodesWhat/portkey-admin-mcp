@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Releases now carry the signed build provenance for the npm tarball and the MCPB bundle as `.intoto.jsonl` files, so you can pass one to `gh attestation verify --bundle`.
+
 ### Changed
 
 - The website marks the events of a page opened with `?utm_source=codeswhat-test`, so our own checks of the live site can be filtered out. Following a link loads a new page, so each page a check opens needs the parameter. No other campaign parameter or click ID is collected.
