@@ -89,7 +89,7 @@ Stryker mutates the security-critical core (`src/lib/auth.ts`, `security.ts`,
 `http-app.ts`, `credential-redaction.ts`, `limits.ts`, `request-path.ts`,
 `path-segment.ts` and `src/services/base.service.ts`) and reports which mutants
 the tests miss. The `Mutation` workflow runs it weekly and on manual dispatch,
-not on pull requests. It runs one job per shard (`core`, `server` and `tools`,
+not on pull requests. It runs one job per shard (`redaction`, `core`, `server`, `tools` and `services`,
 defined in `stryker.config.mjs`) and publishes each score in its job summary and
 a `mutation-report-<shard>` artifact. A shard fails when its score drops below
 85% (the first full run on 2026-12-14 scored 88.82%).
