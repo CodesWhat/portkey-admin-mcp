@@ -11,9 +11,10 @@ import {
 	PageSizeSchema,
 	PathIdSchema,
 } from "../lib/schemas.js";
-import type {
-	GuardrailMcpServerMappingConfig,
-	UpdateGuardrailRequest,
+import {
+	type GuardrailMcpServerMappingConfig,
+	guardrailSecrets,
+	type UpdateGuardrailRequest,
 } from "../services/guardrails.service.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult, scrubWriteErrors } from "./utils.js";
@@ -517,7 +518,7 @@ export function registerGuardrailsTools(
 				workspace_id: params.workspace_id,
 				organisation_id: params.organisation_id,
 			};
-			const result = await scrubWriteErrors(body, () =>
+			const result = await scrubWriteErrors(guardrailSecrets(body), () =>
 				service.guardrails.createGuardrail(body),
 			);
 			return jsonResult({
@@ -648,7 +649,7 @@ export function registerGuardrailsTools(
 				});
 			}
 
-			const result = await scrubWriteErrors(updateData, () =>
+			const result = await scrubWriteErrors(guardrailSecrets(updateData), () =>
 				service.guardrails.updateGuardrail(params.guardrail_id, updateData),
 			);
 			return jsonResult({

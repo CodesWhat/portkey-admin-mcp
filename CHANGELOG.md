@@ -42,7 +42,8 @@ release until that reference and the release notes say so.
 - So do deployment and organisation settings writes, in the error and the log.
 - `update_jwt_auth_settings`, `update_organisation_settings`, `register_deployment` and `update_deployment` sent `[REDACTED]` as a real value. They refuse it now.
 - So do `create_prompt`, `update_prompt` and `migrate_prompt` for `parameters` and `template_metadata`, and `create_api_key`, `invite_user`, feedback and log export writes for their metadata.
-- `create_virtual_key` sent an empty or blank `key` for `bedrock` and `sagemaker`. It's refused now. Other providers can still send one.
+- `create_virtual_key` sent an empty or blank `key` for `bedrock` and `sagemaker` when it was the only credential. That's refused now. Other providers can still send one.
+- A failed `create_virtual_key` with a Vertex service account blanked the whole account in the error, project ID and client email included. Only its credentials are removed now.
 - `create_virtual_key` now trims `aws_auth_type`. Its missing-credential error also says Vertex and Azure Entra credentials can come through `secret_mappings`.
 
 ## [0.17.1] - 2026-12-24

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { assertNoRedactedMarkers } from "../lib/credential-redaction.js";
 import type { PortkeyService } from "../services/index.js";
 import { resourceTagsSchema } from "./tags.schemas.js";
-import { jsonResult, scrubWriteErrors } from "./utils.js";
+import { CREATE_MARKER_HINT, jsonResult, scrubWriteErrors } from "./utils.js";
 
 const binaryFlagSchema = z.union([z.literal(0), z.literal(1)]);
 const deploymentTypeSchema = z.enum(["production", "non_production"]);
@@ -204,7 +204,7 @@ export function registerDeploymentsTools(
 		},
 		async (params) => {
 			// Audit logs mask credentials, so a replayed body would store the mask.
-			assertNoRedactedMarkers(params);
+			assertNoRedactedMarkers(params, CREATE_MARKER_HINT);
 			const auth_settings = authSettingsFrom(params);
 			const body = compact({
 				name: params.name,

@@ -1,3 +1,4 @@
+import { oauthMetadataSecrets } from "../lib/secret-shapes.js";
 import { BaseService } from "./base.service.js";
 import type { SecretMapping } from "./shared.types.js";
 
@@ -161,8 +162,13 @@ export interface McpIntegrationMetadata {
 export function mcpIntegrationSecrets(
 	data: CreateMcpIntegrationRequest | UpdateMcpIntegrationRequest,
 ): unknown {
-	const { secret_mappings: _references, ...sent } = data;
-	return sent;
+	const { secret_mappings: _references, configurations, ...sent } = data;
+	const { oauth_metadata, ...settings } = configurations ?? {};
+	return {
+		...sent,
+		configurations: settings,
+		oauth: oauthMetadataSecrets(oauth_metadata),
+	};
 }
 
 // ===== Service =====

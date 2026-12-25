@@ -31,6 +31,10 @@ export async function scrubWriteErrors<T>(
 	}
 }
 
+/** The marker refusal's advice on a create, where nothing is stored to keep. */
+export const CREATE_MARKER_HINT =
+	"Send the real value, or leave the field out.";
+
 /**
  * The stored defaults a write sends back, without the ones stored as null. A
  * null default is unset, and Portkey could reject it sent back.

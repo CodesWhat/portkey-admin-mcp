@@ -1,3 +1,4 @@
+import { configurationSecrets } from "../lib/secret-shapes.js";
 import { BaseService } from "./base.service.js";
 import type { SecretMapping } from "./shared.types.js";
 
@@ -346,7 +347,7 @@ export function integrationSecrets({
 	configurations,
 }: Pick<UpdateIntegrationRequest, "key" | "configurations">): unknown {
 	return {
-		sent: configurations,
+		sent: configurationSecrets(configurations),
 		secret: [key, configurations?.aws_external_id],
 	};
 }
@@ -355,7 +356,7 @@ export function integrationSecrets({
 export function integrationModelSecrets({
 	models,
 }: UpdateIntegrationModelsRequest): unknown {
-	return models.map((model) => model.configurations);
+	return models.map((model) => configurationSecrets(model.configurations));
 }
 
 export class IntegrationsService extends BaseService {

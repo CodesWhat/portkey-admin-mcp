@@ -677,6 +677,401 @@ describe("a secret holding & and ; is removed whole", () => {
 	}
 });
 
+// ===== Values that only look like credentials =====
+
+const HINT = /Send the real value, or leave the field out\./;
+
+/**
+ * A model's output tokens, the way `logprobs` and vLLM's ID lists hold them.
+ * One entry in each shape, so 1,100 stay under the server's argument limit.
+ */
+function tokenBody(words: string[], ids: number[]): Json {
+	return {
+		choices: [
+			{
+				logprobs: {
+					content: words.map((word) => ({ token: word, logprob: -0.5 })),
+				},
+				token_ids: ids,
+			},
+			{
+				logprobs: {
+					content: [{ logprob: -0.5, top_logprobs: [{ token: words.at(-1) }] }],
+				},
+				top_logprobs: [{ token: words[0] }],
+			},
+		],
+		prompt_token_ids: ids,
+	};
+}
+
+/** Credential-named properties, with `secret` as one's default. */
+function schema(secret: string): Json {
+	return {
+		type: "object",
+		properties: {
+			password: { type: "string", description: "object", default: secret },
+			access_token: { type: "object", description: "expected" },
+		},
+	};
+}
+
+const SCHEMA_ERROR = "answer field expected string, got object";
+
+/** A failure whose upstream text holds no credential reaches both as sent. */
+async function assertReadable(
+	tool: string,
+	args: Json,
+	message: string,
+): Promise<void> {
+	writeFailure = message;
+	const { text, logged } = await failing(tool, args);
+	assert.ok(text.includes(message), text);
+	assert.ok(logged.includes(message), logged);
+}
+
+/** As `assertReadable`, after `secret` is taken out of the echo. */
+async function assertRemoved(
+	tool: string,
+	args: Json,
+	secrets: string[],
+	ordinary: string,
+): Promise<void> {
+	writeFailure = `rejected ${secrets.join(" and ")}; ${ordinary}`;
+	const { text, logged } = await failing(tool, args);
+	assertNoSecrets(text, secrets, "the error");
+	assertNoSecrets(logged, secrets, "the log");
+	assert.ok(text.includes(ordinary), text);
+	assert.ok(logged.includes(ordinary), logged);
+}
+
+describe("insert_log leaves the model's output tokens readable", () => {
+	const message = "The request is missing a trace id.";
+
+	it("a few tokens", async () => {
+		const words = ["The", " request", " is", " missing", " a", " trace", " id"];
+
+		await assertReadable(
+			"insert_log",
+			{
+				request_body: tokenBody(words, [101, 102]),
+				response_body: tokenBody(words, [103, 104]),
+			},
+			message,
+		);
+	});
+
+	it("over a thousand distinct tokens", async () => {
+		const words = Array.from({ length: 1100 }, (_, i) => `word${i} `);
+		const ids = Array.from({ length: 1100 }, (_, i) => 10_000 + i);
+
+		await assertReadable(
+			"insert_log",
+			{ response_body: tokenBody(words, ids) },
+			`${message} word7 at 10007`,
+		);
+	});
+
+	it("still removes a credential beside them", async () => {
+		await assertRemoved(
+			"insert_log",
+			{
+				request_body: { api_key: "made-up-beside-231" },
+				response_body: tokenBody(["The"], [1]),
+			},
+			["made-up-beside-231"],
+			message,
+		);
+	});
+});
+
+const SCHEMA_WRITES: Array<
+	[label: string, tool: string, args: (secret: string) => Json]
+> = [
+	[
+		"a prompt's response_format",
+		"update_prompt",
+		(secret) => ({
+			prompt_id: "p1",
+			parameters: {
+				response_format: {
+					type: "json_schema",
+					json_schema: { name: "answer", schema: schema(secret) },
+				},
+			},
+		}),
+	],
+	[
+		"a new guardrail's jsonSchema check",
+		"create_guardrail",
+		(secret) => ({
+			name: "hook",
+			checks: [
+				{ id: "default.jsonSchema", parameters: { schema: schema(secret) } },
+			],
+			actions: { deny: true },
+		}),
+	],
+	[
+		"an updated guardrail's jsonSchema check",
+		"update_guardrail",
+		(secret) => ({
+			guardrail_id: "guard_plain",
+			checks: [
+				{
+					id: "default.jsonSchema",
+					parameters: { jsonSchema: schema(secret) },
+				},
+			],
+		}),
+	],
+	[
+		"a logged response_format",
+		"insert_log",
+		(secret) => ({
+			request_body: {
+				response_format: {
+					type: "json_schema",
+					json_schema: { name: "answer", schema: schema(secret) },
+				},
+			},
+		}),
+	],
+	[
+		"a logged text.format.schema",
+		"insert_log",
+		(secret) => ({
+			request_body: {
+				text: { format: { type: "json_schema", schema: schema(secret) } },
+			},
+			response_body: {
+				text: { format: { type: "json_schema", schema: schema(secret) } },
+			},
+		}),
+	],
+];
+
+describe("a JSON schema's property names aren't credentials", () => {
+	for (const [label, tool, args] of SCHEMA_WRITES) {
+		it(`${label} leaves the error readable`, async () => {
+			await assertReadable(
+				tool,
+				args("made-up-schema-default-232"),
+				SCHEMA_ERROR,
+			);
+		});
+
+		it(`${label} still has its default removed`, async () => {
+			await assertRemoved(
+				tool,
+				args("made-up-schema-default-232"),
+				["made-up-schema-default-232"],
+				SCHEMA_ERROR,
+			);
+		});
+	}
+});
+
+describe("MCP OAuth metadata stays readable", () => {
+	const oauth_metadata = {
+		issuer: "https://auth.example.com",
+		authorization_endpoint:
+			"https://u:made-up-oauth-url-233@auth.example.com/authorize",
+		authorization_servers: ["https://auth.example.com"],
+		bearer_methods_supported: ["header"],
+		id_token_signing_alg_values_supported: ["RS256"],
+		authorization_signing_alg_values_supported: ["ES256"],
+		client_secret: "made-up-oauth-secret-234",
+	};
+
+	for (const [tool, id] of [
+		["create_mcp_integration", { name: "m", url: "https://mcp.example.com" }],
+		["update_mcp_integration", { id: "mcp-plain" }],
+	] as Array<[string, Json]>) {
+		it(tool, async () => {
+			await assertRemoved(
+				tool,
+				{
+					...id,
+					...(tool === "create_mcp_integration"
+						? { auth_type: "oauth_auto", transport: "http" }
+						: {}),
+					configurations: { oauth_metadata },
+				},
+				["made-up-oauth-url-233", "made-up-oauth-secret-234"],
+				"https://auth.example.com/authorize offers header, RS256 and ES256",
+			);
+		});
+	}
+});
+
+const ACCOUNT = {
+	type: "service_account",
+	project_id: "made-up-project-42",
+	private_key_id: "made-up-vertex-kid-235",
+	private_key: "made-up-vertex-pk-236",
+	client_email: "svc@made-up-project-42.iam.gserviceaccount.com",
+};
+const ACCOUNT_SECRETS = [ACCOUNT.private_key_id, ACCOUNT.private_key];
+const ACCOUNT_ORDINARY = `${ACCOUNT.client_email} has no role in made-up-project-42`;
+
+const VERTEX_WRITES: Array<
+	[label: string, tool: string, args: (account: unknown) => Json]
+> = [
+	[
+		"create_virtual_key",
+		"create_virtual_key",
+		(account) => ({
+			name: "v",
+			provider: "vertex-ai",
+			vertex_service_account_json: account,
+		}),
+	],
+	[
+		"create_integration",
+		"create_integration",
+		(account) => ({
+			name: "v",
+			ai_provider_id: "vertex-ai",
+			configurations: { vertex_service_account_json: account },
+		}),
+	],
+	[
+		"update_integration_models",
+		"update_integration_models",
+		(account) => ({
+			slug: "v",
+			models: [
+				{
+					slug: "gemini",
+					enabled: true,
+					configurations: { vertex_service_account_json: account },
+				},
+			],
+		}),
+	],
+];
+
+describe("a Vertex service account's project stays readable", () => {
+	for (const [label, tool, args] of VERTEX_WRITES) {
+		it(label, async () => {
+			await assertRemoved(
+				tool,
+				args(ACCOUNT),
+				ACCOUNT_SECRETS,
+				ACCOUNT_ORDINARY,
+			);
+		});
+	}
+
+	// create_virtual_key only takes the object.
+	for (const [label, tool, args] of VERTEX_WRITES.slice(1)) {
+		it(`${label}, as a string: the private key alone`, async () => {
+			await assertRemoved(
+				tool,
+				args(JSON.stringify(ACCOUNT)),
+				ACCOUNT_SECRETS,
+				ACCOUNT_ORDINARY,
+			);
+		});
+
+		it(`${label}, as a string: the whole of it`, async () => {
+			const account = JSON.stringify(ACCOUNT);
+
+			await assertRemoved(tool, args(account), [account], "was refused");
+		});
+	}
+
+	it("a string that isn't JSON is removed", async () => {
+		await assertRemoved(
+			"create_integration",
+			{
+				name: "v",
+				ai_provider_id: "vertex-ai",
+				configurations: {
+					vertex_service_account_json: "made-up-vertex-raw-237",
+				},
+			},
+			["made-up-vertex-raw-237"],
+			"was refused",
+		);
+	});
+});
+
+describe("run_prompt_completion keeps a metadata credential out", () => {
+	it("removes it", async () => {
+		await assertRemoved(
+			"run_prompt_completion",
+			{
+				prompt_id: "p1",
+				variables: {},
+				metadata: {
+					client_id: "client-plain",
+					app: "hourlink",
+					env: "dev",
+					password: "made-up-meta-238",
+				},
+			},
+			["made-up-meta-238"],
+			"client-plain has no quota for hourlink",
+		);
+	});
+});
+
+describe("the marker refusal on a create doesn't promise a stored value", () => {
+	for (const [tool, args] of [
+		[
+			"create_feedback",
+			{ trace_id: "t", value: 1, metadata: { api_key: MARKER } },
+		],
+		[
+			"create_api_key",
+			{
+				type: "organisation",
+				sub_type: "service",
+				name: "ci",
+				scopes: [],
+				default_metadata: { api_key: MARKER },
+			},
+		],
+		[
+			"invite_user",
+			{
+				email: "person@example.com",
+				role: "member",
+				workspaces: [],
+				workspace_api_key_details: {
+					scopes: [],
+					metadata: { api_key: MARKER },
+				},
+			},
+		],
+		[
+			"create_log_export",
+			{
+				workspace_id: "ws",
+				requested_fields: ["id"],
+				time_min: "2026-01-01",
+				time_max: "2026-01-31",
+				metadata: { api_key: MARKER },
+			},
+		],
+		[
+			"register_deployment",
+			{ name: "edge", deployment_config: { redis: { password: MARKER } } },
+		],
+	] as Array<[string, Json]>) {
+		it(tool, async () => {
+			const result = await callTool(tool, args);
+
+			assert.equal(result.isError, true, result.text);
+			assert.match(result.text, HINT);
+			assert.doesNotMatch(result.text, /stored one/);
+			assert.deepEqual(calls, []);
+		});
+	}
+});
+
 // ===== Masked values written back =====
 
 const MASKED_WRITES: Array<

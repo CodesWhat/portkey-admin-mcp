@@ -271,6 +271,22 @@ export interface DownloadLogExportResponse {
 	signed_url: string;
 }
 
+// Where a model's output tokens sit, as text or as IDs. They aren't credentials.
+const MODEL_OUTPUT_LISTS: ReadonlySet<string> = new Set([
+	"logprobs",
+	"top_logprobs",
+	"token_ids",
+	"prompt_token_ids",
+]);
+
+function withoutModelOutputLists(value: unknown): unknown {
+	return JSON.parse(
+		JSON.stringify(value, (key, inner) =>
+			MODEL_OUTPUT_LISTS.has(key) ? undefined : inner,
+		),
+	);
+}
+
 /** An inline config parsed, so its credentials are found by name. */
 function parsedConfig(header: string): unknown {
 	try {
@@ -299,7 +315,14 @@ export function insertLogSecrets(
 		metadata.push(entry.metadata);
 		// A body holds definitions and schemas as a completion does.
 		for (const body of [entry.request?.body, entry.response?.body]) {
-			bodies.push(completionSecrets({ variables: {}, hyperparameters: body }));
+			const sent = completionSecrets({
+				variables: {},
+				hyperparameters: body,
+			});
+			bodies.push({
+				...sent,
+				settings: withoutModelOutputLists(sent.settings),
+			});
 		}
 		for (const [name, value] of [
 			...Object.entries(entry.request?.headers ?? {}),

@@ -11,7 +11,7 @@ import {
 	insertLogSecrets,
 	type LogExportField,
 } from "../services/logging.service.js";
-import { jsonResult, scrubWriteErrors } from "./utils.js";
+import { CREATE_MARKER_HINT, jsonResult, scrubWriteErrors } from "./utils.js";
 
 // Schema for log export fields enum
 const logExportFieldSchema = z.enum([
@@ -406,7 +406,7 @@ export function registerLoggingTools(
 		async (params) => {
 			const { metadata } = params;
 			// Audit logs mask credential-named metadata keys.
-			assertNoRedactedMarkers({ metadata });
+			assertNoRedactedMarkers({ metadata }, CREATE_MARKER_HINT);
 			const result = await scrubWriteErrors({ metadata }, () =>
 				service.logging.createLogExport({
 					workspace_id: params.workspace_id,

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { definitionSecrets } from "../lib/credential-redaction.js";
+import { splitOutputSchemas } from "../lib/secret-shapes.js";
 import { BaseService, isNoContent } from "./base.service.js";
 import type {
 	BillingMetadata,
@@ -52,32 +53,38 @@ export function promptSecrets({
 	parameters?: unknown;
 	template_metadata?: unknown;
 }): unknown {
+	const { settings, schemas } = splitOutputSchemas(parameters);
 	return {
 		definitions: definitionSecrets({ tools, functions }),
-		parameters,
+		parameters: settings,
+		schemas,
 		template_metadata,
 	};
 }
 
 /**
  * What a render or completion must keep out of errors and logs: credentials in
- * variables and hyperparameters. response_format is a schema, so a property
- * named like a credential isn't one.
+ * variables, metadata and hyperparameters.
  */
 export function completionSecrets({
 	variables,
+	metadata,
 	hyperparameters,
-}: Pick<PromptCompletionRequest, "variables" | "hyperparameters">): unknown {
-	const {
-		tools,
-		functions,
-		response_format: _schema,
-		...settings
-	} = (hyperparameters ?? {}) as Record<string, unknown>;
+}: Pick<
+	PromptCompletionRequest,
+	"variables" | "metadata" | "hyperparameters"
+>) {
+	const { tools, functions, ...other } = (hyperparameters ?? {}) as Record<
+		string,
+		unknown
+	>;
+	const { settings, schemas } = splitOutputSchemas(other);
 	const list = (value: unknown) => (Array.isArray(value) ? value : undefined);
 	return {
 		variables,
+		metadata,
 		settings,
+		schemas,
 		definitions: definitionSecrets({
 			tools: list(tools),
 			functions: list(functions),

@@ -13,7 +13,12 @@ import type {
 	UserInvite,
 } from "../services/users.service.js";
 import { inviteSecrets } from "../services/users.service.js";
-import { formatFullName, jsonResult, scrubWriteErrors } from "./utils.js";
+import {
+	CREATE_MARKER_HINT,
+	formatFullName,
+	jsonResult,
+	scrubWriteErrors,
+} from "./utils.js";
 
 const USERS_TOOL_SCHEMAS = {
 	listAllUsers: {
@@ -240,11 +245,14 @@ export function registerUsersTools(
 		async (params) => {
 			// Audit logs mask credential-named metadata keys, so a replayed body
 			// would store the mask.
-			assertNoRedactedMarkers({
-				workspace_api_key_details: {
-					metadata: params.workspace_api_key_details?.metadata,
+			assertNoRedactedMarkers(
+				{
+					workspace_api_key_details: {
+						metadata: params.workspace_api_key_details?.metadata,
+					},
 				},
-			});
+				CREATE_MARKER_HINT,
+			);
 			const result = await scrubWriteErrors(inviteSecrets(params), () =>
 				service.users.inviteUser(params),
 			);

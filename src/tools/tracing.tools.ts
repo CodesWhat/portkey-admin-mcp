@@ -3,7 +3,7 @@ import { z } from "zod";
 import { assertNoRedactedMarkers } from "../lib/credential-redaction.js";
 import { numberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
-import { jsonResult, scrubWriteErrors } from "./utils.js";
+import { CREATE_MARKER_HINT, jsonResult, scrubWriteErrors } from "./utils.js";
 
 const TRACING_TOOL_SCHEMAS = {
 	createFeedback: {
@@ -59,7 +59,7 @@ export function registerTracingTools(
 		async (params) => {
 			const { metadata } = params;
 			// Audit logs mask credential-named metadata keys.
-			assertNoRedactedMarkers({ metadata });
+			assertNoRedactedMarkers({ metadata }, CREATE_MARKER_HINT);
 			const result = await scrubWriteErrors({ metadata }, () =>
 				service.tracing.createFeedback({
 					trace_id: params.trace_id,

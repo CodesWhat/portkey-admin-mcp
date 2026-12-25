@@ -1,3 +1,4 @@
+import { schemaSecrets } from "../lib/secret-shapes.js";
 import { BaseService } from "./base.service.js";
 
 // Types
@@ -174,6 +175,22 @@ export interface UpdateWorkspaceExclusionsRequest {
 	override_existing?: boolean;
 }
 
+/**
+ * What a guardrail write must keep out of errors and logs. A check's JSON schema
+ * is walked as a schema, so a property named like a credential keeps its type.
+ */
+export function guardrailSecrets(
+	data: CreateGuardrailRequest | UpdateGuardrailRequest,
+): unknown {
+	const schemas: unknown[] = [];
+	const checks = data.checks?.map((check) => {
+		const { schema, jsonSchema, ...parameters } = check.parameters ?? {};
+		schemas.push(schema, jsonSchema);
+		return { ...check, parameters };
+	});
+	return { sent: { ...data, checks }, schemas: schemaSecrets(schemas) };
+}
+
 export class GuardrailsService extends BaseService {
 	/** Get the organisation-wide input and output guardrail defaults. */
 	async getOrganisationDefaults(): Promise<OrganisationGuardrailDefaults> {
@@ -243,7 +260,11 @@ export class GuardrailsService extends BaseService {
 	async createGuardrail(
 		data: CreateGuardrailRequest,
 	): Promise<GuardrailMutationResponse> {
-		return this.post<GuardrailMutationResponse>("/guardrails", data, data);
+		return this.post<GuardrailMutationResponse>(
+			"/guardrails",
+			data,
+			guardrailSecrets(data),
+		);
 	}
 
 	/**
@@ -257,7 +278,7 @@ export class GuardrailsService extends BaseService {
 			`/guardrails/${this.encodePathSegment(guardrailId)}`,
 			data,
 			undefined,
-			data,
+			guardrailSecrets(data),
 		);
 	}
 

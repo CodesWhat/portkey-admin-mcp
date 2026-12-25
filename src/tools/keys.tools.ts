@@ -36,7 +36,12 @@ import {
 	assertNoRefusedArguments,
 	refusedArgumentShape,
 } from "./refused-arguments.js";
-import { jsonResult, scrubWriteErrors, withoutNullValues } from "./utils.js";
+import {
+	CREATE_MARKER_HINT,
+	jsonResult,
+	scrubWriteErrors,
+	withoutNullValues,
+} from "./utils.js";
 
 const virtualKeySecretMappingSchema = z.object({
 	target_field: z
@@ -991,9 +996,10 @@ export function registerKeysTools(
 			const validated = createApiKeySchema.parse(params);
 			// Audit logs mask credential-named metadata keys, so a replayed body
 			// would store the mask.
-			assertNoRedactedMarkers({
-				default_metadata: validated.default_metadata,
-			});
+			assertNoRedactedMarkers(
+				{ default_metadata: validated.default_metadata },
+				CREATE_MARKER_HINT,
+			);
 			const body = {
 				name: validated.name,
 				description: validated.description,
