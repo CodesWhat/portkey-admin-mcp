@@ -296,7 +296,7 @@ export function registerLoggingTools(
 		"get_log",
 		{
 			description:
-				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED], as is a comma-joined x-portkey-config header that holds an inline config, and the user:password part of a URL such as request.url is masked; other headers and the bodies are unchanged.",
+				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED], as is a comma-joined x-portkey-config header that holds an inline config, and the user:password part and credential query values of a URL such as request.url are masked; other headers and the bodies are unchanged.",
 			inputSchema: getLogShape,
 			annotations: {
 				title: "Get Gateway Log",

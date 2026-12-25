@@ -53,7 +53,8 @@ import { BaseService } from "../src/services/base.service.js";
 //   - parseErrorResponse itself does not scrub the key, and says nothing about
 //     it, so the echo is not asserted there. The caller does promise it: the
 //     FetchError a request raises has the parsed result with the key replaced
-//     in message, slug, code and type, none of the four spellings survives in
+//     in message (before the scrub looks inside skipped values), slug, code and
+//     type, none of the four spellings survives in
 //     any of them, and error.message matches response.message.
 //
 // The target is async, so scripts/fuzz.mjs runs it without --sync. The request
@@ -452,7 +453,11 @@ function tooLarge(status: number, maxBytes: number): PortkeyApiError {
 
 // The documented rules, written again from the comments on parseErrorResponse
 // and PortkeyApiError rather than copied from the function.
-function fromText(status: number, text: string): PortkeyApiError {
+function fromText(
+	status: number,
+	text: string,
+	scrubExact?: (text: string) => string,
+): PortkeyApiError {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -475,6 +480,7 @@ function fromText(status: number, text: string): PortkeyApiError {
 				errorText ||
 				str(err.detail) ||
 				`HTTP error! status: ${status}${code ? ` (${code})` : ""}`,
+			scrubExact,
 		),
 		slug: str(err.slug),
 		code,
@@ -487,6 +493,7 @@ function expectedError(
 	shape: Shape,
 	plan: Plan,
 	maxBytes: number,
+	scrubExact?: (text: string) => string,
 ): PortkeyApiError {
 	if (shape !== "chunks" && shape !== "stream-error") return generic(status);
 	const read = plan.failAt ?? plan.chunks.length;
@@ -496,7 +503,8 @@ function expectedError(
 		if (received > maxBytes) return tooLarge(status, maxBytes);
 	}
 	if (plan.failAt !== undefined) return generic(status);
-	return fromText(status, new TextDecoder().decode(Buffer.concat(plan.chunks)));
+	const text = new TextDecoder().decode(Buffer.concat(plan.chunks));
+	return fromText(status, text, scrubExact);
 }
 
 function plain(error: PortkeyApiError): Record<string, unknown> {
@@ -682,5 +690,9 @@ export async function fuzz(data: Buffer): Promise<void> {
 	);
 	assert.deepStrictEqual(again, result, "result changed with the chunking");
 
-	await checkCaller(key, status, expected, build, maxBytes);
+	// The caller removes its key between the two passes of the message scrub.
+	const asCalled = expectedError(status, shape, plan, limit, (text) =>
+		redactStringValues(text, [key]),
+	);
+	await checkCaller(key, status, asCalled, build, maxBytes);
 }

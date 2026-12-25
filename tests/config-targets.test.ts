@@ -1288,3 +1288,122 @@ describe("withheld error text keeps the HTTP status", () => {
 		assert.ok(!out.includes("HTTP"), out);
 	});
 });
+
+describe("URL and header credentials in a failed write", () => {
+	for (const [tool, base] of WRITES) {
+		it(`${tool} masks a query credential Portkey repeats`, async () => {
+			writeFailure = "see https://a.com/x?api_key=kkkk-made-up&page=2";
+			let result = { isError: false, text: "" };
+			const logged = await capturingLogs(async () => {
+				result = await callTool(tool, {
+					...base,
+					targets: [{ provider: "openai" }],
+				});
+			});
+
+			assert.equal(result.isError, true);
+			for (const text of [result.text, logged]) {
+				assert.ok(text.includes("api_key=[REDACTED]&page=2"), text);
+				assert.ok(!text.includes("kkkk-made-up"), text);
+			}
+		});
+
+		// The pattern scrubber must not cut a sent secret before it is matched.
+		it(`${tool} removes a whole sent secret found inside a skipped value`, async () => {
+			writeFailure = "detail: api_key=Made-up0ne&3x was refused";
+			let result = { isError: false, text: "" };
+			const logged = await capturingLogs(async () => {
+				result = await callTool(tool, {
+					...base,
+					targets: [{ provider: "openai", api_key: "Made-up0ne&3x" }],
+				});
+			});
+
+			assert.equal(result.isError, true);
+			for (const text of [result.text, logged]) {
+				assert.ok(text.includes("was refused"), text);
+				assert.ok(!text.includes("&3x"), text);
+				assert.ok(!text.includes("Made-up0ne"), text);
+			}
+		});
+
+		it(`${tool} removes a percent-encoded nested credential repeated bare`, async () => {
+			writeFailure = "upstream refused enc-made-up-value";
+			const result = await callTool(tool, {
+				...base,
+				targets: [
+					{
+						provider: "openai",
+						custom_host:
+							"https://h.example/?to=https%3A%2F%2Fb.com%3Fapi_key%3Denc-made-up-value",
+					},
+				],
+			});
+
+			assert.equal(result.isError, true);
+			assert.ok(!result.text.includes("enc-made-up-value"), result.text);
+		});
+
+		const tail = { "X-R": "zz;cut hunterword" };
+		for (const [order, target] of [
+			["key first", { api_key: "cut hunterword", custom_headers: tail }],
+			["header first", { custom_headers: tail, api_key: "cut hunterword" }],
+		] as const) {
+			it(`${tool} removes a key's word that is also a header's tail, ${order}`, async () => {
+				writeFailure = "got hunterwordx";
+				let result = { isError: false, text: "" };
+				const logged = await capturingLogs(async () => {
+					result = await callTool(tool, {
+						...base,
+						targets: [{ provider: "openai", ...target }],
+					});
+				});
+
+				assert.equal(result.isError, true);
+				for (const text of [result.text, logged]) {
+					assert.ok(text.includes("got [REDACTED]x"), text);
+				}
+			});
+		}
+
+		it(`${tool} removes a header's word after an encoded space`, async () => {
+			writeFailure = "Bearer teamteam%20hunterword";
+			let result = { isError: false, text: "" };
+			const logged = await capturingLogs(async () => {
+				result = await callTool(tool, {
+					...base,
+					targets: [
+						{
+							provider: "openai",
+							custom_headers: { "X-Route": "teamteam hunterword" },
+						},
+					],
+				});
+			});
+
+			assert.equal(result.isError, true);
+			for (const text of [result.text, logged]) {
+				assert.ok(text.includes("%20[REDACTED]"), text);
+				assert.ok(!text.includes("hunterword"), text);
+			}
+		});
+	}
+
+	it("removes the word whichever key comes first, and after %XX", () => {
+		const headers = { "X-R": "zz;cut hunterword" };
+		for (const sent of [
+			{ api_key: "cut hunterword", headers },
+			{ headers, api_key: "cut hunterword" },
+		]) {
+			assert.equal(
+				scrubSentCredentials("got hunterwordx", sent),
+				"got [REDACTED]x",
+			);
+		}
+		const sent = { headers: { "X-Route": "teamteam hunterword" } };
+		assert.equal(
+			scrubSentCredentials("a%2Fhunterword and 0hunterword", sent),
+			"a%2F[REDACTED] and 0hunterword",
+		);
+	});
+});

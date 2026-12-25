@@ -472,15 +472,13 @@ export class BaseService {
 
 			if (!response.ok) {
 				const apiError = this.redactApiError(
-					await parseErrorResponse(response, maxBodyBytes),
+					await parseErrorResponse(response, maxBodyBytes, (text) => {
+						const own = this.redactApiKey(text);
+						return options.sentSecrets === undefined
+							? own
+							: scrubSentCredentials(own, options.sentSecrets, response.status);
+					}),
 				);
-				if (options.sentSecrets !== undefined) {
-					apiError.message = scrubSentCredentials(
-						apiError.message,
-						options.sentSecrets,
-						response.status,
-					);
-				}
 				Logger.error("HTTP request failed", {
 					requestId,
 					method,
