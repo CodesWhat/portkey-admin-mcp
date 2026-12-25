@@ -13,9 +13,10 @@ import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 // (redactCredentials, isRedactedKey and diffRedacted). The fuzz input builds a
 // JSON document around planted secret strings that sit only under keys the
 // module documents as credentials (spelled in different cases and separators)
-// or under a header map (custom_headers, headers). The secret shapes are a
-// bare string, an array, name/value pairs, nested objects, a JSON string and a
-// string with a prefix.
+// or under a header map (custom_headers, extra_headers, headers). The secret
+// shapes are a bare string, an array, name/value pairs, nested objects, a JSON
+// string and a string with a prefix. A credential key can also hold null or "",
+// and URLs carry secrets as the values of credential query parameters.
 //
 // Invariants:
 //   - No planted secret survives JSON.stringify of redactCredentials output,
@@ -25,6 +26,10 @@ import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 //   - The username and password planted in a URL under a URL-named key (any
 //     run of slashes or backslashes after a special scheme's colon) don't
 //     survive either.
+//   - Null and "" directly under a credential key stay as they are. Every leaf
+//     under a header map is masked, null and "" included.
+//   - A URL with credential query parameters comes back with those values
+//     masked and every other character as it was.
 //   - Redaction is idempotent, leaves its input alone and keeps the shape.
 //   - diffRedacted reports the same changes (path and op) as diffJson; only
 //     the values are masked.
@@ -78,7 +83,40 @@ const URL_KEYS = [
 ];
 const SPECIAL_SCHEMES = ["http", "https", "ws", "wss", "ftp", "HTTP", "Wss"];
 const SLASH_RUNS = ["", "/", "//", "///", "////", "\\", "\\\\", "/\\", "\\/\\"];
+const QUERY_BASES = [
+	"https://h.example/v1",
+	"wss://h.example/",
+	"foo://h.example/p",
+];
+const QUERY_NAMES = [
+	"api-key",
+	"api_key",
+	"apiKey",
+	"API-KEY",
+	"api%5Fkey",
+	"sig",
+	"code",
+	"Code",
+	"key",
+	"token",
+	"access_token",
+	"subscription-key",
+	"X-Amz-Signature",
+	"password",
+	"client_secret",
+];
+const PLAIN_PARAMS = [
+	"api-version=2024",
+	"n=1",
+	"max_tokens=5",
+	"idempotency-key=a",
+	"code=",
+	"flag",
+];
 const HEADER_KEYS = [
+	"extra_headers",
+	"extraHeaders",
+	"Extra-Headers",
 	"custom_headers",
 	"customHeaders",
 	"Custom-Headers",
@@ -112,6 +150,10 @@ function title(word: string): string {
 class Planter {
 	private counter = 0;
 	readonly keys: string[] = [];
+	readonly credentialKeys = new Set<string>();
+	readonly headerKeys = new Set<string>();
+	// Each planted URL with query credentials, and the text it has to become.
+	readonly queryExpected = new Map<string, string>();
 	// Usernames and passwords planted inside URLs under URL-named keys.
 	readonly userinfo: string[] = [];
 
@@ -210,7 +252,7 @@ class Planter {
 	private headerKey(): string {
 		if (this.input.consumeBoolean()) return this.pick(HEADER_KEYS);
 		const mask = this.input.consumeBooleans(16);
-		const text = ["custom", "headers"].join(
+		const text = [this.pick(["custom", "extra"]), "headers"].join(
 			this.pick([".", "_", "-", " ", ""]),
 		);
 		return [...text]
@@ -235,6 +277,7 @@ class Planter {
 				return record([
 					[this.name(), record([[this.name(), this.secret()]])],
 					[this.name(), null],
+					[this.name(), ""],
 					[this.name(), 7],
 				]);
 		}
@@ -255,6 +298,50 @@ class Planter {
 		return `${scheme}:${slashes}${user}:${pass}@example.com/x`;
 	}
 
+	// An entry holding a URL whose credential query values have to be masked: a
+	// URL field, a URL field with no scheme, or a URL inside free text.
+	private queryEntry(): [string, Json] {
+		const params: string[] = [];
+		const shown: string[] = [];
+		const count = this.input.consumeIntegralInRange(1, 3);
+		for (let i = 0; i < count; i++) {
+			if (i === 0 || this.input.consumeBoolean()) {
+				const name = this.pick(QUERY_NAMES);
+				params.push(`${name}=${this.secret()}`);
+				shown.push(`${name}=${REDACTED}`);
+			} else {
+				const plain = this.pick(PLAIN_PARAMS);
+				params.push(plain);
+				shown.push(plain);
+			}
+		}
+		const fragment = this.input.consumeBoolean() ? "#top" : "";
+		let key: string;
+		let base = this.pick(QUERY_BASES);
+		let lead = "";
+		let tail = "";
+		switch (this.input.consumeIntegralInRange(0, 2)) {
+			case 0:
+				key = this.pick(URL_KEYS);
+				break;
+			case 1:
+				key = "custom_host";
+				if (this.input.consumeBoolean()) base = "h.example/v1";
+				break;
+			default:
+				key = "note";
+				lead = "see ";
+				tail = " now";
+				break;
+		}
+		const url = `${lead}${base}?${params.join("&")}${fragment}${tail}`;
+		this.queryExpected.set(
+			url,
+			`${lead}${base}?${shown.join("&")}${fragment}${tail}`,
+		);
+		return [key, url];
+	}
+
 	private benign(): Json {
 		switch (this.input.consumeIntegralInRange(0, 3)) {
 			case 0:
@@ -272,19 +359,27 @@ class Planter {
 		const entries: Array<[string, Json]> = [];
 		const count = this.input.consumeIntegralInRange(1, 5);
 		for (let i = 0; i < count; i++) {
-			const kind = this.input.consumeIntegralInRange(0, 4);
-			if (kind === 0) {
+			const kind = this.input.consumeIntegralInRange(0, 5);
+			if (kind === 5) {
+				entries.push(this.queryEntry());
+			} else if (kind === 0) {
 				entries.push([this.name(), this.benign()]);
 			} else if (kind === 1) {
 				const key = this.headerKey();
 				this.keys.push(key);
-				entries.push([key, this.headerValue()]);
+				this.headerKeys.add(key);
+				const unset = this.input.consumeIntegralInRange(0, 7) === 0;
+				entries.push([key, unset ? null : this.headerValue()]);
 			} else if (kind === 4) {
 				entries.push([this.pick(URL_KEYS), this.urlWithUserinfo()]);
 			} else {
 				const key = this.credentialKey();
 				this.keys.push(key);
-				entries.push([key, this.secretValue(0)]);
+				this.credentialKeys.add(key);
+				const shape = this.input.consumeIntegralInRange(0, 7);
+				const value =
+					shape === 0 ? null : shape === 1 ? "" : this.secretValue(0);
+				entries.push([key, value]);
 			}
 		}
 		let doc = record(entries);
@@ -331,20 +426,28 @@ function isUserinfoMasking(out: string, orig: string): boolean {
 }
 
 // Same JSON with every key list and array length kept, each value either
-// unchanged, the redaction marker, or a string with URL userinfo masked.
-function assertShape(out: unknown, orig: unknown): void {
+// unchanged, the redaction marker, or a string with URL userinfo or query
+// credentials masked.
+function assertShape(
+	out: unknown,
+	orig: unknown,
+	queries: ReadonlyMap<string, string>,
+): void {
 	if (out === REDACTED) return;
-	if (Array.isArray(orig)) {
+	const query = typeof orig === "string" ? queries.get(orig) : undefined;
+	if (query !== undefined) {
+		assert.equal(out, query);
+	} else if (Array.isArray(orig)) {
 		assert.ok(Array.isArray(out), "array became something else");
 		assert.equal(out.length, orig.length);
 		orig.forEach((item, i) => {
-			assertShape(out[i], item);
+			assertShape(out[i], item, queries);
 		});
 	} else if (orig && typeof orig === "object") {
 		assert.ok(out && typeof out === "object" && !Array.isArray(out));
 		assert.deepEqual(Object.keys(out).sort(), Object.keys(orig).sort());
 		for (const [key, item] of Object.entries(orig)) {
-			assertShape((out as Record<string, unknown>)[key], item);
+			assertShape((out as Record<string, unknown>)[key], item, queries);
 		}
 	} else if (
 		typeof out === "string" &&
@@ -357,6 +460,34 @@ function assertShape(out: unknown, orig: unknown): void {
 		);
 	} else {
 		assert.equal(out, orig);
+	}
+}
+
+function assertAllMasked(value: unknown): void {
+	if (value && typeof value === "object") {
+		Object.values(value).forEach(assertAllMasked);
+		return;
+	}
+	assert.equal(value, REDACTED, "a header map leaf survived");
+}
+
+// Null and "" directly under a credential key stay as they are. A header map is
+// masked at every leaf, and only a null in place of the whole map survives.
+function assertUnset(out: unknown, orig: unknown, planter: Planter): void {
+	if (out === REDACTED || !orig || typeof orig !== "object") return;
+	for (const [key, item] of Object.entries(orig)) {
+		const shown = (out as Record<string, unknown>)[key];
+		if (planter.headerKeys.has(key)) {
+			if (item === null) assert.equal(shown, null);
+			else assertAllMasked(shown);
+		} else if (
+			planter.credentialKeys.has(key) &&
+			(item === null || item === "")
+		) {
+			assert.equal(shown, item, `unset ${JSON.stringify(key)} changed`);
+		} else {
+			assertUnset(shown, item, planter);
+		}
 	}
 }
 
@@ -408,7 +539,8 @@ export function fuzz(data: Buffer): void {
 		beforePlanted,
 	);
 	assert.deepStrictEqual(redactCredentials(out), out, "not idempotent");
-	assertShape(out, JSON.parse(beforeText));
+	assertShape(out, JSON.parse(beforeText), planter.queryExpected);
+	assertUnset(out, JSON.parse(beforeText), planter);
 
 	// The same document with every secret swapped, and maybe one key dropped
 	// or added, as the before/after pair of a dry-run update.

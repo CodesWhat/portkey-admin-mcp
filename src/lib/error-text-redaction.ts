@@ -25,7 +25,7 @@ function normalizeName(name: string): string {
 
 function isCredentialName(name: string): boolean {
 	const normalized = normalizeName(name);
-	if (normalized === "headers" || normalized === "customheaders") {
+	if (["headers", "customheaders", "extraheaders"].includes(normalized)) {
 		return false;
 	}
 	return isRedactedKey(name) || normalized.endsWith("key");

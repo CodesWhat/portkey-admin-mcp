@@ -10,9 +10,10 @@ import {
 // src/lib/credential-redaction.ts: findRedactedMarkers, which lists the path of
 // every string that carries the mask, and assertNoRedactedMarkers, which
 // refuses a write payload that holds one. A string carries it when it is
-// exactly `[REDACTED]`, when it holds `[REDACTED]@`, or when one
-// whitespace-free run of it holds both `://` and `[REDACTED]`. The last two
-// also count the percent-encoded `%5BREDACTED%5D`, hex digits in either case. The walk can't swap a too-deep
+// exactly `[REDACTED]`, when it holds `[REDACTED]@`, when it is the value of a
+// query parameter, or when one whitespace-free run of it holds both `://` and
+// `[REDACTED]`. All but the first also count the percent-encoded
+// `%5BREDACTED%5D`, hex digits in either case. The walk can't swap a too-deep
 // subtree for the marker, so at 64 levels it throws a clear error instead, and
 // the refusal names at most 20 paths of at most 200 characters.
 //
@@ -81,6 +82,10 @@ const LOOKALIKES = [
 	"https://h/%5Bredacted%5D",
 	"https://[redacted]@h",
 	"[REDACTED]\thttps://h",
+	"h/v1?api-key=[REDACTED]",
+	"h#k=%5BREDACTED%5D",
+	"a=b?=[REDACTED]",
+	"why? answer=[REDACTED]",
 ] as const;
 // Pieces glued into longer strings, some of which carry the mask and some not.
 const FRAGMENTS = [
@@ -130,9 +135,24 @@ function runs(value: string): string[] {
 	return found;
 }
 
+/** `?name=`, `&name=` or `#name=` right before the marker, read backwards. */
+function isQueryValue(value: string, marker: string): boolean {
+	let at = value.indexOf(`=${marker}`);
+	while (at !== -1) {
+		for (let index = at - 1; index >= 0; index -= 1) {
+			const char = value.charAt(index);
+			if (char === "?" || char === "&" || char === "#") return true;
+			if (char === "=" || char.trim() === "") break;
+		}
+		at = value.indexOf(`=${marker}`, at + 1);
+	}
+	return false;
+}
+
 function carriesMask(value: string): boolean {
 	if (value === "[REDACTED]") return true;
 	if (SPELLINGS.some((marker) => value.includes(`${marker}@`))) return true;
+	if (SPELLINGS.some((marker) => isQueryValue(value, marker))) return true;
 	return runs(value).some(
 		(run) =>
 			run.includes("://") && SPELLINGS.some((marker) => run.includes(marker)),

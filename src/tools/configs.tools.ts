@@ -3,11 +3,11 @@ import { z } from "zod";
 import {
 	assertNoRedactedMarkers,
 	diffRedactedForResult,
-	isRedactedKey,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
-import { redactStringValues } from "../lib/redact-values.js";
+import { FetchError } from "../lib/fetch.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import { scrubSentCredentials } from "../lib/sent-credentials.js";
 import type { ConfigDetails } from "../services/configs.service.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
@@ -72,17 +72,11 @@ const configTargetSchema = z
 			.describe("Paths of params to remove from the request"),
 	})
 	.passthrough()
-	.refine(
-		(target) =>
-			target.provider ||
-			target.virtual_key ||
-			target.targets?.length ||
-			target.passthrough === true,
-		{
-			message:
-				"Each target must have at least provider or virtual_key, nested targets, or passthrough: true",
-		},
-	);
+	// Portkey decides what a target needs; only one that says nothing is refused.
+	.refine((target) => Object.values(target).some((value) => value !== null), {
+		message:
+			"Each target needs at least one field that isn't null; an empty target is refused",
+	});
 
 const CONFIGS_TOOL_SCHEMAS = {
 	listConfigs: {
@@ -140,7 +134,7 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.array(configTargetSchema)
 			.optional()
 			.describe(
-				"Routing targets, sent as given. Each needs provider, virtual_key, nested targets, or passthrough: true",
+				"Routing targets, sent as given for Portkey to validate. An empty target, or one with only null values, is refused",
 			),
 	},
 	updateConfig: {
@@ -183,7 +177,7 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.array(configTargetSchema)
 			.optional()
 			.describe(
-				"Replaces all targets. Read them with get_config first and send each back complete, with any masked api_key or URL password supplied again",
+				"Replaces all targets. Read them with get_config first and send each back complete, with any value shown as [REDACTED] supplied again",
 			),
 		dry_run: z
 			.boolean()
@@ -306,17 +300,8 @@ function buildUpdateConfigBody(
 	return body;
 }
 
-function credentialValues(value: unknown): string[] {
-	if (!value || typeof value !== "object") return [];
-	return Object.entries(value).flatMap(([key, inner]) =>
-		typeof inner === "string" && inner.length >= 4 && isRedactedKey(key)
-			? [inner]
-			: credentialValues(inner),
-	);
-}
-
-// Portkey's error text can repeat a key from the body with no name beside it,
-// which the pattern scrubber can't see, so the sent values are removed exactly.
+// The error is never changed in place: a timeout is a DOMException, whose
+// message has no setter.
 async function scrubWriteErrors<T>(
 	body: unknown,
 	write: () => Promise<T>,
@@ -324,10 +309,14 @@ async function scrubWriteErrors<T>(
 	try {
 		return await write();
 	} catch (error) {
-		if (error instanceof Error) {
-			error.message = redactStringValues(error.message, credentialValues(body));
+		const raw = error instanceof Error ? error.message : String(error);
+		const scrubbed = scrubSentCredentials(raw, body);
+		if (scrubbed === raw) throw error;
+		// A new error, since the old one's stack, response and cause hold the text.
+		if (error instanceof FetchError) {
+			throw new FetchError(scrubbed, error.status);
 		}
-		throw error;
+		throw new Error(scrubbed);
 	}
 }
 
@@ -408,7 +397,10 @@ export function registerConfigsTools(
 		},
 		async (params) => {
 			const validated = createConfigSchema.parse(params);
-			assertNoRedactedMarkers(validated);
+			assertNoRedactedMarkers(
+				validated,
+				"A new config has nothing stored to keep, so send the real value or omit the field.",
+			);
 			const config = buildConfigPayload(validated);
 
 			const result = await scrubWriteErrors(config, () =>
@@ -433,7 +425,7 @@ export function registerConfigsTools(
 		"update_config",
 		{
 			description:
-				"Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace as a whole list, so read them with get_config first and send every target back complete, supplying again any api_key or URL password shown as [REDACTED]), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask get_config and list_config_versions show in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
+				"Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace as a whole list, so read them with get_config first and send every target back complete, supplying again any value shown as [REDACTED]), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask get_config and list_config_versions show in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			inputSchema: CONFIGS_TOOL_SCHEMAS.updateConfig,
 			annotations: {
 				readOnlyHint: false,
@@ -446,7 +438,10 @@ export function registerConfigsTools(
 			// get_config and list_config_versions mask credentials, so a payload
 			// that still carries the marker would overwrite the stored value. Dry
 			// runs reject it too.
-			assertNoRedactedMarkers(fields);
+			assertNoRedactedMarkers(
+				fields,
+				"Targets replace as a whole list, so omitting a field inside targets removes it: send the real value or leave targets out.",
+			);
 
 			if (dry_run) {
 				const current = await service.configs.getConfig(params.slug);

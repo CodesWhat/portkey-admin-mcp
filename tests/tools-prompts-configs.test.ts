@@ -945,7 +945,7 @@ describe("configuration mutation tools", () => {
 		);
 		await assert.rejects(
 			() => callback({ name: "Invalid Target", targets: [{}] }),
-			/at least provider or virtual_key/,
+			/at least one field that isn't null/,
 		);
 		assert.equal(createCalled, false);
 	});
@@ -1217,7 +1217,7 @@ function issueMessages(schema: z.ZodType, input: unknown): string[] {
 }
 
 const TARGET_MESSAGE =
-	"Each target must have at least provider or virtual_key, nested targets, or passthrough: true";
+	"Each target needs at least one field that isn't null; an empty target is refused";
 
 describe("configuration tool input schemas", () => {
 	for (const [tool, required, base] of [

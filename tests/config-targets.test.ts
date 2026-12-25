@@ -7,7 +7,15 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+	assertNoRedactedMarkers,
+	redactCredentials,
+} from "../src/lib/credential-redaction.js";
+import { FetchError } from "../src/lib/fetch.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
+import { ConfigsService } from "../src/services/configs.service.js";
+import { registerConfigsTools } from "../src/tools/configs.tools.js";
+import { registerToolCallbacks } from "./helpers/tool-registry.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -60,8 +68,9 @@ afterEach(() => {
 async function callTool(
 	name: string,
 	args: Json,
+	domain: "configs" | "integrations" = "configs",
 ): Promise<{ isError: boolean; text: string; data: Json }> {
-	const { server } = createMcpServer({ toolDomains: ["configs"] });
+	const { server } = createMcpServer({ toolDomains: [domain] });
 	const client = new Client({ name: "config-targets-test", version: "1.0.0" });
 	const [clientTransport, serverTransport] =
 		InMemoryTransport.createLinkedPair();
@@ -168,18 +177,28 @@ describe("config target fields survive writes", () => {
 			assert.deepEqual(sentTargets(), targets);
 		});
 
-		it(`${tool} refuses a target that routes nowhere`, async () => {
-			for (const target of [
-				{},
-				{ weight: 1, api_key: "sk-target-secret-value" },
+		it(`${tool} leaves a target without a provider for Portkey to judge`, async () => {
+			const targets = [
+				{ prompt_id: "pp-1" },
+				{ cache: { mode: "simple" } },
+				{ retry: { attempts: 2 } },
+				{ forward_headers: ["x-trace-id"] },
+				{ request_timeout: 1000 },
+				{ weight: 1 },
 				{ passthrough: false },
 				{ targets: [] },
-			]) {
-				const result = await callTool(tool, { ...base, targets: [target] });
-				assert.equal(result.isError, true, JSON.stringify(target));
-				assert.match(result.text, /at least provider or virtual_key/);
-				assert.ok(!result.text.includes("sk-target-secret-value"));
-			}
+			];
+			const result = await callTool(tool, { ...base, targets });
+
+			assert.equal(result.isError, false, result.text);
+			assert.deepEqual(sentTargets(), targets);
+		});
+
+		it(`${tool} refuses an empty target`, async () => {
+			const result = await callTool(tool, { ...base, targets: [{}] });
+
+			assert.equal(result.isError, true);
+			assert.match(result.text, /at least one field that isn't null/);
 			assert.equal(calls.length, 0);
 		});
 	}
@@ -304,22 +323,15 @@ describe("stored nulls and string status codes round trip", () => {
 	});
 
 	for (const [tool, base] of WRITES) {
-		it(`${tool} refuses a target whose routing fields are null`, async () => {
+		it(`${tool} refuses a target whose values are all null`, async () => {
 			for (const target of [
 				{ provider: null },
-				{ virtual_key: null },
 				{ targets: null },
-				{ passthrough: null },
-				{
-					provider: null,
-					virtual_key: null,
-					targets: null,
-					passthrough: null,
-				},
+				{ provider: null, virtual_key: null, weight: null, unknown: null },
 			]) {
 				const result = await callTool(tool, { ...base, targets: [target] });
 				assert.equal(result.isError, true, JSON.stringify(target));
-				assert.match(result.text, /at least provider or virtual_key/);
+				assert.match(result.text, /at least one field that isn't null/);
 			}
 			assert.equal(calls.length, 0);
 		});
@@ -389,5 +401,351 @@ describe("target api_key never comes back", () => {
 
 		assert.equal(result.isError, true);
 		assert.ok(!result.text.includes("sk-stored-secret-value"), result.text);
+	});
+});
+
+type Callback = (params: unknown) => Promise<unknown>;
+
+class QuickTimeoutConfigs extends ConfigsService {
+	protected override readonly timeout = 20;
+}
+
+function directTool(name: string, service: ConfigsService): Callback {
+	const callback = registerToolCallbacks((server) =>
+		registerConfigsTools(server as never, { configs: service } as never),
+	).get(name);
+	assert.ok(callback, `expected ${name} to be registered`);
+	return callback as Callback;
+}
+
+async function failureOf(run: () => Promise<unknown>): Promise<Error> {
+	try {
+		await run();
+	} catch (error) {
+		assert.ok(error instanceof Error, String(error));
+		return error;
+	}
+	throw new Error("expected the call to fail");
+}
+
+/** Never answers, so the request ends when its own AbortSignal.timeout fires. */
+function hangingFetch(): typeof globalThis.fetch {
+	return ((_input: RequestInfo | URL, init?: RequestInit) =>
+		new Promise((_resolve, reject) => {
+			const signal = init?.signal;
+			assert.ok(signal, "expected a timeout signal");
+			const keepAlive = setTimeout(() => {}, 5000);
+			signal.addEventListener("abort", () => {
+				clearTimeout(keepAlive);
+				reject(signal.reason);
+			});
+		})) as typeof globalThis.fetch;
+}
+
+describe("config write failures", () => {
+	for (const [tool, base] of WRITES) {
+		const run = (target: Json) => {
+			globalThis.fetch = hangingFetch();
+			// A settings-free update would read first, so write targets only.
+			const service = new QuickTimeoutConfigs("test-key");
+			if (tool === "update_config") {
+				service.getConfig = async () => ({ config: {} }) as never;
+			}
+			return failureOf(() =>
+				directTool(tool, service)({ ...base, targets: [target] }),
+			);
+		};
+
+		it(`${tool} reports a timeout as a timeout`, async () => {
+			const error = await run({
+				provider: "openai",
+				api_key: "sk-target-secret-value",
+			});
+
+			assert.equal(error.name, "TimeoutError");
+			assert.match(error.message, /aborted due to timeout/);
+		});
+
+		it(`${tool} scrubs a timeout whose text holds a sent value`, async () => {
+			const error = await run({ provider: "openai", api_key: "timeout" });
+
+			assert.equal(
+				error.message,
+				"The operation was aborted due to [REDACTED]",
+			);
+		});
+
+		it(`${tool} keeps FetchError and its status, without the raw text`, async () => {
+			writeFailure = "Rejected sk-bare-secret-value";
+			const error = await failureOf(() =>
+				directTool(
+					tool,
+					new ConfigsService("test-key"),
+				)({
+					...base,
+					targets: [{ provider: "openai", api_key: "sk-bare-secret-value" }],
+				}),
+			);
+
+			assert.ok(error instanceof FetchError);
+			assert.equal(error.status, 400);
+			assert.equal(error.message, "Rejected [REDACTED]");
+			const carried = `${error.stack} ${JSON.stringify(error)} ${String(error.cause)}`;
+			assert.ok(!carried.includes("sk-bare-secret-value"), carried);
+		});
+
+		it(`${tool} scrubs every credential leaf and URL credential`, async () => {
+			const secrets = [
+				"hdr-secret-value-1",
+				"extra-header-secret",
+				"pw-array-secret",
+				"deep-secret-value",
+				"svc-user-name",
+				"p%40ss-word-99",
+				"p@ss-word-99",
+				"query-secret-value",
+				"sk-prefix-value-and-longer-tail",
+				"sk-prefix-value",
+			];
+			writeFailure = `Rejected ${secrets.join(" ")} and test, not the latest contest`;
+			const result = await callTool(tool, {
+				...base,
+				targets: [
+					{
+						provider: "openai",
+						api_key: "sk-prefix-value",
+						aws_secret_access_key: "sk-prefix-value-and-longer-tail",
+						session_token: "test",
+						custom_headers: { "x-auth": "hdr-secret-value-1" },
+						extra_headers: { "x-other": "extra-header-secret" },
+						override_params: { password: ["pw-array-secret"] },
+						credentials: { inner: { deep: "deep-secret-value" } },
+						custom_host:
+							"https://svc-user-name:p%40ss-word-99@llm.example/v1?sig=query-secret-value",
+					},
+				],
+			});
+
+			assert.equal(result.isError, true);
+			for (const secret of secrets) {
+				assert.ok(!result.text.includes(secret), `${secret}: ${result.text}`);
+			}
+			assert.ok(!result.text.includes("longer-tail"), result.text);
+			assert.match(result.text, /and \[REDACTED\], not the latest contest/);
+		});
+
+		it(`${tool} withholds the error text when there is too much to scrub`, async () => {
+			writeFailure = "Rejected header-value-4999";
+			const headers = Object.fromEntries(
+				Array.from({ length: 5000 }, (_, index) => [
+					`h${index}`,
+					`header-value-${index}`,
+				]),
+			);
+			const result = await callTool(tool, {
+				...base,
+				targets: [{ provider: "openai", custom_headers: headers }],
+			});
+
+			assert.equal(result.isError, true);
+			assert.ok(!result.text.includes("header-value-"), result.text);
+			assert.match(result.text, /withheld/);
+		});
+	}
+});
+
+describe("the refusal to write the marker back", () => {
+	const targets = [{ provider: "openai", api_key: "[REDACTED]" }];
+	const usual =
+		"Send the real value, or omit the field to keep the stored one.";
+
+	it("tells update_config that omitting a target field removes it", async () => {
+		for (const extra of [{}, { dry_run: true }]) {
+			const result = await callTool("update_config", {
+				slug: "production",
+				targets,
+				...extra,
+			});
+			assert.match(
+				result.text,
+				/omitting a field inside targets removes it: send the real value or leave targets out/,
+			);
+			assert.ok(!result.text.includes(usual), result.text);
+		}
+	});
+
+	it("tells create_config there is nothing stored to keep", async () => {
+		const result = await callTool("create_config", { name: "New", targets });
+
+		assert.match(result.text, /A new config has nothing stored to keep/);
+		assert.ok(!result.text.includes(usual), result.text);
+	});
+
+	it("keeps the usual text for other tools", async () => {
+		const result = await callTool(
+			"update_integration",
+			{ slug: "azure", key: "[REDACTED]" },
+			"integrations",
+		);
+
+		assert.ok(result.text.includes(usual), result.text);
+		assert.throws(
+			() => assertNoRedactedMarkers({ key: "[REDACTED]" }),
+			(error: Error) => error.message.endsWith(usual),
+		);
+	});
+});
+
+describe("URL query credentials and extra_headers are masked", () => {
+	const cases: ReadonlyArray<readonly [string, string, string]> = [
+		[
+			"custom_host",
+			"https://h.example/v1?api-key=s3cr3t-a&api-version=2024",
+			"https://h.example/v1?api-key=[REDACTED]&api-version=2024",
+		],
+		[
+			"custom_host",
+			"h.example/v1?x=1&sig=s3cr3t-b#frag",
+			"h.example/v1?x=1&sig=[REDACTED]#frag",
+		],
+		[
+			"url",
+			"https://h.example/?code=s3cr3t-c",
+			"https://h.example/?code=[REDACTED]",
+		],
+		[
+			"note",
+			"see https://h.example/?token=s3cr3t-d now",
+			"see https://h.example/?token=[REDACTED] now",
+		],
+		[
+			"webhookURL",
+			"https://u:p@h.example/?key=s3cr3t-e&q=ok",
+			"https://[REDACTED]@h.example/?key=[REDACTED]&q=ok",
+		],
+		[
+			"note",
+			"wss://h.example/?access_token=s3cr3t-f&subscription-key=s3cr3t-g",
+			"wss://h.example/?access_token=[REDACTED]&subscription-key=[REDACTED]",
+		],
+		[
+			"note",
+			"https://h.example/?X-Amz-Signature=s3cr3t-h&api%5Fkey=s3cr3t-i",
+			"https://h.example/?X-Amz-Signature=[REDACTED]&api%5Fkey=[REDACTED]",
+		],
+	];
+
+	it("masks only the value, and the write guard refuses the result", () => {
+		for (const [field, stored, shown] of cases) {
+			const masked = redactCredentials({ [field]: stored });
+			assert.deepEqual(masked, { [field]: shown }, stored);
+			assert.deepEqual(redactCredentials(masked), masked, "idempotent");
+			assert.throws(() => assertNoRedactedMarkers(masked), /Refusing/, shown);
+		}
+	});
+
+	it("leaves ordinary URLs, params and fields alone", () => {
+		const untouched = {
+			url: "https://h.example/?api-version=1&max_tokens=5&idempotency-key=a&code=",
+			note: "set code=5 and key=6",
+			override_params: { key: "plain", code: "plain" },
+		};
+		assert.deepEqual(redactCredentials(untouched), untouched);
+	});
+
+	it("masks every value under extra_headers", () => {
+		assert.deepEqual(
+			redactCredentials({
+				extra_headers: { "x-any": "s3cr3t", nested: { a: null } },
+			}),
+			{
+				extra_headers: { "x-any": "[REDACTED]", nested: { a: "[REDACTED]" } },
+			},
+		);
+	});
+
+	it("applies to get_config and its round trip is refused", async () => {
+		storedConfig = {
+			targets: [
+				{
+					provider: "openai",
+					custom_host: "h.example/v1?api-key=s3cr3t-a",
+					extra_headers: { "x-any": "s3cr3t-b" },
+					override_params: { key: "plain" },
+				},
+			],
+		};
+		const read = await callTool("get_config", { slug: "production" });
+		assert.ok(!read.text.includes("s3cr3t"), read.text);
+		const shown = (read.data.config as { targets: Json[] }).targets;
+		assert.deepEqual(shown[0]?.override_params, { key: "plain" });
+
+		const result = await callTool("update_config", {
+			slug: "production",
+			targets: shown,
+		});
+		assert.match(result.text, /targets\[0\]\.custom_host/);
+		assert.equal(writes().length, 0);
+	});
+});
+
+describe("empty and null credential values", () => {
+	it("read back as stored and can be written again", async () => {
+		storedConfig = {
+			targets: [{ provider: "openai", api_key: "", virtual_key: null }],
+		};
+		const read = await callTool("get_config", { slug: "production" });
+		const shown = (read.data.config as { targets: Json[] }).targets;
+		assert.deepEqual(shown, storedConfig.targets);
+
+		await callTool("update_config", { slug: "production", targets: shown });
+		assert.deepEqual(writes()[0]?.body, { config: storedConfig });
+	});
+
+	it("show as themselves in a dry run diff, as they do in current", async () => {
+		storedConfig = {
+			strategy: { mode: "fallback" },
+			targets: [
+				{
+					provider: "openai",
+					api_key: null,
+					password: "",
+					custom_headers: { a: null },
+				},
+			],
+		};
+		const result = await callTool("update_config", {
+			slug: "production",
+			targets: [
+				{
+					provider: "openai",
+					api_key: "sk-new-secret-value",
+					password: null,
+					custom_headers: { a: "header-secret-value" },
+				},
+			],
+			dry_run: true,
+		});
+
+		assert.deepEqual(result.data.changes, [
+			{
+				path: "config.targets[0].api_key",
+				op: "replace",
+				before: null,
+				after: "[REDACTED]",
+			},
+			{
+				path: "config.targets[0].custom_headers.a",
+				op: "replace",
+				before: "[REDACTED]",
+				after: "[REDACTED]",
+			},
+			{
+				path: "config.targets[0].password",
+				op: "replace",
+				before: "",
+				after: null,
+			},
+		]);
 	});
 });
