@@ -11,6 +11,19 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Fixed
+
+- Number arguments turned `null`, an empty or blank string, `false` and `[]` into 0, and `true` into 1, and sent the result. A `rate_limits` entry with `value: null` was sent as a limit of 0, and so was a null usage-limit `credit_limit`. These values are now refused before anything is sent, with a message saying a number or numeric string is expected. Numbers and numeric strings work as before, and a workspace's `is_default` still takes `true` and `false`, sent as 1 and 0. Where a field accepts null, such as `alert_threshold` on a usage-limit policy, the pricing multipliers and the hyperparameters, null is still sent as null.
+- Optional paging and filter arguments that turned a null or blank value into 0 now leave it out: the analytics `_min` and `_max` filters, the log export filters, `page_size` and `current_page`, `response_status_code` on `list_audit_logs`, `page` on the three SCIM mapping and group lists, and `page_size` on `list_access_policies`. A blank `cost_max` used to filter for a cost of at most 0.
+- `update_workspace` ignored a nested `defaults` argument and reported success. It's refused now, and the message names the flat fields to use.
+- `update_integration_workspaces` sent back a stored `next_usage_reset_at` that had already passed when you changed `credit_limit`, `alert_threshold` or their `global_` forms. A passed date is now left off the limit being changed.
+- `update_integration_models` refused a `pricing_config.type` of null.
+- `create_prompt`, `update_prompt` and `migrate_prompt` refused `function: null` on the flat `{type: "function", name}` tool form.
+- `update_virtual_key` didn't remove a `key` you sent from error text or logs. It does now.
+- Some writes remove the credentials you sent from the log line of a failed request. That only happened when Portkey answered with an error. It now happens for network errors and unreadable responses too.
+- `get_prompt` and `get_prompt_version` now read a tool's `output_schema` or `outputSchema` the way they read `parameters`, so a property with a credential-like name keeps its schema. The `default`, `const` and `examples` of a parameter named `auth` are now masked.
+- The `secret_mappings` hint on `update_virtual_key` now says the list replaces the stored one.
+
 ## [0.17.1] - 2026-12-24
 
 This release fixes update tools that deleted settings you didn't mention, and create tools that ignored fields and still reported success. It covers configs, workspaces, guardrails, API keys, virtual keys, providers, integrations and prompts. If you changed any of these with 0.17.0 or earlier, check them, starting with config targets, workspace default guardrails, and spending and rate limits.

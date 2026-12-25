@@ -6,6 +6,9 @@ import {
 } from "../lib/credential-redaction.js";
 import {
 	CurrentPageSchema,
+	flagNumberInput,
+	numberInput,
+	optionalNumberInput,
 	PageSizeSchema,
 	PathIdSchema,
 } from "../lib/schemas.js";
@@ -60,18 +63,14 @@ const createScimWorkspaceMappingShape = {
 };
 
 const workspaceUsageLimitSchema = z.object({
-	credit_limit: z.coerce
-		.number()
-		.positive()
+	credit_limit: numberInput(z.number().positive())
 		.optional()
 		.describe("Maximum cost or token usage for the workspace"),
 	type: z
 		.enum(["cost", "tokens"])
 		.optional()
 		.describe("Whether the limit measures cost or tokens"),
-	alert_threshold: z.coerce
-		.number()
-		.positive()
+	alert_threshold: numberInput(z.number().positive())
 		.optional()
 		.describe("Percentage of the limit that triggers an alert"),
 	periodic_reset: z
@@ -79,11 +78,7 @@ const workspaceUsageLimitSchema = z.object({
 		.nullable()
 		.optional()
 		.describe("Built-in weekly or monthly reset cadence"),
-	periodic_reset_days: z.coerce
-		.number()
-		.int()
-		.min(1)
-		.max(365)
+	periodic_reset_days: numberInput(z.number().int().min(1).max(365))
 		.nullable()
 		.optional()
 		.describe("Custom reset cadence in days, from 1 through 365"),
@@ -103,10 +98,7 @@ const workspaceRateLimitSchema = z.object({
 		.enum(["rpd", "rph", "rpm"])
 		.optional()
 		.describe("Rate window: requests per day, hour, or minute"),
-	value: z.coerce
-		.number()
-		.int()
-		.nonnegative()
+	value: numberInput(z.number().int().nonnegative())
 		.optional()
 		.describe("Maximum count in the selected rate window"),
 });
@@ -153,8 +145,7 @@ const WORKSPACES_TOOL_SCHEMAS = {
 			.optional()
 			.describe("URL-friendly slug (auto-generated if not provided)"),
 		description: z.string().optional().describe("Description of the workspace"),
-		is_default: z.coerce
-			.number()
+		is_default: flagNumberInput()
 			.optional()
 			.describe("Set as default workspace (1 = yes, 0 = no)"),
 		metadata: z
@@ -177,8 +168,7 @@ const WORKSPACES_TOOL_SCHEMAS = {
 		name: z.string().optional().describe("New name for the workspace"),
 		slug: z.string().optional().describe("New slug for the workspace"),
 		description: z.string().optional().describe("New description"),
-		is_default: z.coerce
-			.number()
+		is_default: flagNumberInput()
 			.optional()
 			.describe("Set as default workspace (1 = yes, 0 = no)"),
 		metadata: z
@@ -208,6 +198,7 @@ const WORKSPACES_TOOL_SCHEMAS = {
 			.array(workspaceRateLimitSchema)
 			.optional()
 			.describe("Replacement workspace rate-limit settings"),
+		...refusedArgumentShape("update_workspace"),
 	},
 	deleteWorkspace: {
 		workspace_id: PathIdSchema.describe("The workspace ID to delete"),
@@ -289,14 +280,11 @@ const WORKSPACES_TOOL_SCHEMAS = {
 			.enum(["admin", "member", "manager"])
 			.optional()
 			.describe("Return only mappings that grant this workspace role"),
-		page: z.coerce
-			.number()
-			.int()
-			.nonnegative()
-			.optional()
-			.describe(
-				"Zero-based results page to retrieve; the first page is 0. These SCIM tools name the parameter page, not the current_page used by other list tools.",
-			),
+		page: optionalNumberInput(
+			z.number().int().nonnegative().optional(),
+		).describe(
+			"Zero-based results page to retrieve; the first page is 0. These SCIM tools name the parameter page, not the current_page used by other list tools.",
+		),
 		page_size: PageSizeSchema.describe("Mappings per page, from 1 through 100"),
 	},
 	deleteScimWorkspaceMapping: {
@@ -309,14 +297,11 @@ const WORKSPACES_TOOL_SCHEMAS = {
 			.string()
 			.optional()
 			.describe("Case-insensitive text to match against SCIM group names"),
-		page: z.coerce
-			.number()
-			.int()
-			.nonnegative()
-			.optional()
-			.describe(
-				"Zero-based results page to retrieve; the first page is 0. These SCIM tools name the parameter page, not the current_page used by other list tools.",
-			),
+		page: optionalNumberInput(
+			z.number().int().nonnegative().optional(),
+		).describe(
+			"Zero-based results page to retrieve; the first page is 0. These SCIM tools name the parameter page, not the current_page used by other list tools.",
+		),
 		page_size: PageSizeSchema.describe(
 			"SCIM groups per page, from 1 through 100",
 		),
@@ -645,6 +630,7 @@ export function registerWorkspacesTools(
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.updateWorkspace,
 		},
 		async (params) => {
+			assertNoRefusedArguments("update_workspace", params);
 			assertNoRedactedMarkers(params, MASKED_WORKSPACE_HINT);
 			const {
 				workspace_id,
@@ -653,8 +639,10 @@ export function registerWorkspacesTools(
 				input_guardrails,
 				output_guardrails,
 				user_api_key_config,
+				// A null gets past the refusal; it isn't sent.
+				defaults: _refused,
 				...rest
-			} = params;
+			} = params as typeof params & { defaults?: unknown };
 			// Build defaults object with only defined fields
 			const defaults: Record<string, unknown> = {};
 			if (is_default !== undefined) defaults.is_default = is_default;

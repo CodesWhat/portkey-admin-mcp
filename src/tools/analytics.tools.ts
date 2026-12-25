@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	optionalNumberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type {
 	AnalyticsService,
 	BaseAnalyticsParams,
@@ -27,64 +31,42 @@ const baseAnalyticsSchema = {
 		.describe(
 			"End time for the analytics period (ISO8601 format, e.g., '2024-02-01T00:00:00Z')",
 		),
-	total_units_min: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Minimum number of total tokens to filter by"),
-	total_units_max: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Maximum number of total tokens to filter by"),
-	cost_min: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Minimum cost in cents to filter by"),
-	cost_max: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Maximum cost in cents to filter by"),
-	prompt_token_min: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Minimum number of prompt tokens"),
-	prompt_token_max: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Maximum number of prompt tokens"),
-	completion_token_min: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Minimum number of completion tokens"),
-	completion_token_max: z.coerce
-		.number()
-		.nonnegative()
-		.optional()
-		.describe("Maximum number of completion tokens"),
+	total_units_min: optionalNumberInput(
+		z.number().nonnegative().optional(),
+	).describe("Minimum number of total tokens to filter by"),
+	total_units_max: optionalNumberInput(
+		z.number().nonnegative().optional(),
+	).describe("Maximum number of total tokens to filter by"),
+	cost_min: optionalNumberInput(z.number().nonnegative().optional()).describe(
+		"Minimum cost in cents to filter by",
+	),
+	cost_max: optionalNumberInput(z.number().nonnegative().optional()).describe(
+		"Maximum cost in cents to filter by",
+	),
+	prompt_token_min: optionalNumberInput(
+		z.number().nonnegative().optional(),
+	).describe("Minimum number of prompt tokens"),
+	prompt_token_max: optionalNumberInput(
+		z.number().nonnegative().optional(),
+	).describe("Maximum number of prompt tokens"),
+	completion_token_min: optionalNumberInput(
+		z.number().nonnegative().optional(),
+	).describe("Minimum number of completion tokens"),
+	completion_token_max: optionalNumberInput(
+		z.number().nonnegative().optional(),
+	).describe("Maximum number of completion tokens"),
 	status_code: z
 		.string()
 		.optional()
 		.describe(
 			"Legacy Portkey query param for HTTP status codes. Comma-separated string; prefer status_codes for structured inputs.",
 		),
-	weighted_feedback_min: z.coerce
-		.number()
-		.min(-10)
-		.max(10)
-		.optional()
-		.describe("Minimum weighted feedback score (-10 to 10)"),
-	weighted_feedback_max: z.coerce
-		.number()
-		.min(-10)
-		.max(10)
-		.optional()
-		.describe("Maximum weighted feedback score (-10 to 10)"),
+	weighted_feedback_min: optionalNumberInput(
+		z.number().min(-10).max(10).optional(),
+	).describe("Minimum weighted feedback score (-10 to 10)"),
+	weighted_feedback_max: optionalNumberInput(
+		z.number().min(-10).max(10).optional(),
+	).describe("Maximum weighted feedback score (-10 to 10)"),
 	virtual_keys: z
 		.string()
 		.optional()

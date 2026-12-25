@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { numberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
@@ -10,14 +11,10 @@ const TRACING_TOOL_SCHEMAS = {
 			.describe(
 				"The trace ID to associate the feedback with. This links feedback to a specific request/generation.",
 			),
-		value: z.coerce
-			.number()
-			.describe(
-				"Feedback value/rating. Common patterns: 1 for positive (thumbs up), 0 for negative (thumbs down), or use a scale like 1-5.",
-			),
-		weight: z.coerce
-			.number()
-			.positive()
+		value: numberInput(z.number()).describe(
+			"Feedback value/rating. Common patterns: 1 for positive (thumbs up), 0 for negative (thumbs down), or use a scale like 1-5.",
+		),
+		weight: numberInput(z.number().positive())
 			.optional()
 			.describe(
 				"Optional weighting factor for the feedback. Use to give more importance to certain feedback.",
@@ -31,15 +28,12 @@ const TRACING_TOOL_SCHEMAS = {
 	},
 	updateFeedback: {
 		id: z.string().describe("The unique identifier of the feedback to update"),
-		value: z.coerce
-			.number()
+		value: numberInput(z.number())
 			.optional()
 			.describe(
 				"New feedback value/rating. Common patterns: 1 for positive, 0 for negative.",
 			),
-		weight: z.coerce
-			.number()
-			.positive()
+		weight: numberInput(z.number().positive())
 			.optional()
 			.describe("New weighting factor for the feedback"),
 		metadata: z

@@ -1129,7 +1129,8 @@ function redactSchemaNames(
 ): Record<string, unknown> {
 	return Object.fromEntries(
 		Object.entries(names).map(([name, schema]) => {
-			const named = secret || isRedactedKey(name);
+			const named =
+				secret || isRedactedKey(name) || normalizeKey(name) === "auth";
 			if (isPlainObject(schema)) {
 				return [name, redactSchema(schema, named, depth + 1)];
 			}
@@ -1188,7 +1189,13 @@ export function redactToolDefinition(definition: unknown): unknown {
 	const masked = maskAuthMembers(redactCredentials(definition), 0);
 	if (!isPlainObject(definition) || !isPlainObject(masked)) return masked;
 	// Set after the `auth` walk, so a parameter named auth keeps its schema.
-	for (const key of ["parameters", "input_schema", "inputSchema"]) {
+	for (const key of [
+		"parameters",
+		"input_schema",
+		"inputSchema",
+		"output_schema",
+		"outputSchema",
+	]) {
 		if (Object.hasOwn(definition, key)) {
 			masked[key] = redactSchema(definition[key], false, 1);
 		}

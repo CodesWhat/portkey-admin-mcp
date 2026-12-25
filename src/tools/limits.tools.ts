@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	numberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
@@ -66,10 +70,9 @@ const LIMITS_TOOL_SCHEMAS = {
 			.describe("Counter grouping dimensions"),
 		type: z.enum(["requests", "tokens"]).describe("Counter type"),
 		unit: rateUnitSchema.describe("Counter reset interval"),
-		value: z.coerce
-			.number()
-			.nonnegative()
-			.describe("Maximum requests or tokens"),
+		value: numberInput(z.number().nonnegative()).describe(
+			"Maximum requests or tokens",
+		),
 		name: z.string().optional().describe("Optional policy display name"),
 		target: rateTargetSchema
 			.optional()
@@ -81,9 +84,7 @@ const LIMITS_TOOL_SCHEMAS = {
 		id: z.string().min(1).describe("Rate-limit policy UUID"),
 		name: z.string().optional().describe("Replacement display name"),
 		unit: rateUnitSchema.optional().describe("Replacement reset interval"),
-		value: z.coerce
-			.number()
-			.nonnegative()
+		value: numberInput(z.number().nonnegative())
 			.optional()
 			.describe("Replacement maximum"),
 		conditions: z
@@ -126,14 +127,11 @@ const LIMITS_TOOL_SCHEMAS = {
 			.min(1)
 			.describe("Usage grouping dimensions"),
 		type: z.enum(["cost", "tokens"]).describe("Budget type"),
-		credit_limit: z.coerce
-			.number()
-			.nonnegative()
-			.describe("Maximum cumulative usage"),
+		credit_limit: numberInput(z.number().nonnegative()).describe(
+			"Maximum cumulative usage",
+		),
 		name: z.string().optional().describe("Optional policy display name"),
-		alert_threshold: z.coerce
-			.number()
-			.nonnegative()
+		alert_threshold: numberInput(z.number().nonnegative())
 			.nullable()
 			.optional()
 			.describe("Optional alert threshold"),
@@ -159,14 +157,10 @@ const LIMITS_TOOL_SCHEMAS = {
 			.min(1)
 			.optional()
 			.describe("Complete replacement condition set"),
-		credit_limit: z.coerce
-			.number()
-			.nonnegative()
+		credit_limit: numberInput(z.number().nonnegative())
 			.optional()
 			.describe("Replacement cumulative maximum"),
-		alert_threshold: z.coerce
-			.number()
-			.nonnegative()
+		alert_threshold: numberInput(z.number().nonnegative())
 			.nullable()
 			.optional()
 			.describe("Replacement alert threshold"),
@@ -175,11 +169,7 @@ const LIMITS_TOOL_SCHEMAS = {
 			.nullable()
 			.optional()
 			.describe("Replacement reset schedule"),
-		periodic_reset_days: z.coerce
-			.number()
-			.int()
-			.min(1)
-			.max(365)
+		periodic_reset_days: numberInput(z.number().int().min(1).max(365))
 			.nullable()
 			.optional()
 			.describe("Custom reset interval in days, or null to clear it"),

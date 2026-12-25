@@ -7,6 +7,7 @@ import {
 } from "../lib/credential-redaction.js";
 import {
 	CurrentPageSchema,
+	numberInput,
 	PageSizeSchema,
 	PathIdSchema,
 } from "../lib/schemas.js";
@@ -34,11 +35,16 @@ const guardrailCheckSchema = z.looseObject({
 });
 
 // `actions` is stored as sent, so these objects are loose: a field this server
-// doesn't list has to survive a read then write back. So do stored nulls, which
-// number coercion would otherwise turn into 0.
+// doesn't list has to survive a read then write back, and so do stored nulls.
 const guardrailFeedbackFields = {
-	value: z.coerce.number().nullable().optional().describe("Feedback value"),
-	weight: z.coerce.number().nullable().optional().describe("Feedback weight"),
+	value: numberInput(z.number())
+		.nullable()
+		.optional()
+		.describe("Feedback value"),
+	weight: numberInput(z.number())
+		.nullable()
+		.optional()
+		.describe("Feedback weight"),
 	metadata: z
 		.union([z.string(), z.record(z.string(), z.unknown())])
 		.nullable()

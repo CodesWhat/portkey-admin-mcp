@@ -11,7 +11,11 @@ import {
 	type ExistingUsageLimits,
 	mergeUsageLimitsUpdate,
 } from "../lib/limits.js";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	numberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type {
 	IntegrationRateLimits,
@@ -40,7 +44,10 @@ const integrationSecretMappingsSchema = uniqueSecretMappingsSchema(
 );
 
 const nullableMultiplier = (description: string) =>
-	z.coerce.number().nonnegative().nullable().optional().describe(description);
+	numberInput(z.number().nonnegative())
+		.nullable()
+		.optional()
+		.describe(description);
 
 const pricingMultiplierSchema = z.strictObject({
 	default: nullableMultiplier(
@@ -94,7 +101,7 @@ const pricingMultiplierSchema = z.strictObject({
 		.optional()
 		.describe("Image-generation pricing multipliers"),
 	additional_units: z
-		.record(z.string(), z.coerce.number().nonnegative().nullable())
+		.record(z.string(), numberInput(z.number().nonnegative()).nullable())
 		.nullable()
 		.optional()
 		.describe(
@@ -121,7 +128,7 @@ const listedModelAdjustmentsSchema = z
 	})
 	.nullable();
 
-// The cast is for the types only: coerced numbers take `unknown`, which pipe
+// The cast is for the types only: number inputs take `unknown`, which pipe
 // won't accept after a stage that has already typed `default`.
 const modelPricingAdjustmentsSchema = listedModelAdjustmentsSchema.pipe(
 	pricingAdjustmentsSchema as z.ZodType<
@@ -147,9 +154,7 @@ const modelConfigurationsSchema = z.looseObject({
 
 const tokenPricingSchema = z
 	.object({
-		price: z.coerce
-			.number()
-			.nonnegative()
+		price: numberInput(z.number().nonnegative())
 			.nullable()
 			.describe("Static price per token in the integration pricing unit"),
 	})
@@ -159,6 +164,7 @@ const tokenPricingSchema = z
 const integrationModelPricingSchema = z.looseObject({
 	type: z
 		.string()
+		.nullable()
 		.describe("Pricing type: static for per-token prices, or as read"),
 	pay_as_you_go: z
 		.looseObject({
@@ -179,7 +185,10 @@ const integrationModelPricingSchema = z.looseObject({
 // The limit objects are loose and nullable so the arrays a read returns can be
 // sent back as they are.
 const limitNumber = (description: string) =>
-	z.coerce.number().nonnegative().nullable().optional().describe(description);
+	numberInput(z.number().nonnegative())
+		.nullable()
+		.optional()
+		.describe(description);
 
 const integrationUsageLimitsSchema = z
 	.array(
@@ -503,22 +512,15 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 					rate_limits: integrationRateLimitsSchema.describe(
 						"Rate limits as a read returns them",
 					),
-					credit_limit: z.coerce
-						.number()
-						.positive()
+					credit_limit: numberInput(z.number().positive())
 						.optional()
 						.describe("Stored limit's amount; if none, sets monthly cost"),
-					alert_threshold: z.coerce
-						.number()
-						.min(0)
-						.max(100)
+					alert_threshold: numberInput(z.number().min(0).max(100))
 						.optional()
 						.describe(
 							"Stored limit's alert % (0-100); if none, sets monthly cost",
 						),
-					rate_limit_rpm: z.coerce
-						.number()
-						.positive()
+					rate_limit_rpm: numberInput(z.number().positive())
 						.optional()
 						.describe("Rate limit in requests per minute"),
 					reset_usage: z
@@ -552,20 +554,13 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 		global_rate_limits: integrationRateLimitsSchema.describe(
 			"Global rate limits as get_integration returns them",
 		),
-		global_credit_limit: z.coerce
-			.number()
-			.positive()
+		global_credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("Stored global limit's amount; if none, sets a cost limit"),
-		global_alert_threshold: z.coerce
-			.number()
-			.nonnegative()
-			.max(100)
+		global_alert_threshold: numberInput(z.number().nonnegative().max(100))
 			.optional()
 			.describe("Stored global limit's alert %; if none, sets a cost limit"),
-		global_rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		global_rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Global requests-per-minute limit for workspace access"),
 		override_existing_workspace_access: z
@@ -756,8 +751,8 @@ async function matchWorkspace(
 
 /**
  * Applies the flat credit_limit and alert_threshold to the stored usage limit,
- * keeping its type, cadence and next reset date. `fresh` is sent when nothing
- * is stored.
+ * keeping its type, cadence and a next reset date still ahead. `fresh` is sent
+ * when nothing is stored.
  */
 async function changeUsageLimit(
 	changes: { credit_limit?: number; alert_threshold?: number },
@@ -777,15 +772,7 @@ async function changeUsageLimit(
 		buildUsageLimitsUpdate(changes),
 		async () => current as ExistingUsageLimits,
 	);
-	// Neither flat field changes the cadence, so the reset date still applies.
-	// Portkey computes a new one when it isn't sent.
-	const { next_usage_reset_at } = current;
-	return [
-		{
-			...(merged as IntegrationUsageLimits),
-			...(next_usage_reset_at ? { next_usage_reset_at } : {}),
-		},
-	];
+	return [merged as IntegrationUsageLimits];
 }
 
 /**

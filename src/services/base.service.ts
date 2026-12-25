@@ -520,14 +520,18 @@ export class BaseService {
 			// Only log network/system errors (TypeError, AbortError, etc.)
 			// FetchError from HTTP failures is already logged above
 			if (!(error instanceof FetchError)) {
+				let message = this.redactApiKey(
+					error instanceof Error ? error.message : String(error),
+				);
+				if (options.sentSecrets !== undefined) {
+					message = scrubSentCredentials(message, options.sentSecrets);
+				}
 				Logger.error("HTTP request error", {
 					requestId,
 					method,
 					path: loggedPath,
 					duration_ms,
-					error: this.redactApiKey(
-						error instanceof Error ? error.message : String(error),
-					),
+					error: message,
 				});
 			}
 			throw error;
