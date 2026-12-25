@@ -20,7 +20,8 @@ export async function scrubWriteErrors<T>(
 		return await write();
 	} catch (error) {
 		const raw = error instanceof Error ? error.message : String(error);
-		const scrubbed = scrubSentCredentials(raw, body);
+		const status = (error as { status?: number } | undefined)?.status;
+		const scrubbed = scrubSentCredentials(raw, body, status);
 		if (scrubbed === raw) throw error;
 		// A new error, since the old one's stack, response and cause hold the text.
 		if (error instanceof FetchError) {
@@ -29,6 +30,10 @@ export async function scrubWriteErrors<T>(
 		throw new Error(scrubbed);
 	}
 }
+
+/** The marker refusal's advice on a create, where nothing is stored to keep. */
+export const CREATE_MARKER_HINT =
+	"Send the real value, or leave the field out.";
 
 /**
  * The stored defaults a write sends back, without the ones stored as null. A

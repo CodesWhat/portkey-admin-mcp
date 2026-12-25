@@ -108,6 +108,11 @@ function isHeaderMapNormalized(normalized: string): boolean {
 	);
 }
 
+/** `isHeaderMapNormalized` for a key as written. */
+export function isHeaderMapKey(key: string): boolean {
+	return isHeaderMapNormalized(normalizeKey(key));
+}
+
 /**
  * True when every value under this key is masked by `redactCredentials`:
  * credential-named keys and header maps.
@@ -208,19 +213,24 @@ const MARKER_AS_QUERY_VALUE =
 // A URL field is one URL from end to end, so a name in it can hold a space.
 const MARKER_AS_URL_FIELD_VALUE =
 	/[?&#;][^?&#;=]*=(?:\[REDACTED\]|%5[Bb]REDACTED%5[Dd])/;
+// The mask inside a percent-encoded nested URL: a query value or its userinfo.
+const MARKER_IN_ENCODED_URL =
+	/(?:%3D|%3A%2F%2F)(?:\[REDACTED\]|%5BREDACTED%5D)/i;
 
 /**
  * True when a string carries the mask a read put there: the whole value is the
  * marker, the marker sits before an `@` (masked URL userinfo), it is the value
- * of a query parameter, or it sits in the same whitespace-free run as `://` (a
- * URL whose path held a key). All but the first also match the percent-encoded
- * marker. `key` is the member the string sits under.
+ * of a query parameter, it sits in a percent-encoded URL, or it sits in the same
+ * whitespace-free run as `://` (a URL whose path held a key). All but the first
+ * also match the percent-encoded marker. `key` is the member the string sits
+ * under.
  */
 function carriesRedactionMarker(value: string, key: string): boolean {
 	// Every spelling of the marker holds this word, so other strings cost one scan.
 	if (!value.includes("REDACTED")) return false;
 	if (value === REDACTED || MARKER_BEFORE_AT.test(value)) return true;
 	if (MARKER_AS_QUERY_VALUE.test(value)) return true;
+	if (MARKER_IN_ENCODED_URL.test(value)) return true;
 	if (
 		holdsWholeUrl(normalizeKey(key)) &&
 		MARKER_AS_URL_FIELD_VALUE.test(value)
@@ -382,10 +392,47 @@ const MAX_SCHEME_LENGTH = 32;
 // a bare `//` still counts.
 const CUSTOM_HOST_USERINFO = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?([^/?#\s]*)@/i;
 
+// Text before an `@` that only looks like userinfo and holds no secret. A name
+// with no colon can be an access credential, so only these exact shapes pass.
+const MAX_PLAIN_ADDRESS_LENGTH = 256;
+// `https://a.com,ops@a.com`: a host, a comma, then a letters-only mail name.
+const LISTED_ADDRESS =
+	/^((?:[a-z\d-]{1,63}\.){1,8}[a-z]{2,24}),[a-z]+(?:[._+-][a-z]+)*$/i;
+// `[https://a.com](mailto:ops@a.com)`, or a link run into a mailto link.
+const MARKDOWN_MAILTO =
+	/^(?:[a-z\d-]{1,63}\.){1,8}[a-z]{2,24}(?:\)\[[\w.-]{0,64})?\]\(mailto:[\w.+-]{1,64}$/i;
+
+/** True when the host after an `@` is the domain listed before it, or kin. */
+function belongsTo(listed: string, host: string): boolean {
+	if (host.length > MAX_PLAIN_ADDRESS_LENGTH) return false;
+	const before = listed.toLowerCase();
+	const domain = host.toLowerCase();
+	return (
+		before === domain ||
+		before.endsWith(`.${domain}`) ||
+		domain.endsWith(`.${before}`)
+	);
+}
+
+/** `host` is what follows the `@`, up to the end of the authority. */
+function holdsNoSecret(
+	scheme: string,
+	userinfo: string,
+	host: string,
+): boolean {
+	// The fixed user of an SSH clone URL.
+	if (userinfo === "git" && scheme.toLowerCase() === "ssh") return true;
+	if (userinfo.length > MAX_PLAIN_ADDRESS_LENGTH) return false;
+	if (MARKDOWN_MAILTO.test(userinfo)) return true;
+	// The address has to belong to the host before the comma.
+	const listed = LISTED_ADDRESS.exec(userinfo)?.[1];
+	return listed !== undefined && belongsTo(listed, host);
+}
+
 /**
  * Masks the `user:pass@` part of every URL in a string as `[REDACTED]@`, wherever
  * the URL sits. Text without a URL, or a URL without userinfo, comes back as it
- * was.
+ * was, and so does userinfo `holdsNoSecret` accepts.
  */
 function maskUrlUserinfo(
 	value: string,
@@ -446,7 +493,11 @@ function maskUrlUserinfo(
 			noAtThrough = end;
 			continue;
 		}
-		onUserinfo?.(value.slice(authority, authority + at));
+		const userinfo = value.slice(authority, authority + at);
+		if (holdsNoSecret(scheme, userinfo, value.slice(authority + at + 1, end))) {
+			continue;
+		}
+		onUserinfo?.(userinfo);
 		out += `${value.slice(copied, authority)}${REDACTED}@`;
 		copied = authority + at + 1;
 		// Resume right after the masked `@`, not at `end`: a `,` or `;` doesn't end
@@ -463,10 +514,51 @@ function maskUrlUserinfo(
 // no tail showing. Each look ahead ends at the next delimiter, so the scan is
 // linear. In free text a space or quote also ends the URL; a URL field is one
 // URL from end to end.
-const EMBEDDED_QUERY_PARAM =
-	/([?&#;])([^?&#;=\s"'<>]*)=([^&#;\s"'<>]*(?:;(?![^?&#;=\s"'<>]+=)[^&#;\s"'<>]*)*)/g;
-const URL_FIELD_QUERY_PARAM =
-	/([?&#;])([^?&#;=]*)=([^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*)/g;
+//
+// The name and the value are matched apart. The scan steps over the value of a
+// credential and goes on inside any other, where an unencoded URL nested there
+// starts a query of its own with `?`.
+interface QueryPatterns {
+	readonly name: RegExp;
+	readonly value: RegExp;
+}
+//
+// A URL nested percent-encoded in another is read one level deep, with `%3D` for
+// its `=`. Its values end at `%26` or `%23` too.
+interface UrlPatterns extends QueryPatterns {
+	readonly encoded: QueryPatterns;
+}
+const EMBEDDED_QUERY_PARAM: UrlPatterns = {
+	name: /[?&#;]([^?&#;=\s"'<>]*)=/g,
+	value: /[^&#;\s"'<>]*(?:;(?![^?&#;=\s"'<>]+=)[^&#;\s"'<>]*)*/y,
+	encoded: {
+		name: /(?:[?&#;]|%(?:3F|26|23|3B))((?:(?!%(?:3F|26|23|3B|3D))[^?&#;=\s"'<>])*)%3D/gi,
+		value: /(?:(?!%(?:26|23))[^&#;\s"'<>]|;(?![^?&#;=\s"'<>]+=))*/y,
+	},
+};
+const URL_FIELD_QUERY_PARAM: UrlPatterns = {
+	name: /[?&#;]([^?&#;=]*)=/g,
+	value: /[^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*/y,
+	encoded: {
+		name: /(?:[?&#;]|%(?:3F|26|23|3B))((?:(?!%(?:3F|26|23|3B|3D))[^?&#;=])*)%3D/gi,
+		value: /(?:(?!%(?:26|23))[^&#;]|;(?![^?&#;=]+=))*/y,
+	},
+};
+// The userinfo of a percent-encoded nested URL. An encoder that writes `://`
+// this way writes `=` as `%3D`, so a written `=` isn't part of it.
+const ENCODED_USERINFO =
+	/(?<=%3A%2F%2F)(?:(?!%(?:2F|3F|23|40))[^/?#&=@\s"'<>])+(?=%40|@)/gi;
+// Percent-encoding leaves `%20` inside what `ENCODED_USERINFO` matches, so
+// `https://a.com or email ops@a.com` looks like userinfo. Ending the match at
+// `%20` would show a password that holds a space, so only this shape passes: a
+// domain, plain words, then a letters-only mail name. No colon, so no password.
+const LINK_THEN_ADDRESS =
+	/^((?:[a-z\d-]{1,63}\.){1,8}[a-z]{2,24})(?:[ ,]{1,3}[a-z]{1,24}){0,8}[ ,]{1,3}[a-z]+(?:[._+-][a-z]+)*$/i;
+// The host after an encoded userinfo, when something ends it there.
+const ENCODED_HOST_HERE =
+	/[a-z\d.-]{0,257}(?=$|[/?#&\s"'<>]|%(?:0A|0D|20|23|26|2C|2F|3F))/iy;
+// A string that holds a URL, written out or percent-encoded.
+const URL_MENTION = /:\/\/|%3A%2F%2F/i;
 
 /** Percent-decoded text, or the text as it was when it isn't valid encoding. */
 export function decodePercent(text: string): string {
@@ -493,15 +585,138 @@ function isCredentialQueryName(name: string): boolean {
 	);
 }
 
-/** Masks the value of each credential query parameter and nothing else. */
-function maskQueryCredentials(value: string, param: RegExp): string {
-	return value.replace(
-		param,
-		(match, delimiter: string, name: string, secret: string) =>
-			secret !== "" && isCredentialQueryName(name)
-				? `${delimiter}${name}=${REDACTED}`
-				: match,
-	);
+/** The scheme that ends at `end`, in a URL nested percent-encoded. */
+function encodedScheme(value: string, end: number): string {
+	let start = end;
+	while (
+		start > 0 &&
+		end - start < MAX_SCHEME_LENGTH &&
+		SCHEME_CHAR.test(value.charAt(start - 1))
+	) {
+		start--;
+	}
+	// An escape before the scheme, such as `%3D`, leaves its hex digits in the run.
+	if (value.charAt(start - 1) === "%") start += 2;
+	return value.slice(start, end);
+}
+
+/** `holdsNoSecret` for userinfo found by `ENCODED_USERINFO` at `index`. */
+function encodedHoldsNoSecret(
+	value: string,
+	index: number,
+	written: string,
+): boolean {
+	// Each character takes at most three to write.
+	if (written.length > 3 * MAX_PLAIN_ADDRESS_LENGTH) return false;
+	const userinfo = decodePercent(written);
+	if (userinfo.length > MAX_PLAIN_ADDRESS_LENGTH) return false;
+	const scheme = encodedScheme(value, index - "%3A%2F%2F".length);
+	const at = index + written.length;
+	ENCODED_HOST_HERE.lastIndex = at + (value.startsWith("@", at) ? 1 : 3);
+	const host = ENCODED_HOST_HERE.exec(value)?.[0] ?? "";
+	if (holdsNoSecret(scheme, userinfo, host)) return true;
+	const linked = LINK_THEN_ADDRESS.exec(userinfo)?.[1];
+	return linked !== undefined && belongsTo(linked, host);
+}
+
+/** The userinfo of each percent-encoded nested URL that can hold a secret. */
+function encodedUserinfo(
+	value: string,
+): Array<[start: number, userinfo: string]> {
+	const found: Array<[number, string]> = [];
+	for (const match of value.matchAll(ENCODED_USERINFO)) {
+		if (!encodedHoldsNoSecret(value, match.index, match[0])) {
+			found.push([match.index, match[0]]);
+		}
+	}
+	return found;
+}
+
+/** Where each credential query value starts, and the value as written. */
+function credentialQueryValues(
+	value: string,
+	{ name, value: rest }: QueryPatterns,
+	isSecretName = isCredentialQueryName,
+): Array<[start: number, secret: string]> {
+	const found: Array<[number, string]> = [];
+	name.lastIndex = 0;
+	for (let match = name.exec(value); match; match = name.exec(value)) {
+		if (!isSecretName(match[1] ?? "")) continue;
+		const start = name.lastIndex;
+		rest.lastIndex = start;
+		const secret = rest.exec(value)?.[0] ?? "";
+		if (secret === "") continue;
+		found.push([start, secret]);
+		name.lastIndex = start + secret.length;
+	}
+	return found;
+}
+
+export type Span = [start: number, end: number];
+
+/** `value` with each span replaced by the marker. Spans that overlap get one. */
+export function maskSpans(value: string, spans: Span[]): string {
+	if (spans.length === 0) return value;
+	spans.sort((a, b) => a[0] - b[0]);
+	let out = "";
+	let copied = 0;
+	for (const [start, end] of spans) {
+		if (start >= copied) out += `${value.slice(copied, start)}${REDACTED}`;
+		copied = Math.max(copied, end);
+	}
+	return out + value.slice(copied);
+}
+
+/**
+ * Where the credentials of a URL's query sit, and those of a percent-encoded
+ * URL nested in it, userinfo included. Spans can overlap. Without `param` the
+ * string is read as free text.
+ */
+export function urlCredentialSpans(
+	value: string,
+	param: UrlPatterns = EMBEDDED_QUERY_PARAM,
+	isSecretName = isCredentialQueryName,
+): Span[] {
+	return [
+		...credentialQueryValues(value, param, isSecretName),
+		...credentialQueryValues(value, param.encoded, isSecretName),
+		...encodedUserinfo(value),
+	].map(([start, secret]): Span => [start, start + secret.length]);
+}
+
+/** Masks each credential `urlCredentialSpans` finds and nothing else. */
+function maskQueryCredentials(
+	value: string,
+	param: UrlPatterns,
+	isSecretName = isCredentialQueryName,
+): string {
+	return maskSpans(value, urlCredentialSpans(value, param, isSecretName));
+}
+
+/**
+ * The userinfo and query credentials of any URL in a string that isn't a URL
+ * field, such as a header value.
+ */
+function maskEmbeddedUrls(value: string): string {
+	const masked = maskUrlUserinfo(value);
+	return URL_MENTION.test(value)
+		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM)
+		: masked;
+}
+
+// What starts a query or fragment, written out or percent-encoded.
+const QUERY_OR_FRAGMENT = /[?#]|%3F|%23/i;
+
+/**
+ * `maskEmbeddedUrls` for a log's header value, which can also hold a URL with no
+ * scheme (`/v1?api_key=k`, `a.com/x?sig=s`). A `;` alone doesn't start a query:
+ * Accept and Content-Type are full of them.
+ */
+function maskHeaderString(value: string): string {
+	const masked = maskEmbeddedUrls(value);
+	return QUERY_OR_FRAGMENT.test(value) && !URL_MENTION.test(value)
+		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM)
+		: masked;
 }
 
 /**
@@ -524,9 +739,26 @@ export function urlSecrets(value: string, key: string): string[] {
 	const isUrlField = holdsWholeUrl(normalized);
 	if (isUrlField || value.includes("://")) {
 		const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
-		for (const [, , name = "", secret = ""] of value.matchAll(param)) {
-			if (isCredentialQueryName(name)) found.push(secret);
+		for (const [, secret] of credentialQueryValues(value, param)) {
+			found.push(secret);
 		}
+	}
+	return found;
+}
+
+/**
+ * `urlSecrets` for a percent-encoded URL nested in a string: its usernames,
+ * passwords and credential query values, as written.
+ */
+export function encodedUrlSecrets(value: string, key: string): string[] {
+	const isUrlField = holdsWholeUrl(normalizeKey(key));
+	if (!isUrlField && !URL_MENTION.test(value)) return [];
+	const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
+	const found = credentialQueryValues(value, param.encoded).map(
+		([, secret]) => secret,
+	);
+	for (const [, userinfo] of encodedUserinfo(value)) {
+		found.push(...userinfo.split(/%3A|:/i));
 	}
 	return found;
 }
@@ -552,6 +784,12 @@ function maskCustomHostUserinfo(value: string): string {
 	);
 }
 
+/** A custom host with its userinfo and credential query values masked. */
+function redactCustomHost(value: string): string {
+	const masked = maskCustomHostUserinfo(value);
+	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM);
+}
+
 /**
  * `custom_host` and `customHost`, the Portkey config field for a provider URL,
  * and a plain `host`. Both get the scheme-less userinfo rule, which leaves a
@@ -562,16 +800,10 @@ function isCustomHostNormalized(normalized: string): boolean {
 }
 
 /**
- * Keys whose string value is a URL that can carry userinfo: `url`, `uri`,
- * `endpoint`, `host`, or any key ending in `url`, `uri` or `endpoint`
- * (`server_url`, `callbackUrl`, `redirect_uri`, `upstream_endpoint`), whatever
- * the case or separators.
+ * A key whose string is read as one URL from end to end: a custom host, or any
+ * key ending in `url`, `uri` or `endpoint` (`server_url`, `callbackUrl`,
+ * `redirect_uri`, `upstream_endpoint`), whatever the case or separators.
  */
-function isUrlFieldKey(key: string): boolean {
-	return isUrlFieldNormalized(normalizeKey(key));
-}
-
-/** A key whose string is read as one URL from end to end. */
 function holdsWholeUrl(normalized: string): boolean {
 	return isCustomHostNormalized(normalized) || isUrlFieldNormalized(normalized);
 }
@@ -589,7 +821,7 @@ function isUrlFieldNormalized(normalized: string): boolean {
  * walking to `MAX_REDACTION_DEPTH` and replacing anything deeper by the marker.
  */
 function maskHeaderObject(value: unknown, depth = 0): unknown {
-	if (typeof value === "string") return maskUrlUserinfo(value);
+	if (typeof value === "string") return maskHeaderString(value);
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 		return value.map((item) => maskHeaderObject(item, depth + 1));
@@ -681,6 +913,11 @@ export function isCredentialHeaderName(name: string): boolean {
  */
 function isPortkeyConfigHeaderName(name: string): boolean {
 	return normalizeKey(name) === "xportkeyconfig";
+}
+
+/** True when nothing in a header's name says it can carry a credential. */
+export function isPlainHeaderName(name: string): boolean {
+	return !isCredentialHeaderName(name) && !isPortkeyConfigHeaderName(name);
 }
 
 // A value that opens like a JSON object or array, after any leading whitespace
@@ -793,6 +1030,18 @@ function redactPortkeyConfigValue(value: unknown, depth: number): unknown {
 }
 
 /**
+ * The value of an `x-portkey-custom-host` header, masked as the `custom_host`
+ * field is. A repeated header can arrive joined with commas, so the userinfo
+ * rule is applied again to each part.
+ */
+function maskCustomHostHeader(value: string): string {
+	return redactCustomHost(maskHeaderString(value))
+		.split(/(,\s+)/)
+		.map(maskCustomHostUserinfo)
+		.join("");
+}
+
+/**
  * The value of one header, masked when its name says it is a credential.
  * `depth` is how deep the value sits in the structure being redacted, so the
  * depth cap counts the levels above it.
@@ -806,12 +1055,20 @@ function redactHeaderValue(
 	if (isPortkeyConfigHeaderName(name)) {
 		return redactPortkeyConfigValue(value, depth);
 	}
-	if (typeof value === "string") return maskUrlUserinfo(value);
+	const maskString =
+		normalizeKey(name) === "xportkeycustomhost"
+			? maskCustomHostHeader
+			: maskHeaderString;
+	if (typeof value === "string") return maskString(value);
 	if (Array.isArray(value)) {
 		// A repeated header arrives as an array of values. An item that isn't a
 		// string goes through the same depth-capped walk as an object value.
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
-		const masked = value.map((item) => maskHeaderObject(item, depth + 1));
+		const masked = value.map((item) =>
+			typeof item === "string"
+				? maskString(item)
+				: maskHeaderObject(item, depth + 1),
+		);
 		return masked.every((item, index) => item === value[index])
 			? value
 			: masked;
@@ -913,6 +1170,20 @@ const LOG_HEADER_MAP_KEYS = new Set([
 	"responseheaders",
 ]);
 
+// Keys that hold a URL or a path, or a list of them, in a log or audit record.
+const URL_OR_PATH_KEY = /(?:url|uri|endpoint|path|href)s?$/;
+
+/** The value under a `URL_OR_PATH_KEY`: a string, or lists of them. */
+function redactLogUrls(value: unknown, depth: number): unknown {
+	if (Array.isArray(value)) {
+		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+		return value.map((item) => redactLogUrls(item, depth + 1));
+	}
+	return typeof value === "string"
+		? redactUrlUserinfo(value)
+		: redactLogNode(value, depth);
+}
+
 /** Keys that hold a header map in a gateway log. */
 function isLogHeaderMapKey(key: string): boolean {
 	return LOG_HEADER_MAP_KEYS.has(normalizeKey(key));
@@ -927,8 +1198,11 @@ function isLogHeaderMapKey(key: string): boolean {
  * string that isn't valid JSON (a truncated map, say) can't be searched, so it
  * comes back as `[REDACTED]` whole. Every `body` is left alone, whatever it
  * holds. The walk stops at `MAX_REDACTION_DEPTH`, and an object or array down
- * there is replaced by `[REDACTED]`. A string under a URL-named key (`url`,
- * `request_url`, `endpoint`) loses the `user:pass@` of any URL in it.
+ * there is replaced by `[REDACTED]`. A string, or a list of strings, under a
+ * URL-named key (`url`, `request_url`, `endpoint`, `path`, `href`, `urls`) loses
+ * the `user:pass@` of any URL in it and the value of each credential query
+ * parameter. A header value does too, with or without a scheme. So does a
+ * `host` or `custom_host`, which also loses userinfo written with no scheme.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	return redactLogNode(log, 0);
@@ -952,8 +1226,12 @@ function redactLogNode(node: unknown, depth: number): unknown {
 					return [key, redactCredentialHeadersAt(value, depth + 1)];
 				}
 			}
-			if (typeof value === "string" && isUrlFieldKey(key)) {
-				return [key, maskUrlUserinfo(value)];
+			const normalized = normalizeKey(key);
+			if (typeof value === "string" && isCustomHostNormalized(normalized)) {
+				return [key, redactCustomHost(value)];
+			}
+			if (URL_OR_PATH_KEY.test(normalized)) {
+				return [key, redactLogUrls(value, depth + 1)];
 			}
 			return [key, redactLogNode(value, depth + 1)];
 		}),
@@ -1008,6 +1286,113 @@ function maskBareKeyMembers(value: unknown, depth = 0): unknown {
 	return value;
 }
 
+// IDs that a query filters on. The general rules read `api_key` in their names.
+const AUDIT_ID_NAMES: ReadonlySet<string> = new Set(["apikeyid", "apikeyids"]);
+
+function isAuditQueryName(name: string): boolean {
+	return (
+		!AUDIT_ID_NAMES.has(normalizeKey(decodePercent(name))) &&
+		isCredentialQueryName(name)
+	);
+}
+
+/**
+ * A URL or path from an audit record, such as `uri`, with the `user:pass@` of
+ * any URL in it and the value of each credential query parameter masked.
+ * Anything that isn't a string comes back as it was.
+ */
+export function redactAuditUri<T>(value: T): T {
+	if (typeof value !== "string") return value;
+	// A path that opens with `//` names a host, maybe with a user and password.
+	const masked = value.startsWith("//")
+		? maskCustomHostUserinfo(value)
+		: maskUrlUserinfo(value);
+	return maskQueryCredentials(
+		masked,
+		URL_FIELD_QUERY_PARAM,
+		isAuditQueryName,
+	) as T;
+}
+
+/** Parsed query parameters. `name` is the member `value` sits under. */
+function redactQueryMember(
+	name: string,
+	value: unknown,
+	depth: number,
+): unknown {
+	if (isAuditQueryName(name)) return isUnset(value) ? value : REDACTED;
+	if (typeof value === "string") {
+		return isCustomHostNormalized(normalizeKey(name))
+			? redactCustomHost(value)
+			: redactAuditUri(value);
+	}
+	if (!value || typeof value !== "object") return value;
+	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+	if (Array.isArray(value)) {
+		return value.map((item) => redactQueryMember(name, item, depth + 1));
+	}
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => [
+			key,
+			redactQueryMember(key, inner, depth + 1),
+		]),
+	);
+}
+
+/**
+ * Masks credentials in an audit record's `query_params`: a query string, with or
+ * without its `?`, a JSON string of an object, or the object itself. A value
+ * with nothing to mask comes back exactly as it was. A string that opens like
+ * JSON but doesn't parse can't be searched, so it comes back as `[REDACTED]`.
+ */
+export function redactAuditQueryParams(raw: unknown): unknown {
+	if (typeof raw !== "string") return redactQueryMember("", raw, 0);
+	if (!INLINE_CONFIG_START.test(raw)) {
+		// The `?` lets the first name of a bare query be read like the rest.
+		const query = raw.startsWith("?") ? raw : `?${raw}`;
+		const masked = redactAuditUri(query);
+		return masked === query ? raw : masked.slice(query.length - raw.length);
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return REDACTED;
+	}
+	const redacted = safeStringify(redactQueryMember("", parsed, 0));
+	if (redacted === undefined) return REDACTED;
+	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(raw)
+		? raw
+		: redacted;
+}
+
+/**
+ * Masks the paths and hrefs of an audit body. `redactCredentials` reads a URL
+ * under a url-named key but not a path, and config reads share it, so this is
+ * for audit bodies alone. `underUrl` is true under a `URL_OR_PATH_KEY`.
+ */
+function maskAuditPaths(
+	value: unknown,
+	underUrl: boolean,
+	depth: number,
+): unknown {
+	if (typeof value === "string") {
+		return underUrl ? redactAuditUri(value) : value;
+	}
+	if (!value || typeof value !== "object" || depth >= MAX_REDACTION_DEPTH) {
+		return value;
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => maskAuditPaths(item, underUrl, depth + 1));
+	}
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => [
+			key,
+			maskAuditPaths(inner, URL_OR_PATH_KEY.test(normalizeKey(key)), depth + 1),
+		]),
+	);
+}
+
 /**
  * Masks credentials in an audit record's `request_body`, which Portkey returns
  * as a JSON string. A valid JSON body goes through `redactCredentials`, and on
@@ -1024,8 +1409,10 @@ export function redactAuditRequestBody(
 	resourceType: unknown,
 ): unknown {
 	const providerWrite = isProviderKeyWrite(uri, resourceType);
-	const scrub = (value: unknown): unknown =>
-		redactCredentials(providerWrite ? maskBareKeyMembers(value) : value);
+	const scrub = (value: unknown): unknown => {
+		const members = providerWrite ? maskBareKeyMembers(value) : value;
+		return maskAuditPaths(redactCredentials(members), false, 0);
+	};
 	if (typeof raw !== "string") return scrub(raw);
 	if (raw === "") return raw;
 	let parsed: unknown;
@@ -1101,6 +1488,14 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 	}
 	return Object.fromEntries(
 		Object.entries(value).map(([key, inner]) => {
+			if (
+				key === "discriminator" &&
+				isPlainObject(inner) &&
+				isPlainObject(inner.mapping) &&
+				depth + 2 < MAX_REDACTION_DEPTH
+			) {
+				return [key, redactDiscriminator(inner, secret, depth + 1)];
+			}
 			if (SCHEMA_NAME_MAPS.has(key) && isPlainObject(inner)) {
 				return [key, redactSchemaNames(inner, secret, depth + 1)];
 			}
@@ -1110,16 +1505,65 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 			}
 			if (
 				SCHEMA_VALUE_KEYWORDS.has(key) ||
+				normalizeKey(key) === "auth" ||
 				isRedactedKey(key) ||
 				!inner ||
 				typeof inner !== "object"
 			) {
-				const masked = redactCredentialsAt({ [key]: inner }, depth);
+				const masked = maskAuthMembers(
+					redactCredentialsAt({ [key]: inner }, depth),
+					depth,
+				);
 				return [key, (masked as Record<string, unknown>)[key]];
 			}
 			return [key, redactSchema(inner, secret, depth + 1)];
 		}),
 	);
+}
+
+// The references that are unmistakable: a local pointer, a path to a JSON or
+// YAML schema file, or an http URL of one. A scheme or an `@` could hide a
+// password, so a plain path holds neither.
+const LOCAL_POINTER = /^#\/\S*$/;
+const SCHEMA_PATH = /^[^\s?#:@\\]+\.(?:json|ya?ml)(?:#\/\S*)?$/i;
+const SCHEMA_URL =
+	/^https?:\/\/[^\s?#\\]+\.(?:json|ya?ml)(?:\?[^\s#]*)?(?:#\/\S*)?$/i;
+
+/** True for a reference that the URL rules find no credential in. */
+function isSchemaReference(ref: string): boolean {
+	return (
+		(LOCAL_POINTER.test(ref) ||
+			SCHEMA_PATH.test(ref) ||
+			SCHEMA_URL.test(ref)) &&
+		maskQueryCredentials(maskUrlUserinfo(ref), EMBEDDED_QUERY_PARAM) === ref
+	);
+}
+
+/**
+ * A schema's `discriminator`. Its `mapping` pairs a discriminator value with a
+ * schema name or reference, so a clear reference stays readable under any key.
+ * Any other string is masked or shown as it would be outside `mapping`, since a
+ * bare name under a credential key can't be told from a secret.
+ */
+function redactDiscriminator(
+	discriminator: Record<string, unknown>,
+	secret: boolean,
+	depth: number,
+): unknown {
+	const shown = redactSchema(discriminator, secret, depth) as Record<
+		string,
+		unknown
+	>;
+	const masked = shown.mapping as Record<string, unknown>;
+	const mapping = Object.fromEntries(
+		Object.entries(discriminator.mapping as Record<string, unknown>).map(
+			([name, ref]) => [
+				name,
+				typeof ref === "string" && isSchemaReference(ref) ? ref : masked[name],
+			],
+		),
+	);
+	return { ...shown, mapping };
 }
 
 function redactSchemaNames(
@@ -1129,7 +1573,8 @@ function redactSchemaNames(
 ): Record<string, unknown> {
 	return Object.fromEntries(
 		Object.entries(names).map(([name, schema]) => {
-			const named = secret || isRedactedKey(name);
+			const named =
+				secret || isRedactedKey(name) || normalizeKey(name) === "auth";
 			if (isPlainObject(schema)) {
 				return [name, redactSchema(schema, named, depth + 1)];
 			}
@@ -1140,7 +1585,8 @@ function redactSchemaNames(
 				Array.isArray(schema) ||
 				typeof schema === "boolean" ||
 				isUnset(schema);
-			return [name, harmless ? redactCredentialsAt(schema, depth) : REDACTED];
+			if (!harmless) return [name, REDACTED];
+			return [name, maskAuthMembers(redactCredentialsAt(schema, depth), depth)];
 		}),
 	);
 }
@@ -1188,7 +1634,13 @@ export function redactToolDefinition(definition: unknown): unknown {
 	const masked = maskAuthMembers(redactCredentials(definition), 0);
 	if (!isPlainObject(definition) || !isPlainObject(masked)) return masked;
 	// Set after the `auth` walk, so a parameter named auth keeps its schema.
-	for (const key of ["parameters", "input_schema", "inputSchema"]) {
+	for (const key of [
+		"parameters",
+		"input_schema",
+		"inputSchema",
+		"output_schema",
+		"outputSchema",
+	]) {
 		if (Object.hasOwn(definition, key)) {
 			masked[key] = redactSchema(definition[key], false, 1);
 		}
@@ -1232,9 +1684,7 @@ export function definitionSecrets({
 
 function redactCredentialsAt(value: unknown, depth: number): unknown {
 	if (typeof value === "string") {
-		return value.includes("://")
-			? maskQueryCredentials(maskUrlUserinfo(value), EMBEDDED_QUERY_PARAM)
-			: value;
+		return URL_MENTION.test(value) ? maskEmbeddedUrls(value) : value;
 	}
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
@@ -1254,8 +1704,7 @@ function redactCredentialsAt(value: unknown, depth: number): unknown {
 					return [key, isUnset(inner) ? inner : REDACTED];
 				}
 				if (isCustomHostNormalized(normalized) && typeof inner === "string") {
-					const masked = maskCustomHostUserinfo(inner);
-					return [key, maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM)];
+					return [key, redactCustomHost(inner)];
 				}
 				if (isUrlFieldNormalized(normalized) && typeof inner === "string") {
 					const masked = maskUrlUserinfo(inner);

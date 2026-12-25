@@ -24,7 +24,8 @@ import {
 	VERIFY_AUTH_DOMAIN_SHAPE,
 } from "../schemas/contracts/organisation.contract.js";
 import type { PortkeyService } from "../services/index.js";
-import { jsonResult } from "./utils.js";
+import { organisationAuthSecrets } from "../services/organisation.service.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 const EMPTY_INPUT = {};
 const AUTH_DOMAIN_ID = z
@@ -84,8 +85,16 @@ export function registerOrganisationTools(
 			inputSchema: UpdateOrganisationSettingsRequestSchema,
 			annotations: POLICY_WRITE_ANNOTATIONS,
 		},
-		async (params) =>
-			jsonResult(await service.organisation.updateOrganisationSettings(params)),
+		async (params) => {
+			// list_audit_logs masks URL credentials in the dashboard URLs, so a
+			// replayed body would overwrite them.
+			assertNoRedactedMarkers(params);
+			return jsonResult(
+				await scrubWriteErrors(params, () =>
+					service.organisation.updateOrganisationSettings(params),
+				),
+			);
+		},
 	);
 
 	server.registerTool(
@@ -269,7 +278,9 @@ export function registerOrganisationTools(
 			// overwrite the stored SSO secret.
 			assertNoRedactedMarkers(params);
 			return jsonResult(
-				await service.organisation.updateOrganisationAuthSettings(params),
+				await scrubWriteErrors(organisationAuthSecrets(params), () =>
+					service.organisation.updateOrganisationAuthSettings(params),
+				),
 			);
 		},
 	);
@@ -291,8 +302,16 @@ export function registerOrganisationTools(
 			inputSchema: UpdateJwtAuthSettingsRequestSchema,
 			annotations: POLICY_WRITE_ANNOTATIONS,
 		},
-		async (params) =>
-			jsonResult(await service.organisation.updateJwtAuthSettings(params)),
+		async (params) => {
+			// list_audit_logs masks URL credentials in jwks_url, so a replayed
+			// body would overwrite them.
+			assertNoRedactedMarkers(params);
+			return jsonResult(
+				await scrubWriteErrors(params, () =>
+					service.organisation.updateJwtAuthSettings(params),
+				),
+			);
+		},
 	);
 
 	server.registerTool(

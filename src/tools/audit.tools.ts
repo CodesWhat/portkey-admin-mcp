@@ -1,10 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
+	redactAuditQueryParams,
 	redactAuditRequestBody,
 	redactAuditRequestHeaders,
+	redactAuditUri,
 } from "../lib/credential-redaction.js";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	optionalNumberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
@@ -48,11 +54,9 @@ const AUDIT_TOOL_SCHEMAS = {
 			.string()
 			.optional()
 			.describe("Filter by country derived from the client IP"),
-		response_status_code: z.coerce
-			.number()
-			.int()
-			.optional()
-			.describe("Filter by HTTP response status code (e.g., 200, 403)"),
+		response_status_code: optionalNumberInput(
+			z.number().int().optional(),
+		).describe("Filter by HTTP response status code (e.g., 200, 403)"),
 		action: z
 			.string()
 			.optional()
@@ -77,7 +81,7 @@ export function registerAuditTools(
 		"list_audit_logs",
 		{
 			description:
-				"List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) and in request_body (including the provider key on integration, provider, and virtual key writes) are returned as [REDACTED]. Use it for compliance or incident review of individual events; use analytics instead for aggregates.",
+				"List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) and in request_body (including the provider key on integration, provider, and virtual key writes) are returned as [REDACTED], as are credential query values and the user:password part of a URL in uri and query_params. Use it for compliance or incident review of individual events; use analytics instead for aggregates.",
 			inputSchema: AUDIT_TOOL_SCHEMAS.listAuditLogs,
 		},
 		async (params) => {
@@ -104,7 +108,7 @@ export function registerAuditTools(
 				audit_logs: (result.records ?? []).map((log) => ({
 					timestamp: log.timestamp,
 					method: log.method,
-					uri: log.uri,
+					uri: redactAuditUri(log.uri),
 					request_id: log.request_id,
 					user_id: log.user_id,
 					user_type: log.user_type,
@@ -120,7 +124,7 @@ export function registerAuditTools(
 						log.uri,
 						log.resource_type,
 					),
-					query_params: log.query_params,
+					query_params: redactAuditQueryParams(log.query_params),
 					request_headers: redactAuditRequestHeaders(log.request_headers),
 				})),
 			});

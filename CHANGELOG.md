@@ -11,6 +11,52 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-25
+
+This release keeps credentials out of more places. When a write fails, the error and the log line no longer repeat the keys you sent, and `get_log` and `list_audit_logs` mask credentials in addresses, paths and headers. It also stops blank or null numbers from being sent as 0, which could set a rate limit or a credit limit to 0. If you set limits with 0.17.1 or earlier, check for any at 0 that you didn't mean.
+
+Two things can look different after you upgrade. Some calls that used to go through are now refused, including blank, null or true/false values where a number is needed, a nested `defaults` on `update_workspace`, an `update_log_export` with nothing to change, an incomplete AWS credential on `create_virtual_key`, and `[REDACTED]` as a value on more writes. And some harmless words in errors and logs are masked, such as the value of a `code` parameter in a URL.
+
+### Fixed
+
+- Number arguments turned `null`, an empty or blank string, `false` and `[]` into 0, and `true` into 1, and sent the result. A `rate_limits` entry with `value: null` was sent as a limit of 0, and so was a null usage-limit `credit_limit`. These values are now refused before anything is sent, with a message saying a number or numeric string is expected. Numbers and numeric strings work as before, and a workspace's `is_default` still takes `true` and `false`, sent as 1 and 0. Where a field accepts null, such as `alert_threshold` on a usage-limit policy, the pricing multipliers and the hyperparameters, null is still sent as null.
+- Optional paging and filter arguments that turned a null or blank value into 0 now leave it out: the analytics `_min` and `_max` filters, the log export filters, including their `page_size` and `current_page`, `response_status_code` on `list_audit_logs`, `page` on the three SCIM mapping and group lists, and `page_size` on `list_access_policies`. A blank `cost_max` used to filter for a cost of at most 0.
+- `update_workspace` ignored a nested `defaults` argument and reported success. It's refused now, and the message names the flat fields to use.
+- `update_integration_workspaces` sent back a stored `next_usage_reset_at` that had already passed when you changed `credit_limit`, `alert_threshold` or their `global_` forms. A passed date is now left off the limit being changed.
+- `update_integration_models` refused a `pricing_config.type` of null.
+- `create_prompt`, `update_prompt` and `migrate_prompt` refused `function: null` on the flat `{type: "function", name}` tool form.
+- `update_virtual_key` didn't remove a `key` you sent from error text or logs. It does now.
+- Some writes remove the credentials you sent from the log line of a failed request. That only happened when Portkey answered with an error. It now happens for network errors and unreadable responses too.
+- `get_prompt` and `get_prompt_version` now read a tool's `output_schema` or `outputSchema` the way they read `parameters`, so a property with a credential-like name keeps its schema. The `default`, `const` and `examples` of a parameter named `auth` are now masked.
+- The `secret_mappings` hint on `update_virtual_key` now says the list replaces the stored one.
+- A prompt tool's `parameters` or `input_schema` could show a value held under an `auth` key, for example inside `default` or `examples`, on a read and in a failed write's error and log line. It's masked now. A parameter named `auth` keeps its schema.
+- When Portkey answered a successful request with something that wasn't JSON, the error quoted the start of it. If that was a key you'd sent, part of it showed in the error and the log. The error now gives the request and HTTP status without any of the body.
+- `update_log_export` with nothing to change sent an empty update and reported success. It's refused now.
+- `create_virtual_key` refused `aws_auth_type: "serviceRole"` on its own, and AWS, Vertex service account or Azure Entra credentials passed only through `secret_mappings`. It now sends them, and Portkey checks the rest.
+- `create_virtual_key` accepted an incomplete AWS credential, such as an access key ID with no secret. It now refuses it before sending anything and names what's missing. A blank value counts as missing for AWS auth. If an `aws_auth_type` in the wrong case gets refused, the error gives the right spelling.
+- A harmless header value, such as a user agent, could blank part of an ordinary word in a failed write's error. When a header doesn't carry a credential and the end of its value is one word of fewer than 16 letters, that word is now removed only where it stands alone.
+- A credential in the query of an unencoded URL nested inside another URL's query wasn't masked. It is now.
+- `https://a.com,ops@a.com`, a link followed by a Markdown mailto link and `ssh://git@host` lost their host or user when masked. They hold no secret, so reads show them unchanged now. Error text still masks them. A `host` or `custom_host` field still masks them, and so is `ssh://git:password@host`.
+- When a failed write's error text was withheld because there was too much to scrub, either a text that's too large or a request that's too costly to search it for, the HTTP status went with it. It's kept now.
+- A prompt tool's schema showed `[REDACTED]` for references under `discriminator.mapping` keys such as `auth`, and refused them on write. A local `#/` pointer or a `.json`, `.yaml` or `.yml` schema path is readable and writable now. Other strings under those keys are still masked.
+- Error text from Portkey could show a credential written after a harmless name, such as `https://a.com/x?api_key=...`, `detail: token=...` or a quoted message. It's masked now. Some harmless words that follow a name like `key:`, or `code=` in a URL, are masked too.
+- `get_log` masked the user and password in a URL but not credential query values, in URL fields and header values. It masks both now, also in a header value with no scheme, such as `/v1?api_key=...`. So does `list_audit_logs` for header values.
+- `list_audit_logs` returned `uri` and `query_params` as they came. It masks credential query values and the user and password of a URL in both now, and in a `path` or `href` in `request_body`. That includes one that starts with `//user:password@host`.
+- `get_log` didn't mask `path` and `href` fields, or strings listed under keys such as `urls`. It masks the user, password and credential query values there now, and in `host` and `custom_host` fields. An `x-portkey-custom-host` header with no scheme, such as `user:password@host`, is now masked too, in `get_log` and `list_audit_logs`.
+- A credential in a percent-encoded URL nested inside another, such as `next=https%3A%2F%2F...%3Fapi_key%3D...`, is now masked on reads and in error text. It's read one level deep. Harmless ones, such as `ssh%3A%2F%2Fgit%40github.com` or a `mailto:` body with a link and then an address, are left as they are.
+- A failed write's error could keep the last word of a key you sent if a header's value ended in the same word, or if `%20` came right before it. It could also keep the end of a secret you sent that holds a character such as `&`, `;` or a space, when Portkey repeated it after a name like `client_secret=`. All of these are removed now.
+- A failed write's error could keep a secret you sent in its `code`, `slug` or `type`. They're scrubbed like the message now.
+- Error text that already had `[REDACTED]` after a credential name came back with an extra `]`. It doesn't now.
+- A long run of text such as `a.a.a.` in an error from Portkey could hold the server up for seconds while it looked for a URL. It takes milliseconds now.
+- A failed integration, secret reference, guardrail or MCP integration write could repeat a credential you'd sent, in the error and the log. It's removed now.
+- The same goes for `insert_log`, `render_prompt`, `run_prompt_completion`, `create_api_key`, `invite_user`, feedback and log export metadata, and a prompt's `parameters` and `template_metadata`. For `insert_log`, that includes the user and password in an `x-portkey-custom-host` header.
+- Deployment and organisation settings writes did the same. They remove your credentials from both now.
+- `update_jwt_auth_settings`, `update_organisation_settings`, `register_deployment` and `update_deployment` sent `[REDACTED]` as a real value. They refuse it now.
+- So do `create_prompt`, `update_prompt` and `migrate_prompt` for `parameters` and `template_metadata`, and `create_api_key`, `invite_user`, feedback and log export writes for their metadata.
+- `create_virtual_key` sent an empty or blank `key` for `bedrock` and `sagemaker` when it was the only credential. That's refused now. Other providers can still send one.
+- A failed `create_virtual_key` with a Vertex service account blanked the whole account in the error, project ID and client email included. Only its credentials are removed now.
+- `create_virtual_key` now trims `aws_auth_type`. Its missing-credential error also says Vertex and Azure Entra credentials can come through `secret_mappings`.
+
 ## [0.17.1] - 2026-12-24
 
 This release fixes update tools that deleted settings you didn't mention, and create tools that ignored fields and still reported success. It covers configs, workspaces, guardrails, API keys, virtual keys, providers, integrations and prompts. If you changed any of these with 0.17.0 or earlier, check them, starting with config targets, workspace default guardrails, and spending and rate limits.
@@ -1455,7 +1501,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0
 [0.17.0-rc.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.1...v0.17.0-rc.2

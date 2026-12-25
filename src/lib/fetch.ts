@@ -198,6 +198,7 @@ function asString(value: unknown): string | undefined {
 export async function parseErrorResponse(
 	response: Response,
 	maxBytes = DEFAULT_MAX_UPSTREAM_BODY_BYTES,
+	scrubExact: (text: string) => string = (same) => same,
 ): Promise<PortkeyApiError> {
 	try {
 		const parsed = await readBoundedJson<unknown>(response, maxBytes);
@@ -211,6 +212,8 @@ export async function parseErrorResponse(
 		const errorCode = asString(err.errorCode);
 		const code = errorCode ?? asString(err.code);
 		const statusCode = body.status_code;
+		const scrubField = (text: string | undefined) =>
+			text === undefined ? undefined : scrubExact(text);
 		return {
 			status_code:
 				typeof statusCode === "number" && Number.isFinite(statusCode)
@@ -224,18 +227,20 @@ export async function parseErrorResponse(
 					errorText ||
 					asString(err.detail) ||
 					`HTTP error! status: ${response.status}${code ? ` (${code})` : ""}`,
+				scrubExact,
 			),
-			slug: asString(err.slug),
-			code,
-			type: asString(err.type),
+			slug: scrubField(asString(err.slug)),
+			code: scrubField(code),
+			type: scrubField(asString(err.type)),
 		};
 	} catch (error) {
 		return {
 			status_code: response.status,
-			message:
+			message: scrubExact(
 				error instanceof ResponseBodyTooLargeError
 					? `HTTP error! status: ${response.status} (error body over the ${maxBytes}-byte limit)`
 					: `HTTP error! status: ${response.status}`,
+			),
 		};
 	}
 }

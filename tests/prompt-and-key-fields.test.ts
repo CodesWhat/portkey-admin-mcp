@@ -280,6 +280,11 @@ describe("prompt tools and functions are sent whole", () => {
 			{ ...CREATE_ARGS, tools: [{ type: "function" }] },
 			/function is required/,
 		);
+		await refusedUnsent(
+			"create_prompt",
+			{ ...CREATE_ARGS, tools: [{ type: "function", function: null }] },
+			/function is required/,
+		);
 	});
 
 	it("migrate_prompt is unchanged when the stored tools match", async () => {
@@ -745,6 +750,295 @@ describe("create_virtual_key provider credentials", () => {
 	});
 });
 
+// ===== 5b: which AWS credential combinations are complete =====
+
+const ROLE_ARN = "arn:aws:iam::1:role/r";
+
+const mapping = (target_field: string) => ({
+	target_field,
+	secret_reference_id: "ref-1",
+});
+
+const ID_MAPPING = mapping("model_config.awsAccessKeyId");
+const SECRET_MAPPING = mapping("model_config.awsSecretAccessKey");
+const ROLE_MAPPING = mapping("model_config.awsRoleArn");
+
+/** [case, arguments, what goes on the wire besides name and provider] */
+const COMPLETE_AWS: Array<[string, Json, Json]> = [
+	[
+		"serviceRole on its own",
+		{ aws_auth_type: "serviceRole" },
+		{ awsAuthType: "serviceRole" },
+	],
+	[
+		"serviceRole with a region",
+		{ aws_auth_type: "serviceRole", aws_region: "us-east-1" },
+		{ awsAuthType: "serviceRole", awsRegion: "us-east-1" },
+	],
+	[
+		"access keys inline, no auth type or region",
+		{ aws_access_key_id: "id", aws_secret_access_key: "s" },
+		{ awsAccessKeyId: "id", awsSecretAccessKey: "s" },
+	],
+	[
+		"the secret carried in key",
+		{ aws_auth_type: "accessKey", aws_access_key_id: "id", key: "s" },
+		{ awsAuthType: "accessKey", awsAccessKeyId: "id", key: "s" },
+	],
+	[
+		"the secret mapped to key",
+		{ aws_access_key_id: "id", secret_mappings: [mapping("key")] },
+		{ awsAccessKeyId: "id", secret_mappings: [mapping("key")] },
+	],
+	[
+		"the secret mapped to its own field",
+		{ aws_access_key_id: "id", secret_mappings: [SECRET_MAPPING] },
+		{ awsAccessKeyId: "id", secret_mappings: [SECRET_MAPPING] },
+	],
+	[
+		"both access keys mapped",
+		{
+			aws_auth_type: "accessKey",
+			secret_mappings: [ID_MAPPING, SECRET_MAPPING],
+		},
+		{
+			awsAuthType: "accessKey",
+			secret_mappings: [ID_MAPPING, SECRET_MAPPING],
+		},
+	],
+	[
+		"both access keys mapped, no auth type",
+		{ secret_mappings: [ID_MAPPING, SECRET_MAPPING] },
+		{ secret_mappings: [ID_MAPPING, SECRET_MAPPING] },
+	],
+	[
+		"a mapped role ARN",
+		{ aws_auth_type: "assumedRole", secret_mappings: [ROLE_MAPPING] },
+		{ awsAuthType: "assumedRole", secret_mappings: [ROLE_MAPPING] },
+	],
+	[
+		"a mapped role ARN, no auth type",
+		{ secret_mappings: [ROLE_MAPPING] },
+		{ secret_mappings: [ROLE_MAPPING] },
+	],
+	[
+		"a role ARN beside a lone access key ID",
+		{ aws_role_arn: ROLE_ARN, aws_access_key_id: "id" },
+		{ awsRoleArn: ROLE_ARN, awsAccessKeyId: "id" },
+	],
+	[
+		"a Bedrock API key",
+		{ aws_auth_type: "apiKey", key: "k", aws_region: "us-east-1" },
+		{ awsAuthType: "apiKey", key: "k", awsRegion: "us-east-1" },
+	],
+	[
+		"an auth type this server doesn't know",
+		{ aws_auth_type: "other", aws_access_key_id: "id" },
+		{ awsAuthType: "other", awsAccessKeyId: "id" },
+	],
+	[
+		"a blank auth type beside both access keys",
+		{
+			aws_auth_type: " ",
+			aws_access_key_id: "id",
+			aws_secret_access_key: "s",
+		},
+		{ awsAuthType: "", awsAccessKeyId: "id", awsSecretAccessKey: "s" },
+	],
+	[
+		"a mapping behind a blank inline secret",
+		{
+			aws_access_key_id: "id",
+			aws_secret_access_key: "",
+			secret_mappings: [SECRET_MAPPING],
+		},
+		{
+			awsAccessKeyId: "id",
+			awsSecretAccessKey: "",
+			secret_mappings: [SECRET_MAPPING],
+		},
+	],
+	[
+		"a wrong-case accessKey that was already sent",
+		{ aws_auth_type: "AccessKey", aws_access_key_id: "id" },
+		{ awsAuthType: "AccessKey", awsAccessKeyId: "id" },
+	],
+	[
+		"a wrong-case assumedRole that was already sent",
+		{ aws_auth_type: "assumedrole", aws_role_arn: ROLE_ARN },
+		{ awsAuthType: "assumedrole", awsRoleArn: ROLE_ARN },
+	],
+];
+
+/** [case, arguments, what the refusal has to name] */
+const INCOMPLETE_AWS: Array<[string, Json, RegExp]> = [
+	[
+		"an access key ID alone",
+		{ aws_access_key_id: "id" },
+		/missing aws_secret_access_key/,
+	],
+	[
+		"a mapped access key ID alone",
+		{ secret_mappings: [ID_MAPPING] },
+		/missing aws_secret_access_key/,
+	],
+	[
+		"a secret without an ID",
+		{ key: "k", aws_secret_access_key: "s" },
+		/missing aws_access_key_id/,
+	],
+	[
+		"a mapped secret without an ID",
+		{ secret_mappings: [SECRET_MAPPING] },
+		/missing aws_access_key_id/,
+	],
+	[
+		"accessKey with neither",
+		{ aws_auth_type: "accessKey" },
+		/missing aws_access_key_id[^"]*and aws_secret_access_key/,
+	],
+	[
+		"assumedRole without a role ARN",
+		{ aws_auth_type: "assumedRole", key: "k" },
+		/missing aws_role_arn/,
+	],
+	[
+		"apiKey without a key",
+		{ aws_auth_type: "apiKey", aws_region: "us-east-1" },
+		/missing key/,
+	],
+	[
+		"a region alone",
+		{ aws_region: "us-east-1" },
+		/key or a secret_mappings entry targeting key is required/,
+	],
+	[
+		"an empty secret beside an ID",
+		{ aws_access_key_id: "id", aws_secret_access_key: "" },
+		/missing aws_secret_access_key/,
+	],
+	[
+		"a blank secret beside an ID",
+		{
+			aws_auth_type: "accessKey",
+			aws_access_key_id: "id",
+			aws_secret_access_key: "  ",
+		},
+		/missing aws_secret_access_key/,
+	],
+	[
+		"an empty key standing in for the secret",
+		{ aws_auth_type: "accessKey", aws_access_key_id: "id", key: "" },
+		/missing aws_secret_access_key/,
+	],
+	[
+		"an empty ID beside a secret",
+		{ aws_access_key_id: "", aws_secret_access_key: "s" },
+		/missing aws_access_key_id/,
+	],
+	[
+		"an empty role ARN for assumedRole",
+		{ aws_auth_type: "assumedRole", aws_role_arn: "" },
+		/missing aws_role_arn/,
+	],
+	[
+		"an empty role ARN on its own",
+		{ aws_role_arn: "" },
+		/key or a secret_mappings entry targeting key is required/,
+	],
+	[
+		"an empty key for apiKey",
+		{ aws_auth_type: "apiKey", key: "" },
+		/missing key/,
+	],
+	[
+		"a blank auth type beside a lone ID",
+		{ aws_auth_type: "", aws_access_key_id: "id" },
+		/AWS accessKey auth is missing aws_secret_access_key/,
+	],
+	[
+		"a wrong-case serviceRole",
+		{ aws_auth_type: "servicerole" },
+		/aws_auth_type is case-sensitive, use serviceRole/,
+	],
+	[
+		"a wrong-case accessKey",
+		{ aws_auth_type: "AccessKey", aws_secret_access_key: "s" },
+		/aws_auth_type is case-sensitive, use accessKey/,
+	],
+	[
+		"a wrong-case assumedRole",
+		{ aws_auth_type: "ASSUMEDROLE" },
+		/aws_auth_type is case-sensitive, use assumedRole/,
+	],
+	[
+		"a wrong-case apiKey",
+		{ aws_auth_type: "apikey" },
+		/aws_auth_type is case-sensitive, use apiKey/,
+	],
+];
+
+describe("create_virtual_key AWS auth combinations", () => {
+	for (const provider of ["bedrock", "sagemaker"]) {
+		for (const [name, args, wire] of COMPLETE_AWS) {
+			it(`sends ${name} (${provider})`, async () => {
+				await ok("create_virtual_key", { name: "v", provider, ...args });
+
+				assert.deepEqual(sentBody(), { name: "v", provider, ...wire });
+			});
+		}
+		for (const [name, args, message] of INCOMPLETE_AWS) {
+			it(`refuses ${name} (${provider})`, async () => {
+				await refusedUnsent(
+					"create_virtual_key",
+					{ name: "v", provider, ...args },
+					message,
+				);
+			});
+		}
+	}
+});
+
+describe("create_virtual_key credentials outside AWS auth", () => {
+	it("still sends an empty key for a provider that needs none", async () => {
+		await ok("create_virtual_key", { name: "v", provider: "ollama", key: "" });
+
+		assert.deepEqual(sentBody(), { name: "v", provider: "ollama", key: "" });
+	});
+
+	for (const [provider, field] of [
+		["vertex-ai", "model_config.vertexServiceAccountJson"],
+		["azure-openai", "model_config.azureEntraClientSecret"],
+	] as const) {
+		it(`sends a mapped ${field} on its own`, async () => {
+			const secret_mappings = [mapping(field)];
+			await ok("create_virtual_key", {
+				name: "v",
+				provider,
+				secret_mappings,
+			});
+
+			assert.deepEqual(sentBody(), {
+				name: "v",
+				provider,
+				secret_mappings,
+			});
+		});
+	}
+
+	it("refuses a mapping that targets no credential", async () => {
+		await refusedUnsent(
+			"create_virtual_key",
+			{
+				name: "v",
+				provider: "azure-openai",
+				secret_mappings: [mapping("model_config.azureEntraTenantId")],
+			},
+			/key or a secret_mappings entry targeting key is required/,
+		);
+	});
+});
+
 // ===== 6: rate limits on update =====
 
 const STORED_LIMITS = [
@@ -1041,6 +1335,19 @@ describe("failed prompt writes scrub the definitions' credentials", () => {
 	}
 });
 
+describe("update_virtual_key secret_mappings", () => {
+	it("says the list replaces the stored one", async () => {
+		const { tools } = await withClient((client) => client.listTools());
+		const properties = tools.find((tool) => tool.name === "update_virtual_key")
+			?.inputSchema.properties as Record<string, { description: string }>;
+
+		assert.match(
+			properties.secret_mappings?.description ?? "",
+			/replaces the stored list.*include the existing mappings/i,
+		);
+	});
+});
+
 // ===== 7: workspace leftovers =====
 
 function workspaceRecord(): Json {
@@ -1131,6 +1438,13 @@ MORE_NESTED.push([
 	{ id: KEY_ID, name: "k" },
 	"defaults",
 	/default_config_id, default_metadata or default_allow_config_override/,
+	/Nothing was changed/,
+]);
+MORE_NESTED.push([
+	"update_workspace",
+	{ workspace_id: "w1", name: "k" },
+	"defaults",
+	/metadata, input_guardrails, output_guardrails, user_api_key_config or is_default/,
 	/Nothing was changed/,
 ]);
 for (const [name, use] of [
@@ -1259,6 +1573,7 @@ const FAILING_WRITES: Array<
 		"update_api_key",
 		{ id: KEY_ID, default_metadata: { api_key: LOGGED } },
 	],
+	["update_virtual_key", "update_virtual_key", { slug: "v", key: LOGGED }],
 ];
 
 describe("a failed write keeps credentials out of the log", () => {
@@ -1276,6 +1591,34 @@ describe("a failed write keeps credentials out of the log", () => {
 
 			assert.match(logged, /HTTP request failed/);
 			assert.match(logged, /upstream rejected/);
+			assert.ok(!logged.includes(LOGGED), logged);
+			assert.ok(!text.includes(LOGGED), text);
+		});
+	}
+});
+
+describe("a write that fails on the network keeps credentials out of the log", () => {
+	const WRITES: Array<[tool: string, args: Json]> = [
+		["create_config", { name: "c", targets: [{ api_key: LOGGED }] }],
+		["create_virtual_key", { name: "v", provider: "openai", key: LOGGED }],
+		["update_virtual_key", { slug: "v", key: LOGGED }],
+	];
+
+	for (const [tool, args] of WRITES) {
+		it(tool, async () => {
+			globalThis.fetch = (async () => {
+				throw new TypeError(`socket closed after ${LOGGED} here`);
+			}) as typeof globalThis.fetch;
+			let text = "";
+
+			const logged = await capturingLogs(async () => {
+				const result = await callTool(tool, args);
+				assert.equal(result.isError, true, result.text);
+				text = result.text;
+			});
+
+			assert.match(logged, /HTTP request error/);
+			assert.match(logged, /socket closed/);
 			assert.ok(!logged.includes(LOGGED), logged);
 			assert.ok(!text.includes(LOGGED), text);
 		});
@@ -1347,6 +1690,315 @@ describe("definitions mask credentials under auth", () => {
 	});
 });
 
+const SCHEMA_SECRET = "s3cretKEY-998877";
+
+/** A schema holding the secret under `auth`, given the value to hold. */
+const AUTH_IN_SCHEMA: Array<[label: string, schema: (auth: string) => Json]> = [
+	["inside examples", (auth) => ({ type: "object", examples: [{ auth }] })],
+	[
+		"inside a default",
+		(auth) => ({
+			type: "object",
+			properties: {
+				conf: { type: "object", default: { auth: { value: auth } } },
+			},
+		}),
+	],
+	["as a string member", (auth) => ({ auth })],
+	["as an object member", (auth) => ({ auth: { value: auth } })],
+	[
+		"in a list given as a property",
+		(auth) => ({ type: "object", properties: { conf: [{ auth }] } }),
+	],
+];
+
+for (const key of ["parameters", "output_schema"]) {
+	describe(`${key} mask credentials under auth`, () => {
+		const tools = (schema: Json): Json[] => [
+			{ type: "function", function: { name: "f", [key]: schema } },
+		];
+
+		for (const [label, schema] of AUTH_IN_SCHEMA) {
+			it(`on a read, ${label}`, async () => {
+				storePrompt({ tools: tools(schema(SCHEMA_SECRET)) });
+				const data = await ok("get_prompt", { prompt_id: "p1" });
+
+				assert.deepEqual(
+					(data.current_version as { tools: Json[] }).tools,
+					tools(schema(MARKER)),
+				);
+			});
+
+			it(`on a failed write's error and log, ${label}`, async () => {
+				writeFailure = `rejected ${SCHEMA_SECRET} here`;
+				let text = "";
+
+				const logged = await capturingLogs(async () => {
+					const result = await callTool("update_prompt", {
+						prompt_id: "p1",
+						tools: tools(schema(SCHEMA_SECRET)),
+					});
+					assert.equal(result.isError, true, result.text);
+					text = result.text;
+				});
+
+				assert.match(text, /rejected/);
+				assert.match(logged, /HTTP request failed/);
+				assert.ok(!text.includes(SCHEMA_SECRET), text);
+				assert.ok(!logged.includes(SCHEMA_SECRET), logged);
+			});
+		}
+	});
+}
+
+// ===== `discriminator.mapping` holds names and references =====
+
+describe("discriminator.mapping in a tool's schema", () => {
+	const mapping = {
+		auth: "#/a",
+		password: "#/components/schemas/Password",
+		api_key: "./schemas/key.json",
+		secret: "../secret.yaml#/$defs/S",
+		cookie: "/schemas/cookie.yml",
+		credential: "schemas/credential.json",
+		token: "https://h.example/schemas/token.json?v=2#/a",
+		Cat: "CatShape",
+		Dog: "#/components/schemas/Dog",
+	};
+	const schema = (map: Json): Json => ({
+		type: "object",
+		properties: {
+			login: {
+				oneOf: [{ $ref: "#/a" }],
+				discriminator: { propertyName: "kind", mapping: map },
+			},
+		},
+		discriminator: { propertyName: "kind", mapping: map },
+	});
+	const tools = (key: string, value: Json): Json[] => [
+		{ type: "function", function: { name: "f", [key]: value } },
+	];
+	const readSchema = async (value: Json, key = "parameters") => {
+		storePrompt({ tools: tools(key, value) });
+		const data = await ok("get_prompt", { prompt_id: "p1" });
+		return (data.current_version as { tools: Json[] }).tools;
+	};
+
+	for (const key of ["parameters", "output_schema"]) {
+		it(`keeps its values on read and accepts them on write, in ${key}`, async () => {
+			const read = await readSchema(schema(mapping), key);
+			assert.deepEqual(read, tools(key, schema(mapping)));
+
+			await ok("update_prompt", { prompt_id: "p1", tools: read });
+			assert.deepEqual(sentBody().functions ?? sentBody().tools, read);
+		});
+	}
+
+	it("doesn't blank its references in a failed write's error", async () => {
+		writeFailure = "unknown ref #/components/schemas/Login";
+		const result = await callTool("update_prompt", {
+			prompt_id: "p1",
+			tools: tools(
+				"parameters",
+				schema({ auth: "#/components/schemas/Login" }),
+			),
+		});
+
+		assert.match(result.text, /unknown ref #\/components\/schemas\/Login/);
+	});
+
+	const SECRET = "s3cretKEY-998877";
+	const stillMasked: Array<[label: string, value: Json, shown: Json]> = [
+		[
+			"mapping outside a discriminator",
+			{ mapping: { auth: SECRET } },
+			{ mapping: { auth: MARKER } },
+		],
+		[
+			"a level below mapping",
+			{ discriminator: { mapping: { x: { auth: SECRET } } } },
+			{ discriminator: { mapping: { x: { auth: MARKER } } } },
+		],
+		[
+			"a discriminator member beside mapping",
+			{ discriminator: { auth: SECRET, mapping: { a: "#/a" } } },
+			{ discriminator: { auth: MARKER, mapping: { a: "#/a" } } },
+		],
+		[
+			"a discriminator inside a default",
+			{ default: { discriminator: { mapping: { auth: SECRET } } } },
+			{ default: { discriminator: { mapping: { auth: MARKER } } } },
+		],
+		[
+			"a discriminator inside examples",
+			{ examples: [{ discriminator: { mapping: { auth: SECRET } } }] },
+			{ examples: [{ discriminator: { mapping: { auth: MARKER } } }] },
+		],
+		[
+			"a property named discriminator",
+			{ properties: { discriminator: { mapping: { auth: SECRET } } } },
+			{ properties: { discriminator: { mapping: { auth: MARKER } } } },
+		],
+		[
+			"a bare secret under auth",
+			{ discriminator: { mapping: { auth: SECRET } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a key-shaped string under api_key",
+			{ discriminator: { mapping: { api_key: `sk-${SECRET}` } } },
+			{ discriminator: { mapping: { api_key: MARKER } } },
+		],
+		[
+			"an auth scheme and a value",
+			{ discriminator: { mapping: { auth: `Bearer ${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a string with a slash that isn't a schema path",
+			{ discriminator: { mapping: { api_key: `${SECRET}/K7MDENG` } } },
+			{ discriminator: { mapping: { api_key: MARKER } } },
+		],
+		[
+			"a string that opens with a slash",
+			{ discriminator: { mapping: { password: `/9j/${SECRET}` } } },
+			{ discriminator: { mapping: { password: MARKER } } },
+		],
+		[
+			"a fragment that isn't a local pointer",
+			{ discriminator: { mapping: { auth: `#${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a scheme-less password before a schema path",
+			{ discriminator: { mapping: { auth: `u:${SECRET}@h.example/a.json` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a schema URL with a password",
+			{
+				discriminator: {
+					mapping: { auth: `https://u:${SECRET}@h.example/a.json` },
+				},
+			},
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a schema URL with a query credential",
+			{
+				discriminator: {
+					mapping: { auth: `https://h.example/a.json?sig=${SECRET}` },
+				},
+			},
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a schema path with a query",
+			{ discriminator: { mapping: { auth: `a.json?sig=${SECRET}.json` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a local pointer with a query credential",
+			{ discriminator: { mapping: { auth: `#/a?api_key=${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a reference with a space after it",
+			{ discriminator: { mapping: { auth: `#/a ${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a URL with a password under an ordinary key",
+			{
+				discriminator: {
+					mapping: { a: `https://u:${SECRET}@h.example/s?sig=${SECRET}` },
+				},
+			},
+			{
+				discriminator: {
+					mapping: { a: `https://${MARKER}@h.example/s?sig=${MARKER}` },
+				},
+			},
+		],
+	];
+	for (const [label, value, shown] of stillMasked) {
+		it(`still masks ${label}`, async () => {
+			assert.deepEqual(await readSchema(value), tools("parameters", shown));
+
+			// The upstream repeats the whole string that was sent.
+			const [, echoed] = /"([^"]*s3cretKEY[^"]*)"/.exec(
+				JSON.stringify(value),
+			) as RegExpExecArray;
+			writeFailure = `rejected ${echoed} here`;
+			let text = "";
+			const logged = await capturingLogs(async () => {
+				const result = await callTool("update_prompt", {
+					prompt_id: "p1",
+					tools: tools("parameters", value),
+				});
+				text = result.text;
+			});
+			assert.match(text, /rejected/);
+			assert.ok(!text.includes(SECRET), text);
+			assert.ok(!logged.includes(SECRET), logged);
+		});
+	}
+
+	it("still masks a discriminator outside a schema position", async () => {
+		const value = {
+			type: "mcp",
+			discriminator: { mapping: { auth: SECRET } },
+		};
+		storePrompt({ tools: [value] });
+		const data = await ok("get_prompt", { prompt_id: "p1" });
+
+		assert.ok(!JSON.stringify(data).includes(SECRET));
+	});
+});
+
+// ===== A body that isn't JSON =====
+
+describe("a response that is not valid JSON", () => {
+	const CALLS: Array<[tool: string, args: Json, sent: string]> = [
+		[
+			"create_virtual_key",
+			{ name: "v", provider: "openai", key: LOGGED },
+			LOGGED,
+		],
+		["update_virtual_key", { slug: "v", key: LOGGED }, LOGGED],
+		[
+			"update_virtual_key",
+			{ slug: "v", name: "n" },
+			"test-key-prompt-and-key-fields",
+		],
+		["list_virtual_keys", {}, "test-key-prompt-and-key-fields"],
+	];
+
+	for (const [tool, args, sent] of CALLS) {
+		const which = sent === LOGGED ? "the sent key" : "the API key";
+		it(`${tool} quotes none of ${which}`, async () => {
+			globalThis.fetch = (async () =>
+				new Response(`${sent} was not accepted`, {
+					status: 200,
+				})) as typeof globalThis.fetch;
+			let text = "";
+
+			const logged = await capturingLogs(async () => {
+				const result = await callTool(tool, args);
+				assert.equal(result.isError, true, result.text);
+				text = result.text;
+			});
+
+			assert.match(text, /not valid JSON \(HTTP 200\)/);
+			assert.match(logged, /not valid JSON \(HTTP 200\)/);
+			// The parse error quotes the first few characters, so check a prefix.
+			const prefix = sent.slice(0, 6);
+			assert.ok(!text.includes(prefix), text);
+			assert.ok(!logged.includes(prefix), logged);
+		});
+	}
+});
+
 // ===== Definitions that read back and write back =====
 
 const withProperties = (properties: Json): Json => ({
@@ -1368,6 +2020,15 @@ const WRITE_BACK: Array<[label: string, tool: Json]> = [
 		{ type: "function", name: "f", parameters: { type: "object" } },
 	],
 	[
+		"the flat function form with a null function",
+		{
+			type: "function",
+			name: "f",
+			function: null,
+			parameters: { type: "object" },
+		},
+	],
+	[
 		"an enum under a credential name",
 		withProperties({
 			credential_type: { type: "string", enum: ["oauth", "api_key"] },
@@ -1383,6 +2044,20 @@ const WRITE_BACK: Array<[label: string, tool: Json]> = [
 			},
 		}),
 	],
+	...["output_schema", "outputSchema"].map((key): [string, Json] => [
+		`a password property under ${key}`,
+		{
+			type: "custom",
+			name: "x",
+			[key]: {
+				type: "object",
+				properties: {
+					password: { type: "string" },
+					auth: { type: "string", description: "Which login" },
+				},
+			},
+		},
+	]),
 	[
 		"a password property under inputSchema",
 		{
@@ -1417,6 +2092,25 @@ describe("a read definition writes back", () => {
 		assert.deepEqual(sentBody().functions, functions);
 	});
 
+	for (const key of ["output_schema", "outputSchema"]) {
+		it(`still masks a default under ${key}`, async () => {
+			const tool = (value: string): Json => ({
+				type: "custom",
+				name: "x",
+				[key]: {
+					type: "object",
+					properties: { auth: { type: "string", default: value } },
+				},
+			});
+			storePrompt({ tools: [tool("s3cret")] });
+			const data = await ok("get_prompt", { prompt_id: "p1" });
+
+			assert.deepEqual((data.current_version as { tools: Json[] }).tools, [
+				tool(MARKER),
+			]);
+		});
+	}
+
 	it("lists the flat form's name", async () => {
 		storePrompt({ tools: [{ type: "function", name: "flat_one" }] });
 		const data = await ok("get_prompt_version", {
@@ -1427,7 +2121,7 @@ describe("a read definition writes back", () => {
 		assert.deepEqual((data.version as Json).tool_names, ["flat_one"]);
 	});
 
-	for (const name of ["password", "headers"]) {
+	for (const name of ["password", "headers", "auth"]) {
 		it(`still masks default, const and examples under ${name}`, async () => {
 			const schema = (value: string) => ({
 				type: "string",
@@ -1550,8 +2244,10 @@ describe("a failed promote_prompt keeps the source's credentials out", () => {
 				model: "m",
 				tools: [{ type: "mcp", authorization: LOGGED }],
 				functions: [{ name: "f", headers: { "x-team": `${LOGGED}-fn` } }],
+				parameters: { api_key: "made-up-stored-param" },
+				template_metadata: { password: "made-up-stored-meta" },
 			});
-			writeFailure = `upstream rejected ${LOGGED} and ${LOGGED}-fn here`;
+			writeFailure = `upstream rejected ${LOGGED} and ${LOGGED}-fn here, made-up-stored-param, made-up-stored-meta`;
 			let text = "";
 
 			const logged = await capturingLogs(async () => {
@@ -1573,6 +2269,8 @@ describe("a failed promote_prompt keeps the source's credentials out", () => {
 			assert.match(text, /upstream rejected/);
 			assert.ok(!logged.includes(LOGGED), logged);
 			assert.ok(!text.includes(LOGGED), text);
+			assert.ok(!logged.includes("made-up-stored"), logged);
+			assert.ok(!text.includes("made-up-stored"), text);
 		});
 	}
 });

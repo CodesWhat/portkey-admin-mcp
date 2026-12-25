@@ -14,7 +14,11 @@ import {
 	mergeRequestRateLimit,
 	mergeUsageLimitsUpdate,
 } from "../lib/limits.js";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	numberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type {
 	ApiKey,
@@ -22,6 +26,7 @@ import type {
 	ApiKeyUsageLimits,
 	CreateVirtualKeyRequest,
 	UpdateApiKeyRequest,
+	UpdateVirtualKeyRequest,
 	VirtualKey,
 	VirtualKeyRateLimit,
 	VirtualKeyUsageLimits,
@@ -31,7 +36,12 @@ import {
 	assertNoRefusedArguments,
 	refusedArgumentShape,
 } from "./refused-arguments.js";
-import { jsonResult, scrubWriteErrors, withoutNullValues } from "./utils.js";
+import {
+	CREATE_MARKER_HINT,
+	jsonResult,
+	scrubWriteErrors,
+	withoutNullValues,
+} from "./utils.js";
 
 const virtualKeySecretMappingSchema = z.object({
 	target_field: z
@@ -76,11 +86,9 @@ const apiKeyRateLimitSchema = z.object({
 	unit: z
 		.enum(["rpd", "rph", "rpm", "rps", "rpw"])
 		.describe("Rate window unit for the request or token count"),
-	value: z.coerce
-		.number()
-		.int()
-		.nonnegative()
-		.describe("Maximum count in the selected rate window"),
+	value: numberInput(z.number().int().nonnegative()).describe(
+		"Maximum count in the selected rate window",
+	),
 });
 
 const rotationPolicySchema = z
@@ -95,10 +103,7 @@ const rotationPolicySchema = z
 			.nullable()
 			.optional()
 			.describe("Explicit next rotation timestamp in ISO 8601 format"),
-		key_transition_period_ms: z.coerce
-			.number()
-			.int()
-			.min(1_800_000)
+		key_transition_period_ms: numberInput(z.number().int().min(1_800_000))
 			.optional()
 			.describe("Overlap in milliseconds before the previous key expires"),
 	})
@@ -126,11 +131,7 @@ const usageLimitCadenceFields = {
 		.describe(
 			"Built-in reset cadence. Mutually exclusive with periodic_reset_days. On create it defaults to monthly unless periodic_reset_days is set.",
 		),
-	periodic_reset_days: z.coerce
-		.number()
-		.int()
-		.min(1)
-		.max(365)
+	periodic_reset_days: numberInput(z.number().int().min(1).max(365))
 		.optional()
 		.describe(
 			"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
@@ -141,8 +142,9 @@ const usageLimitCadenceFields = {
 const virtualKeyCredentialFields = {
 	aws_auth_type: z
 		.string()
+		.trim()
 		.optional()
-		.describe("Bedrock auth: accessKey or assumedRole"),
+		.describe("AWS auth: accessKey, assumedRole, serviceRole or apiKey"),
 	aws_access_key_id: z.string().optional().describe("AWS access key ID"),
 	aws_secret_access_key: z
 		.string()
@@ -215,23 +217,16 @@ const KEYS_TOOL_SCHEMAS = {
 			.array(virtualKeySecretMappingSchema)
 			.optional()
 			.describe("Secret Reference mappings for key or model_config fields"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("Maximum usage cost threshold"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe(
 				"Percentage of credit_limit at which to send alert emails (0-100)",
 			),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Requests per minute limit"),
 		...virtualKeyCredentialFields,
@@ -247,21 +242,14 @@ const KEYS_TOOL_SCHEMAS = {
 		name: z.string().optional().describe("New display name for the key"),
 		key: z.string().optional().describe("New provider API key value"),
 		note: z.string().optional().describe("New note or description"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("New credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("New alert threshold percentage (0-100)"),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Requests per minute; other stored rate limits are kept"),
 		rate_limits: z
@@ -275,7 +263,9 @@ const KEYS_TOOL_SCHEMAS = {
 		secret_mappings: z
 			.array(virtualKeySecretMappingSchema)
 			.optional()
-			.describe("Replacement Secret Reference mappings"),
+			.describe(
+				"Replaces the stored list, so include the existing mappings you want kept",
+			),
 		...refusedArgumentShape("update_virtual_key"),
 	},
 	deleteVirtualKey: {
@@ -311,21 +301,14 @@ const KEYS_TOOL_SCHEMAS = {
 			.describe(
 				"Permission scopes for the key (e.g., ['logs.read', 'analytics.read'])",
 			),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("Credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("Alert threshold percentage (0-100)"),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Rate limit in requests per minute"),
 		rate_limits: z
@@ -391,21 +374,14 @@ const KEYS_TOOL_SCHEMAS = {
 			.array(z.string())
 			.optional()
 			.describe("New permission scopes for the key"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("New credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("New alert threshold percentage (0-100)"),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Requests per minute; other stored rate limits are kept"),
 		rate_limits: z
@@ -461,10 +437,7 @@ const KEYS_TOOL_SCHEMAS = {
 	},
 	rotateApiKey: {
 		id: z.string().uuid().describe("API key UUID obtained from list_api_keys"),
-		key_transition_period_ms: z.coerce
-			.number()
-			.int()
-			.min(1_800_000)
+		key_transition_period_ms: numberInput(z.number().int().min(1_800_000))
 			.optional()
 			.describe(
 				"Overlap in milliseconds while the previous key remains valid; minimum 1,800,000 (30 minutes), for example 3,600,000 for 1 hour",
@@ -474,6 +447,89 @@ const KEYS_TOOL_SCHEMAS = {
 		id: z.string().uuid().describe("The UUID of the API key to delete"),
 	},
 } as const;
+
+/** Providers that can't work without a credential, so a blank `key` is none. */
+const AWS_PROVIDERS: ReadonlySet<string> = new Set(["bedrock", "sagemaker"]);
+
+/** Why a virtual key create lacks a usable credential, or undefined if it has one. */
+function credentialProblem(
+	value: z.infer<z.ZodObject<typeof KEYS_TOOL_SCHEMAS.createVirtualKey>>,
+): string | undefined {
+	// A secret mapping stands in for the field it targets.
+	const mapped = new Set(
+		value.secret_mappings?.map((mapping) => mapping.target_field),
+	);
+	// Inside the AWS auth types a blank value is a missing one.
+	const has = (inline: string | undefined, field: string) =>
+		Boolean(inline?.trim()) || mapped.has(field);
+	const hasKey = has(value.key, "key");
+	const hasAccessKeyId = has(
+		value.aws_access_key_id,
+		"model_config.awsAccessKeyId",
+	);
+	const hasSecretKey = has(
+		value.aws_secret_access_key,
+		"model_config.awsSecretAccessKey",
+	);
+	const hasRoleArn = has(value.aws_role_arn, "model_config.awsRoleArn");
+	// The schema has trimmed aws_auth_type, so a blank one is empty here.
+	const authType =
+		(value.aws_auth_type || undefined) ??
+		(!hasRoleArn && (hasAccessKeyId || hasSecretKey) ? "accessKey" : undefined);
+
+	const missing: string[] = [];
+	switch (authType) {
+		case "serviceRole":
+			return undefined;
+		case "accessKey":
+			if (!hasAccessKeyId) {
+				missing.push("aws_access_key_id");
+			}
+			// The Terraform provider's integration example (README, "AWS Bedrock
+			// with Access Keys") passes the secret access key in `key`.
+			if (!hasSecretKey && !hasKey) {
+				missing.push("aws_secret_access_key (or key)");
+			}
+			break;
+		case "assumedRole":
+			if (!hasRoleArn) {
+				missing.push("aws_role_arn");
+			}
+			break;
+		case "apiKey":
+			if (!hasKey) {
+				missing.push("key");
+			}
+			break;
+		default: {
+			// Outside AWS an empty `key` counts: a self-hosted provider may
+			// need none.
+			if (
+				(value.key !== undefined && !AWS_PROVIDERS.has(value.provider)) ||
+				hasKey ||
+				hasAccessKeyId ||
+				hasRoleArn ||
+				value.vertex_service_account_json !== undefined ||
+				mapped.has("model_config.vertexServiceAccountJson") ||
+				mapped.has("model_config.azureEntraClientSecret")
+			) {
+				return undefined;
+			}
+			const spelling = [
+				"accessKey",
+				"assumedRole",
+				"serviceRole",
+				"apiKey",
+			].find((type) => type.toLowerCase() === authType?.toLowerCase());
+			return spelling
+				? `aws_auth_type is case-sensitive, use ${spelling}`
+				: "key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id with aws_secret_access_key, aws_role_arn or aws_auth_type serviceRole instead, Vertex AI vertex_service_account_json; Vertex AI and Azure Entra credentials can also come through secret_mappings targeting model_config.vertexServiceAccountJson or model_config.azureEntraClientSecret)";
+		}
+	}
+	return missing.length === 0
+		? undefined
+		: `AWS ${authType} auth is missing ${missing.join(" and ")}; pass each inline or through secret_mappings`;
+}
 
 const createVirtualKeySchema = z
 	.object(KEYS_TOOL_SCHEMAS.createVirtualKey)
@@ -489,19 +545,9 @@ const createVirtualKeySchema = z
 					"periodic_reset and periodic_reset_days are mutually exclusive",
 			});
 		}
-		if (
-			value.key === undefined &&
-			value.aws_access_key_id === undefined &&
-			value.aws_role_arn === undefined &&
-			value.vertex_service_account_json === undefined &&
-			!value.secret_mappings?.some((mapping) => mapping.target_field === "key")
-		) {
-			context.addIssue({
-				code: "custom",
-				path: [],
-				message:
-					"key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id or aws_role_arn instead, Vertex AI vertex_service_account_json)",
-			});
+		const message = credentialProblem(value);
+		if (message !== undefined) {
+			context.addIssue({ code: "custom", path: [], message });
 		}
 	});
 
@@ -889,7 +935,7 @@ export function registerKeysTools(
 							unit: "rpm",
 							value: params.rate_limit_rpm,
 						});
-			const result = await service.keys.updateVirtualKey(params.slug, {
+			const body: UpdateVirtualKeyRequest = {
 				name: params.name,
 				key: params.key,
 				note: params.note,
@@ -908,7 +954,10 @@ export function registerKeysTools(
 					}),
 				),
 				secret_mappings: params.secret_mappings,
-			});
+			};
+			const result = await scrubWriteErrors(virtualKeySecrets(body), () =>
+				service.keys.updateVirtualKey(params.slug, body),
+			);
 
 			return jsonResult({
 				message: `Successfully updated virtual key "${params.slug}"`,
@@ -945,44 +994,54 @@ export function registerKeysTools(
 		async (params) => {
 			assertNoRefusedArguments("create_api_key", params);
 			const validated = createApiKeySchema.parse(params);
-			const result = await service.keys.createApiKey(
-				validated.type,
-				validated.sub_type,
-				{
-					name: validated.name,
-					description: validated.description,
-					organisation_id: validated.organisation_id,
-					workspace_id: validated.workspace_id,
-					user_id: validated.user_id,
-					scopes: validated.scopes,
-					usage_limits: buildUsageLimits({
-						credit_limit: validated.credit_limit,
-						alert_threshold: validated.alert_threshold,
-						type: validated.usage_limit_type,
-						periodic_reset: validated.periodic_reset,
-						periodic_reset_days: validated.periodic_reset_days,
-					}),
-					rate_limits:
-						validated.rate_limits === undefined
-							? buildRateLimitsRpm(validated.rate_limit_rpm)
-							: validated.rate_limits,
-					defaults: (() => {
-						const d: Record<string, unknown> = {};
-						if (validated.default_config_id !== undefined)
-							d.config_id = validated.default_config_id;
-						if (validated.default_metadata !== undefined)
-							d.metadata = validated.default_metadata;
-						if (validated.default_allow_config_override !== undefined)
-							d.allow_config_override = validated.default_allow_config_override;
-						return Object.keys(d).length > 0 ? d : undefined;
-					})(),
-					alert_emails: validated.alert_emails,
-					expires_at: validated.expires_at,
-					...(validated.allowed_ips !== undefined
-						? { allowed_ips: validated.allowed_ips }
-						: {}),
-					rotation_policy: validated.rotation_policy,
-				},
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would store the mask.
+			assertNoRedactedMarkers(
+				{ default_metadata: validated.default_metadata },
+				CREATE_MARKER_HINT,
+			);
+			const body = {
+				name: validated.name,
+				description: validated.description,
+				organisation_id: validated.organisation_id,
+				workspace_id: validated.workspace_id,
+				user_id: validated.user_id,
+				scopes: validated.scopes,
+				usage_limits: buildUsageLimits({
+					credit_limit: validated.credit_limit,
+					alert_threshold: validated.alert_threshold,
+					type: validated.usage_limit_type,
+					periodic_reset: validated.periodic_reset,
+					periodic_reset_days: validated.periodic_reset_days,
+				}),
+				rate_limits:
+					validated.rate_limits === undefined
+						? buildRateLimitsRpm(validated.rate_limit_rpm)
+						: validated.rate_limits,
+				defaults: (() => {
+					const d: Record<string, unknown> = {};
+					if (validated.default_config_id !== undefined)
+						d.config_id = validated.default_config_id;
+					if (validated.default_metadata !== undefined)
+						d.metadata = validated.default_metadata;
+					if (validated.default_allow_config_override !== undefined)
+						d.allow_config_override = validated.default_allow_config_override;
+					return Object.keys(d).length > 0 ? d : undefined;
+				})(),
+				alert_emails: validated.alert_emails,
+				expires_at: validated.expires_at,
+				...(validated.allowed_ips !== undefined
+					? { allowed_ips: validated.allowed_ips }
+					: {}),
+				rotation_policy: validated.rotation_policy,
+			};
+			const result = await scrubWriteErrors(body, () =>
+				service.keys.createApiKey(
+					validated.type,
+					validated.sub_type,
+					body,
+					body,
+				),
 			);
 
 			return jsonResult({

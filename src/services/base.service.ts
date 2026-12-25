@@ -472,14 +472,13 @@ export class BaseService {
 
 			if (!response.ok) {
 				const apiError = this.redactApiError(
-					await parseErrorResponse(response, maxBodyBytes),
+					await parseErrorResponse(response, maxBodyBytes, (text) => {
+						const own = this.redactApiKey(text);
+						return options.sentSecrets === undefined
+							? own
+							: scrubSentCredentials(own, options.sentSecrets, response.status);
+					}),
 				);
-				if (options.sentSecrets !== undefined) {
-					apiError.message = scrubSentCredentials(
-						apiError.message,
-						options.sentSecrets,
-					);
-				}
 				Logger.error("HTTP request failed", {
 					requestId,
 					method,
@@ -513,6 +512,18 @@ export class BaseService {
 						`Portkey ${method} ${loggedPath} returned a response larger than ${maxBodyBytes} bytes (${MAX_UPSTREAM_BODY_BYTES_ENV}). Narrow the request with filters or a smaller page_size, or raise the limit.`,
 					);
 				}
+				// A parse error quotes the start of the body, and a body that
+				// echoes a key would leave part of it, which no scrub matches.
+				if (error instanceof SyntaxError) {
+					// The status goes on the error too, for a write whose text is
+					// withheld.
+					throw Object.assign(
+						new Error(
+							`Portkey ${method} ${loggedPath} returned a response that is not valid JSON (HTTP ${response.status})`,
+						),
+						{ status: response.status },
+					);
+				}
 				throw error;
 			}
 		} catch (error) {
@@ -520,14 +531,18 @@ export class BaseService {
 			// Only log network/system errors (TypeError, AbortError, etc.)
 			// FetchError from HTTP failures is already logged above
 			if (!(error instanceof FetchError)) {
+				let message = this.redactApiKey(
+					error instanceof Error ? error.message : String(error),
+				);
+				if (options.sentSecrets !== undefined) {
+					message = scrubSentCredentials(message, options.sentSecrets);
+				}
 				Logger.error("HTTP request error", {
 					requestId,
 					method,
 					path: loggedPath,
 					duration_ms,
-					error: this.redactApiKey(
-						error instanceof Error ? error.message : String(error),
-					),
+					error: message,
 				});
 			}
 			throw error;
@@ -587,21 +602,31 @@ export class BaseService {
 	}
 
 	/** Write to a `/v2`-only admin endpoint. See {@link toV2BaseUrl}. */
-	protected async postV2<T>(path: string, body?: unknown): Promise<T> {
+	protected async postV2<T>(
+		path: string,
+		body?: unknown,
+		sentSecrets?: unknown,
+	): Promise<T> {
 		return this.rejectNoContent(
 			await this.executeRequest<T>("POST", path, {
 				body,
 				baseUrl: this.v2BaseUrl,
+				sentSecrets,
 			}),
 		);
 	}
 
 	/** Update a `/v2`-only admin endpoint. See {@link toV2BaseUrl}. */
-	protected async putV2<T>(path: string, body?: unknown): Promise<T> {
+	protected async putV2<T>(
+		path: string,
+		body?: unknown,
+		sentSecrets?: unknown,
+	): Promise<T> {
 		return this.rejectNoContent(
 			await this.executeRequest<T>("PUT", path, {
 				body,
 				baseUrl: this.v2BaseUrl,
+				sentSecrets,
 			}),
 		);
 	}

@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { CurrentPageSchema } from "../lib/schemas.js";
+import { CurrentPageSchema, optionalNumberInput } from "../lib/schemas.js";
 import {
 	CreateAccessPolicyRequestSchema,
 	UpdateAccessPolicyRequestSchema,
@@ -55,12 +55,9 @@ const listSchema = {
 		.optional()
 		.describe("Policies created at or before this ISO 8601 timestamp"),
 	current_page: CurrentPageSchema,
-	page_size: z.coerce
-		.number()
-		.int()
-		.nonnegative()
-		.optional()
-		.describe("Items per page; the published API permits zero"),
+	page_size: optionalNumberInput(
+		z.number().int().nonnegative().optional(),
+	).describe("Items per page; the published API permits zero"),
 };
 const lookupSchema = { id: idSchema };
 const updateSchema = UpdateAccessPolicyRequestSchema.safeExtend({

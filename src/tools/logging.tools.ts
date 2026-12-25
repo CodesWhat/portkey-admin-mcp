@@ -1,10 +1,17 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactLogHeaders } from "../lib/credential-redaction.js";
+import {
+	assertNoRedactedMarkers,
+	redactLogHeaders,
+} from "../lib/credential-redaction.js";
 import { omitLogBodies } from "../lib/log-bodies.js";
+import { numberInput, optionalNumberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
-import type { LogExportField } from "../services/logging.service.js";
-import { jsonResult } from "./utils.js";
+import {
+	insertLogSecrets,
+	type LogExportField,
+} from "../services/logging.service.js";
+import { CREATE_MARKER_HINT, jsonResult, scrubWriteErrors } from "./utils.js";
 
 // Schema for log export fields enum
 const logExportFieldSchema = z.enum([
@@ -68,42 +75,34 @@ const getLogSchema = z.object(getLogShape).superRefine((input, context) => {
 });
 
 const logExportFilterShape = {
-	total_units_min: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Minimum total units (tokens) filter"),
-	total_units_max: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Maximum total units (tokens) filter"),
-	cost_min: z.coerce.number().optional().describe("Minimum cost filter"),
-	cost_max: z.coerce.number().optional().describe("Maximum cost filter"),
+	total_units_min: optionalNumberInput(z.number().int().optional()).describe(
+		"Minimum total units (tokens) filter",
+	),
+	total_units_max: optionalNumberInput(z.number().int().optional()).describe(
+		"Maximum total units (tokens) filter",
+	),
+	cost_min: optionalNumberInput(z.number().optional()).describe(
+		"Minimum cost filter",
+	),
+	cost_max: optionalNumberInput(z.number().optional()).describe(
+		"Maximum cost filter",
+	),
 	ai_model: z
 		.union([z.string(), z.array(z.string())])
 		.optional()
 		.describe("Filter by AI model name"),
-	prompt_token_min: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Minimum prompt token count"),
-	prompt_token_max: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Maximum prompt token count"),
-	completion_token_min: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Minimum completion token count"),
-	completion_token_max: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Maximum completion token count"),
+	prompt_token_min: optionalNumberInput(z.number().int().optional()).describe(
+		"Minimum prompt token count",
+	),
+	prompt_token_max: optionalNumberInput(z.number().int().optional()).describe(
+		"Maximum prompt token count",
+	),
+	completion_token_min: optionalNumberInput(
+		z.number().int().optional(),
+	).describe("Minimum completion token count"),
+	completion_token_max: optionalNumberInput(
+		z.number().int().optional(),
+	).describe("Maximum completion token count"),
 	status_code: z
 		.string()
 		.optional()
@@ -118,29 +117,23 @@ const logExportFilterShape = {
 		.describe(
 			"Filter by provider and model, e.g. 'openai__gpt-3.5-turbo, anthropic__claude-2.1'",
 		),
-	weighted_feedback_min: z.coerce
-		.number()
-		.optional()
-		.describe("Minimum weighted feedback score"),
-	weighted_feedback_max: z.coerce
-		.number()
-		.optional()
-		.describe("Maximum weighted feedback score"),
+	weighted_feedback_min: optionalNumberInput(z.number().optional()).describe(
+		"Minimum weighted feedback score",
+	),
+	weighted_feedback_max: optionalNumberInput(z.number().optional()).describe(
+		"Maximum weighted feedback score",
+	),
 	virtual_keys: z.string().optional().describe("Filter by virtual key(s)"),
 	trace_id: z.string().optional().describe("Filter by trace ID"),
 	configs: z.string().optional().describe("Filter by config(s)"),
 	workspace_slug: z.string().optional().describe("Filter by workspace slug"),
 	prompt_slug: z.string().optional().describe("Filter by prompt slug"),
-	page_size: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Page size for the export (max: 50000, default: 50000)"),
-	current_page: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Page of results to export (starts at 0)"),
+	page_size: optionalNumberInput(z.number().int().optional()).describe(
+		"Page size for the export (max: 50000, default: 50000)",
+	),
+	current_page: optionalNumberInput(z.number().int().optional()).describe(
+		"Page of results to export (starts at 0)",
+	),
 } as const;
 
 const LOG_EXPORT_FILTER_KEYS = Object.keys(logExportFilterShape);
@@ -191,11 +184,10 @@ export const LOGGING_TOOL_SCHEMAS = {
 			.record(z.string(), z.unknown())
 			.optional()
 			.describe("Request payload/body"),
-		response_status: z.coerce
-			.number()
-			.optional()
-			.default(200)
-			.describe("HTTP response status code (defaults to 200)"),
+		// The default sits inside: tools/list drops one outside a preprocess.
+		response_status: numberInput(z.number().optional().default(200)).describe(
+			"HTTP response status code (defaults to 200)",
+		),
 		response_headers: z
 			.record(z.string(), z.string())
 			.optional()
@@ -204,8 +196,7 @@ export const LOGGING_TOOL_SCHEMAS = {
 			.record(z.string(), z.unknown())
 			.optional()
 			.describe("Response payload/body"),
-		response_time: z.coerce
-			.number()
+		response_time: numberInput(z.number())
 			.optional()
 			.describe("Response latency in milliseconds"),
 		streaming_mode: z
@@ -311,7 +302,7 @@ export function registerLoggingTools(
 		"get_log",
 		{
 			description:
-				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED], as is a comma-joined x-portkey-config header that holds an inline config, and the user:password part of a URL such as request.url is masked; other headers and the bodies are unchanged.",
+				"Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED], as is a comma-joined x-portkey-config header that holds an inline config, and the user:password part and credential query values of a URL are masked in url, path, href and host fields and in header values; the rest of the headers and the bodies are unchanged.",
 			inputSchema: getLogShape,
 			annotations: {
 				title: "Get Gateway Log",
@@ -393,7 +384,9 @@ export function registerLoggingTools(
 				},
 			};
 
-			const result = await service.logging.insertLog(entry);
+			const result = await scrubWriteErrors(insertLogSecrets(entry), () =>
+				service.logging.insertLog(entry),
+			);
 
 			return jsonResult({
 				message: "Successfully inserted log entry",
@@ -411,15 +404,20 @@ export function registerLoggingTools(
 			inputSchema: LOGGING_TOOL_SCHEMAS.createLogExport,
 		},
 		async (params) => {
-			const result = await service.logging.createLogExport({
-				workspace_id: params.workspace_id,
-				description: params.description,
-				filters: pickLogExportFilters(params, {
-					time_min: "time_of_generation_min",
-					time_max: "time_of_generation_max",
+			const { metadata } = params;
+			// Audit logs mask credential-named metadata keys.
+			assertNoRedactedMarkers({ metadata }, CREATE_MARKER_HINT);
+			const result = await scrubWriteErrors({ metadata }, () =>
+				service.logging.createLogExport({
+					workspace_id: params.workspace_id,
+					description: params.description,
+					filters: pickLogExportFilters(params, {
+						time_min: "time_of_generation_min",
+						time_max: "time_of_generation_max",
+					}),
+					requested_data: params.requested_fields,
 				}),
-				requested_data: params.requested_fields,
-			});
+			);
 
 			return jsonResult({
 				message: "Successfully created log export",
@@ -552,6 +550,10 @@ export function registerLoggingTools(
 			inputSchema: LOGGING_TOOL_SCHEMAS.updateLogExport,
 		},
 		async (params) => {
+			const { metadata } = params;
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would overwrite the stored filter.
+			assertNoRedactedMarkers({ metadata });
 			const updateData: {
 				filters?: Record<string, unknown>;
 				workspace_id?: string;
@@ -574,9 +576,14 @@ export function registerLoggingTools(
 				updateData.requested_data = params.requested_fields;
 			}
 
-			const result = await service.logging.updateLogExport(
-				params.export_id,
-				updateData,
+			if (Object.keys(updateData).length === 0) {
+				throw new Error(
+					"Provide at least one field to update: workspace_id, requested_fields or a filter. A blank number filter counts as not set",
+				);
+			}
+
+			const result = await scrubWriteErrors({ metadata }, () =>
+				service.logging.updateLogExport(params.export_id, updateData),
 			);
 
 			return jsonResult({

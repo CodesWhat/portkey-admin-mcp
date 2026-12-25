@@ -832,7 +832,7 @@ describe("log export lifecycle callbacks", () => {
 		]);
 	});
 
-	it("builds full and empty log export updates from optional fields", async () => {
+	it("builds log export updates from optional fields and refuses an empty one", async () => {
 		const calls: unknown[] = [];
 		const callback = callbacksFor(registerLoggingTools, "logging", {
 			updateLogExport: async (id: string, params: unknown) => {
@@ -850,7 +850,10 @@ describe("log export lifecycle callbacks", () => {
 				requested_fields: ["id", "cost"],
 			}),
 		);
-		await callback({ export_id: "export-2" });
+		await assert.rejects(
+			async () => callback({ export_id: "export-2" }),
+			/at least one field to update/,
+		);
 		await callback({
 			export_id: "export-3",
 			time_of_generation_min: "2026-01-01",
@@ -869,7 +872,6 @@ describe("log export lifecycle callbacks", () => {
 					requested_data: ["id", "cost"],
 				},
 			],
-			["export-2", {}],
 			[
 				"export-3",
 				{

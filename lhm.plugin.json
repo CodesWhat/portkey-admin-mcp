@@ -1,7 +1,7 @@
 {
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
-	"version": "0.17.1",
+	"version": "0.17.2",
 	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
@@ -4142,7 +4142,7 @@
 						"exclusiveMinimum": 0
 					},
 					"aws_auth_type": {
-						"description": "Bedrock auth: accessKey or assumedRole",
+						"description": "AWS auth: accessKey, assumedRole, serviceRole or apiKey",
 						"type": "string"
 					},
 					"aws_access_key_id": {
@@ -4288,10 +4288,10 @@
 									"description": "Rate window unit for the request or token count"
 								},
 								"value": {
+									"description": "Maximum count in the selected rate window",
 									"type": "integer",
 									"minimum": 0,
-									"maximum": 9007199254740991,
-									"description": "Maximum count in the selected rate window"
+									"maximum": 9007199254740991
 								}
 							},
 							"required": ["type", "unit", "value"]
@@ -4326,7 +4326,7 @@
 						}
 					},
 					"secret_mappings": {
-						"description": "Replacement Secret Reference mappings",
+						"description": "Replaces the stored list, so include the existing mappings you want kept",
 						"type": "array",
 						"items": {
 							"type": "object",
@@ -4485,10 +4485,10 @@
 											"description": "Rate window unit for the request or token count"
 										},
 										"value": {
+											"description": "Maximum count in the selected rate window",
 											"type": "integer",
 											"minimum": 0,
-											"maximum": 9007199254740991,
-											"description": "Maximum count in the selected rate window"
+											"maximum": 9007199254740991
 										}
 									},
 									"required": ["type", "unit", "value"]
@@ -4740,10 +4740,10 @@
 											"description": "Rate window unit for the request or token count"
 										},
 										"value": {
+											"description": "Maximum count in the selected rate window",
 											"type": "integer",
 											"minimum": 0,
-											"maximum": 9007199254740991,
-											"description": "Maximum count in the selected rate window"
+											"maximum": 9007199254740991
 										}
 									},
 									"required": ["type", "unit", "value"]
@@ -5198,38 +5198,45 @@
 								},
 								"function": {
 									"description": "Required when type is 'function', unless name is set",
-									"type": "object",
-									"properties": {
-										"name": {
-											"type": "string",
-											"description": "Function name"
-										},
-										"description": {
-											"description": "Function description",
-											"type": ["string", "null"]
-										},
-										"parameters": {
-											"description": "Function parameters schema",
-											"anyOf": [
-												{
-													"type": "object",
-													"propertyNames": {
-														"type": "string"
-													},
-													"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"properties": {
+												"name": {
+													"type": "string",
+													"description": "Function name"
 												},
-												{
-													"type": "null"
+												"description": {
+													"description": "Function description",
+													"type": ["string", "null"]
+												},
+												"parameters": {
+													"description": "Function parameters schema",
+													"anyOf": [
+														{
+															"type": "object",
+															"propertyNames": {
+																"type": "string"
+															},
+															"additionalProperties": {}
+														},
+														{
+															"type": "null"
+														}
+													]
+												},
+												"strict": {
+													"description": "Enforce the parameter schema exactly",
+													"type": ["boolean", "null"]
 												}
-											]
+											},
+											"required": ["name"],
+											"additionalProperties": {}
 										},
-										"strict": {
-											"description": "Enforce the parameter schema exactly",
-											"type": ["boolean", "null"]
+										{
+											"type": "null"
 										}
-									},
-									"required": ["name"],
-									"additionalProperties": {}
+									]
 								}
 							},
 							"required": ["type"],
@@ -5469,38 +5476,45 @@
 								},
 								"function": {
 									"description": "Required when type is 'function', unless name is set",
-									"type": "object",
-									"properties": {
-										"name": {
-											"type": "string",
-											"description": "Function name"
-										},
-										"description": {
-											"description": "Function description",
-											"type": ["string", "null"]
-										},
-										"parameters": {
-											"description": "Function parameters schema",
-											"anyOf": [
-												{
-													"type": "object",
-													"propertyNames": {
-														"type": "string"
-													},
-													"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"properties": {
+												"name": {
+													"type": "string",
+													"description": "Function name"
 												},
-												{
-													"type": "null"
+												"description": {
+													"description": "Function description",
+													"type": ["string", "null"]
+												},
+												"parameters": {
+													"description": "Function parameters schema",
+													"anyOf": [
+														{
+															"type": "object",
+															"propertyNames": {
+																"type": "string"
+															},
+															"additionalProperties": {}
+														},
+														{
+															"type": "null"
+														}
+													]
+												},
+												"strict": {
+													"description": "Enforce the parameter schema exactly",
+													"type": ["boolean", "null"]
 												}
-											]
+											},
+											"required": ["name"],
+											"additionalProperties": {}
 										},
-										"strict": {
-											"description": "Enforce the parameter schema exactly",
-											"type": ["boolean", "null"]
+										{
+											"type": "null"
 										}
-									},
-									"required": ["name"],
-									"additionalProperties": {}
+									]
 								}
 							},
 							"required": ["type"],
@@ -5574,9 +5588,9 @@
 						"description": "Prompt ID or slug to publish"
 					},
 					"version": {
+						"description": "Version number to publish as the default",
 						"type": "number",
-						"exclusiveMinimum": 0,
-						"description": "Version number to publish as the default"
+						"exclusiveMinimum": 0
 					}
 				},
 				"required": ["prompt_id", "version"],
@@ -6137,38 +6151,45 @@
 								},
 								"function": {
 									"description": "Required when type is 'function', unless name is set",
-									"type": "object",
-									"properties": {
-										"name": {
-											"type": "string",
-											"description": "Function name"
-										},
-										"description": {
-											"description": "Function description",
-											"type": ["string", "null"]
-										},
-										"parameters": {
-											"description": "Function parameters schema",
-											"anyOf": [
-												{
-													"type": "object",
-													"propertyNames": {
-														"type": "string"
-													},
-													"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"properties": {
+												"name": {
+													"type": "string",
+													"description": "Function name"
 												},
-												{
-													"type": "null"
+												"description": {
+													"description": "Function description",
+													"type": ["string", "null"]
+												},
+												"parameters": {
+													"description": "Function parameters schema",
+													"anyOf": [
+														{
+															"type": "object",
+															"propertyNames": {
+																"type": "string"
+															},
+															"additionalProperties": {}
+														},
+														{
+															"type": "null"
+														}
+													]
+												},
+												"strict": {
+													"description": "Enforce the parameter schema exactly",
+													"type": ["boolean", "null"]
 												}
-											]
+											},
+											"required": ["name"],
+											"additionalProperties": {}
 										},
-										"strict": {
-											"description": "Enforce the parameter schema exactly",
-											"type": ["boolean", "null"]
+										{
+											"type": "null"
 										}
-									},
-									"required": ["name"],
-									"additionalProperties": {}
+									]
 								}
 							},
 							"required": ["type"],
@@ -12282,9 +12303,9 @@
 						"description": "Counter reset interval"
 					},
 					"value": {
+						"description": "Maximum requests or tokens",
 						"type": "number",
-						"minimum": 0,
-						"description": "Maximum requests or tokens"
+						"minimum": 0
 					},
 					"name": {
 						"description": "Optional policy display name",
@@ -12565,9 +12586,9 @@
 						"description": "Budget type"
 					},
 					"credit_limit": {
+						"description": "Maximum cumulative usage",
 						"type": "number",
-						"minimum": 0,
-						"description": "Maximum cumulative usage"
+						"minimum": 0
 					},
 					"name": {
 						"description": "Optional policy display name",
@@ -12854,7 +12875,7 @@
 		},
 		{
 			"name": "list_audit_logs",
-			"description": "List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) and in request_body (including the provider key on integration, provider, and virtual key writes) are returned as [REDACTED]. Use it for compliance or incident review of individual events; use analytics instead for aggregates. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List audit log records for a Portkey organization within a time range (Enterprise plan only; other plans get a permissions error). Each record is a state-changing API request (POST, PUT, or DELETE) with timestamp, method, uri, request_id, user_id, user_type (user or api_key), organisation_id, workspace_id, response_status_code, resource_type, action, client_ip, country, plus request_body, query_params, and request_headers as JSON strings; credential-named values in request_headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) and in request_body (including the provider key on integration, provider, and virtual key writes) are returned as [REDACTED], as are credential query values and the user:password part of a URL in uri and query_params. Use it for compliance or incident review of individual events; use analytics instead for aggregates. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -13268,9 +13289,9 @@
 						"description": "Prompt partial ID or slug"
 					},
 					"version": {
+						"description": "Version number to publish as default",
 						"type": "number",
-						"exclusiveMinimum": 0,
-						"description": "Version number to publish as default"
+						"exclusiveMinimum": 0
 					}
 				},
 				"required": ["prompt_partial_id", "version"],
@@ -13294,8 +13315,8 @@
 						"description": "The trace ID to associate the feedback with. This links feedback to a specific request/generation."
 					},
 					"value": {
-						"type": "number",
-						"description": "Feedback value/rating. Common patterns: 1 for positive (thumbs up), 0 for negative (thumbs down), or use a scale like 1-5."
+						"description": "Feedback value/rating. Common patterns: 1 for positive (thumbs up), 0 for negative (thumbs down), or use a scale like 1-5.",
+						"type": "number"
 					},
 					"weight": {
 						"description": "Optional weighting factor for the feedback. Use to give more importance to certain feedback.",
@@ -13361,7 +13382,7 @@
 		},
 		{
 			"name": "get_log",
-			"description": "Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED], as is a comma-joined x-portkey-config header that holds an inline config, and the user:password part of a URL such as request.url is masked; other headers and the bodies are unchanged.",
+			"description": "Get one gateway request log by ID, including its request, response, usage, cost, and metadata payload when available. For path_format v2, also provide the log's created_at timestamp. A log with very large bodies can exceed the tool result limit; set include_bodies to false to replace the request and response bodies with { omitted: true, bytes } markers. Values of credential-named headers (Authorization, Cookie, x-api-key, x-portkey-api-key and similar) are returned as [REDACTED], as is a comma-joined x-portkey-config header that holds an inline config, and the user:password part and credential query values of a URL are masked in url, path, href and host fields and in header values; the rest of the headers and the bodies are unchanged.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -13462,8 +13483,8 @@
 						"additionalProperties": {}
 					},
 					"response_status": {
-						"default": 200,
 						"description": "HTTP response status code (defaults to 200)",
+						"default": 200,
 						"type": "number"
 					},
 					"response_headers": {
@@ -14203,10 +14224,10 @@
 									"description": "Rate window"
 								},
 								"value": {
+									"description": "Maximum per window",
 									"type": "integer",
 									"minimum": 0,
-									"maximum": 9007199254740991,
-									"description": "Maximum per window"
+									"maximum": 9007199254740991
 								}
 							},
 							"required": ["type", "unit", "value"]
@@ -16018,8 +16039,8 @@
 											"type": "object",
 											"properties": {
 												"type": {
-													"type": "string",
-													"description": "Pricing type: static for per-token prices, or as read"
+													"description": "Pricing type: static for per-token prices, or as read",
+													"type": ["string", "null"]
 												},
 												"pay_as_you_go": {
 													"description": "Pay-as-you-go rates for this integration model",
@@ -16034,6 +16055,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16042,8 +16064,7 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
 																			},
 																			"required": ["price"]
@@ -16060,6 +16081,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16068,8 +16090,7 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
 																			},
 																			"required": ["price"]
@@ -16086,6 +16107,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16094,8 +16116,7 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
 																			},
 																			"required": ["price"]
@@ -16112,6 +16133,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16120,8 +16142,7 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
 																			},
 																			"required": ["price"]

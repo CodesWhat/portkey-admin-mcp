@@ -8,7 +8,11 @@ import {
 	mergeRequestRateLimit,
 	mergeUsageLimitsUpdate,
 } from "../lib/limits.js";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	numberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import {
 	assertNoRefusedArguments,
@@ -19,7 +23,9 @@ import { jsonResult } from "./utils.js";
 const providerRateLimitSchema = z.object({
 	type: z.enum(["requests", "tokens"]).describe("What the limit counts"),
 	unit: z.enum(["rpm", "rph", "rpd"]).describe("Rate window"),
-	value: z.coerce.number().int().nonnegative().describe("Maximum per window"),
+	value: numberInput(z.number().int().nonnegative()).describe(
+		"Maximum per window",
+	),
 });
 
 const PROVIDERS_TOOL_SCHEMAS = {
@@ -58,15 +64,10 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.string()
 			.optional()
 			.describe("Optional note or description for the provider"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("Credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("Alert threshold percentage (0-100)"),
 		usage_limit_type: z
@@ -81,18 +82,12 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.describe(
 				"Period for resetting usage limits: 'monthly' or 'weekly'. Defaults to 'monthly'.",
 			),
-		periodic_reset_days: z.coerce
-			.number()
-			.int()
-			.min(1)
-			.max(365)
+		periodic_reset_days: numberInput(z.number().int().min(1).max(365))
 			.optional()
 			.describe(
 				"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
 			),
-		rate_limit_value: z.coerce
-			.number()
-			.positive()
+		rate_limit_value: numberInput(z.number().positive())
 			.optional()
 			.describe("Must be provided together with rate_limit_unit."),
 		rate_limit_unit: z
@@ -127,15 +122,10 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.string()
 			.optional()
 			.describe("New note or description for the provider"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("New credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("New alert threshold percentage (0-100)"),
 		usage_limit_type: z
@@ -150,18 +140,12 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.describe(
 				"Reset period: 'monthly' or 'weekly'. If omitted, preserves the existing cadence, including custom reset days; defaults to 'monthly' when no limits exist.",
 			),
-		periodic_reset_days: z.coerce
-			.number()
-			.int()
-			.min(1)
-			.max(365)
+		periodic_reset_days: numberInput(z.number().int().min(1).max(365))
 			.optional()
 			.describe(
 				"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
 			),
-		rate_limit_value: z.coerce
-			.number()
-			.positive()
+		rate_limit_value: numberInput(z.number().positive())
 			.optional()
 			.describe(
 				"Requests per window; needs rate_limit_unit. Other stored rate limits are kept.",
