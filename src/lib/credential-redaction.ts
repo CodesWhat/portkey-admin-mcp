@@ -790,9 +790,28 @@ function maskCustomHostUserinfo(value: string): string {
 }
 
 /** A custom host with its userinfo and credential query values masked. */
-function redactCustomHost(value: string): string {
+function redactCustomHost(
+	value: string,
+	isSecretName = isCredentialQueryName,
+): string {
 	const masked = maskCustomHostUserinfo(value);
-	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM);
+	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM, isSecretName);
+}
+
+/** Masks userinfo after each comma too, where hosts are joined in one string. */
+function maskJoinedUserinfo(value: string): string {
+	return value
+		.split(/(,\s+)/)
+		.map(maskCustomHostUserinfo)
+		.join("");
+}
+
+/**
+ * A host string in a log or audit read: every joined host loses its userinfo,
+ * and an ID in a query stays readable.
+ */
+function redactReadHost(value: string): string {
+	return maskJoinedUserinfo(redactCustomHost(value, isAuditQueryName));
 }
 
 /**
@@ -802,6 +821,18 @@ function redactCustomHost(value: string): string {
  */
 function isCustomHostNormalized(normalized: string): boolean {
 	return normalized === "customhost" || normalized === "host";
+}
+
+/**
+ * `isCustomHostNormalized` for the log and audit reads, which also take a list
+ * of hosts under a plural name. Config reads and the write guard don't.
+ */
+function isReadHostKey(normalized: string): boolean {
+	return (
+		isCustomHostNormalized(normalized) ||
+		normalized === "hosts" ||
+		normalized === "customhosts"
+	);
 }
 
 /**
@@ -1040,10 +1071,7 @@ function redactPortkeyConfigValue(value: unknown, depth: number): unknown {
  * rule is applied again to each part.
  */
 function maskCustomHostHeader(value: string): string {
-	return redactCustomHost(maskHeaderString(value))
-		.split(/(,\s+)/)
-		.map(maskCustomHostUserinfo)
-		.join("");
+	return maskJoinedUserinfo(redactCustomHost(maskHeaderString(value)));
 }
 
 /**
@@ -1178,6 +1206,9 @@ const LOG_HEADER_MAP_KEYS = new Set([
 // Keys that hold a URL or a path, or a list of them, in a log or audit record.
 const URL_OR_PATH_KEY = /(?:url|uri|endpoint|path|href)s?$/;
 
+// Keys that hold query parameters in a gateway log.
+const LOG_QUERY_KEYS: ReadonlySet<string> = new Set(["queryparams", "query"]);
+
 /**
  * The value under a host key or a `URL_OR_PATH_KEY`: a string, or lists of
  * them, each masked by `mask`.
@@ -1185,13 +1216,55 @@ const URL_OR_PATH_KEY = /(?:url|uri|endpoint|path|href)s?$/;
 function redactLogUrls(
 	value: unknown,
 	depth: number,
-	mask: (url: string) => string = redactUrlUserinfo,
+	mask: (url: string) => string = redactAuditUri,
 ): unknown {
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 		return value.map((item) => redactLogUrls(item, depth + 1, mask));
 	}
 	return typeof value === "string" ? mask(value) : redactLogNode(value, depth);
+}
+
+// How cut-off JSON data opens: a quoted name and `:`, a quoted item and `,`, or
+// a list or object inside a list. Search text such as `[[Runbook]] how` or
+// `["timeout"] errors`, a `{name}` template and a GraphQL query don't.
+const JSON_DATA_START =
+	/^[\s\u200B-\u200D\u2060\uFEFF]*(?:\{\s*"[^"]*(?:"\s*:|"?\s*$)|\[\s*"[^"]*(?:"\s*,|"?\s*$)|\[\s*[{[]\s*(?:"|$))/;
+// One run with no space that reads as `name=value`, with or without its `?`.
+const BARE_PARAMETERS = /^[^\s=]+=\S*$/;
+
+/** True when a string parses as a JSON object or list. */
+function holdsJsonData(text: string): boolean {
+	try {
+		const parsed: unknown = JSON.parse(text);
+		return parsed !== null && typeof parsed === "object";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The query parameters of a gateway log. An object or list, or a JSON string of
+ * one, gets the log rules first, so a header map in it stays masked, then the
+ * query rules. With `searchable`, any other string is often search text or a
+ * filter: only one run of `name=value` is read as parameters, JSON data that
+ * doesn't parse is withheld, and the rest loses just its URL credentials.
+ * Without it, any other string is a query string.
+ */
+function redactLogQuery(
+	value: string | object,
+	searchable: boolean,
+	depth: number,
+): unknown {
+	if (typeof value === "string" && searchable && !holdsJsonData(value)) {
+		if (JSON_DATA_START.test(value)) return REDACTED;
+		return BARE_PARAMETERS.test(value)
+			? redactQueryString(value)
+			: maskEmbeddedUrls(value);
+	}
+	return redactQueryParamsAt(value, depth, (params) =>
+		redactLogNode(params, depth),
+	);
 }
 
 /** Keys that hold a header map in a gateway log. */
@@ -1212,7 +1285,9 @@ function isLogHeaderMapKey(key: string): boolean {
  * URL-named key (`url`, `request_url`, `endpoint`, `path`, `href`, `urls`) loses
  * the `user:pass@` of any URL in it and the value of each credential query
  * parameter. A header value does too, with or without a scheme. So does a
- * `host` or `custom_host`, which also loses userinfo written with no scheme.
+ * `host`, `custom_host`, `hosts` or `custom_hosts`, which also loses userinfo
+ * written with no scheme, as does a path that opens with `//`. An object, list
+ * or string under `query_params` or `query` is read as `redactLogQuery` says.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	return redactLogNode(log, 0);
@@ -1237,8 +1312,15 @@ function redactLogNode(node: unknown, depth: number): unknown {
 				}
 			}
 			const normalized = normalizeKey(key);
-			if (isCustomHostNormalized(normalized)) {
-				return [key, redactLogUrls(value, depth + 1, redactCustomHost)];
+			if (
+				LOG_QUERY_KEYS.has(normalized) &&
+				(typeof value === "string" || (value && typeof value === "object"))
+			) {
+				const searchable = normalized === "query";
+				return [key, redactLogQuery(value, searchable, depth + 1)];
+			}
+			if (isReadHostKey(normalized)) {
+				return [key, redactLogUrls(value, depth + 1, redactReadHost)];
 			}
 			if (URL_OR_PATH_KEY.test(normalized)) {
 				return [key, redactLogUrls(value, depth + 1)];
@@ -1332,8 +1414,8 @@ function redactQueryMember(
 ): unknown {
 	if (isAuditQueryName(name)) return isUnset(value) ? value : REDACTED;
 	if (typeof value === "string") {
-		return isCustomHostNormalized(normalizeKey(name))
-			? redactCustomHost(value)
+		return isReadHostKey(normalizeKey(name))
+			? redactReadHost(value)
 			: redactAuditUri(value);
 	}
 	if (!value || typeof value !== "object") return value;
@@ -1350,55 +1432,139 @@ function redactQueryMember(
 }
 
 /**
+ * One item of a list of query parameters: a `[name, value]` pair, a longer list
+ * that opens with a credential name, or a `{ name, value }` or `{ key, value }`
+ * object, its members spelled in any case. The name stays readable, and each
+ * value is read as a member of that name. Anything else is read as a parsed
+ * value with no name.
+ */
+function redactQueryListEntry(entry: unknown, depth: number): unknown {
+	if (depth < MAX_REDACTION_DEPTH) {
+		if (Array.isArray(entry)) {
+			const [name, ...values] = entry as unknown[];
+			if (
+				typeof name === "string" &&
+				(values.length === 1 || (values.length > 1 && isAuditQueryName(name)))
+			) {
+				return [
+					redactAuditUri(name),
+					...values.map((value) => redactQueryMember(name, value, depth + 1)),
+				];
+			}
+		} else if (isPlainObject(entry)) {
+			const keys = Object.keys(entry);
+			// `name` before `key`.
+			const nameKeys = ["name", "key"].flatMap((wanted) =>
+				keys.filter(
+					(key) =>
+						key.toLowerCase() === wanted && typeof entry[key] === "string",
+				),
+			);
+			const [nameKey] = nameKeys;
+			if (
+				nameKey !== undefined &&
+				keys.some((key) => key.toLowerCase() === "value")
+			) {
+				// With both, a credential name under either one decides.
+				const names = nameKeys.map((key) => entry[key] as string);
+				const name = names.find(isAuditQueryName) ?? (entry[nameKey] as string);
+				return Object.fromEntries(
+					Object.entries(entry).map(([key, inner]) => [
+						key,
+						key === nameKey
+							? redactAuditUri(inner)
+							: redactQueryMember(
+									key.toLowerCase() === "value" ? name : key,
+									inner,
+									depth + 1,
+								),
+					]),
+				);
+			}
+		}
+	}
+	return redactQueryMember("", entry, depth);
+}
+
+/** Parsed query parameters: an object of them, or a list. */
+function redactQueryParams(params: unknown, depth: number): unknown {
+	if (!Array.isArray(params)) return redactQueryMember("", params, depth);
+	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+	return params.map((entry) => redactQueryListEntry(entry, depth + 1));
+}
+
+/**
  * Masks credentials in an audit record's `query_params`: a query string, with or
- * without its `?`, a JSON string of an object, or the object itself. A value
- * with nothing to mask comes back exactly as it was. A string that opens like
- * JSON but doesn't parse can't be searched, so it comes back as `[REDACTED]`.
+ * without its `?`, a JSON string of an object or list, or the object or list
+ * itself. A value with nothing to mask comes back exactly as it was. A string
+ * that opens like JSON but doesn't parse can't be searched, so it comes back as
+ * `[REDACTED]`.
  */
 export function redactAuditQueryParams(raw: unknown): unknown {
-	if (typeof raw !== "string") return redactQueryMember("", raw, 0);
-	if (!INLINE_CONFIG_START.test(raw)) {
-		// The `?` lets the first name of a bare query be read like the rest.
-		const query = raw.startsWith("?") ? raw : `?${raw}`;
-		const masked = redactAuditUri(query);
-		return masked === query ? raw : masked.slice(query.length - raw.length);
-	}
+	return redactQueryParamsAt(raw, 0);
+}
+
+/** A query string, with or without its `?`, its credentials masked. */
+function redactQueryString(raw: string): string {
+	// The `?` lets the first name of a bare query be read like the rest.
+	const query = raw.startsWith("?") ? raw : `?${raw}`;
+	const masked = redactAuditUri(query);
+	return masked === query ? raw : masked.slice(query.length - raw.length);
+}
+
+/**
+ * `redactAuditQueryParams` for parameters `depth` levels down a larger walk.
+ * `first` runs on parsed parameters ahead of the query rules.
+ */
+function redactQueryParamsAt(
+	raw: unknown,
+	depth: number,
+	first: (params: unknown) => unknown = (params) => params,
+): unknown {
+	if (typeof raw !== "string") return redactQueryParams(first(raw), depth);
+	if (!INLINE_CONFIG_START.test(raw)) return redactQueryString(raw);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
 		return REDACTED;
 	}
-	const redacted = safeStringify(redactQueryMember("", parsed, 0));
+	const redacted = safeStringify(redactQueryParams(first(parsed), depth));
 	if (redacted === undefined) return REDACTED;
 	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(raw)
 		? raw
 		: redacted;
 }
 
+/** How an audit body's strings under `key` are masked, if they need to be. */
+function auditBodyMask(key: string): ((value: string) => string) | undefined {
+	const normalized = normalizeKey(key);
+	if (isReadHostKey(normalized)) return redactReadHost;
+	return URL_OR_PATH_KEY.test(normalized) ? redactAuditUri : undefined;
+}
+
 /**
- * Masks the paths and hrefs of an audit body. `redactCredentials` reads a URL
- * under a url-named key but not a path, and config reads share it, so this is
- * for audit bodies alone. `underUrl` is true under a `URL_OR_PATH_KEY`.
+ * Masks the paths, hrefs and host lists of an audit body. `redactCredentials`
+ * reads a URL under a url-named key or a single host, but not a path or a list
+ * under `hosts`, and config reads share it, so this is for audit bodies alone.
+ * `mask` is `auditBodyMask` of the key the value sits under.
  */
 function maskAuditPaths(
 	value: unknown,
-	underUrl: boolean,
+	mask: ((value: string) => string) | undefined,
 	depth: number,
 ): unknown {
-	if (typeof value === "string") {
-		return underUrl ? redactAuditUri(value) : value;
-	}
+	if (typeof value === "string") return mask ? mask(value) : value;
 	if (!value || typeof value !== "object" || depth >= MAX_REDACTION_DEPTH) {
 		return value;
 	}
 	if (Array.isArray(value)) {
-		return value.map((item) => maskAuditPaths(item, underUrl, depth + 1));
+		return value.map((item) => maskAuditPaths(item, mask, depth + 1));
 	}
 	return Object.fromEntries(
 		Object.entries(value).map(([key, inner]) => [
 			key,
-			maskAuditPaths(inner, URL_OR_PATH_KEY.test(normalizeKey(key)), depth + 1),
+			maskAuditPaths(inner, auditBodyMask(key), depth + 1),
 		]),
 	);
 }
@@ -1421,7 +1587,7 @@ export function redactAuditRequestBody(
 	const providerWrite = isProviderKeyWrite(uri, resourceType);
 	const scrub = (value: unknown): unknown => {
 		const members = providerWrite ? maskBareKeyMembers(value) : value;
-		return maskAuditPaths(redactCredentials(members), false, 0);
+		return maskAuditPaths(redactCredentials(members), undefined, 0);
 	};
 	if (typeof raw !== "string") return scrub(raw);
 	if (raw === "") return raw;

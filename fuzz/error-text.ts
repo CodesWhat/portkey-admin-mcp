@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { FuzzedDataProvider } from "@jazzer.js/core";
-import { redactErrorText } from "../src/lib/error-text-redaction.js";
+import {
+	redactErrorText,
+	redactNamedCredentials,
+} from "../src/lib/error-text-redaction.js";
 import { assertNoSecretWindows } from "./lib/secret-windows.js";
 
 // Coverage-guided fuzz target for src/lib/error-text-redaction.ts
@@ -8,11 +11,16 @@ import { assertNoSecretWindows } from "./lib/secret-windows.js";
 // 20 to 40 alphanumeric characters, after a random credential name
 // (api_key, apiKey, password, secret, x-api-key, Authorization with an
 // optional Basic, Bearer or Digest scheme) in one of four forms: `name=value`,
-// `name: value`, a JSON pair, or the password of URL userinfo. It can also sit
+// `name: value`, a JSON pair, or the password of URL userinfo, whose scheme can
+// be one that isn't standard (`my_db://`, `_https://`, `9://`). It can also sit
 // where the first pass skips over it: after a harmless name such as `detail:`,
-// in the query of an `https:` URL, inside a quoted message, or after `%3D` in a
-// URL percent-encoded inside another. The planted text sits inside random
-// surrounding text.
+// in the query of an `https:` URL, inside a quoted message, after `%3D` in a
+// URL percent-encoded inside another, or on either side of the `@` in
+// `detail: password://a@b`, where the name reads as a URL scheme. The planted
+// text sits inside random surrounding text.
+//
+// Some runs instead plant a sent secret that itself holds `://` or `@`, and
+// pass a `scrubExact` that removes it, as a failed write does.
 //
 // Invariants:
 //   - No planted secret survives, in any form, and no 8-character window of
@@ -23,6 +31,7 @@ import { assertNoSecretWindows } from "./lib/secret-windows.js";
 //     length.
 //   - It never throws, on a planted text or on arbitrary text.
 //   - A second pass over a planted text changes nothing.
+//   - No 8-character window of a sent secret survives.
 //   - Text from an alphabet with no `=`, `:` or `@` and no `bearer` comes back
 //     unchanged.
 //
@@ -49,6 +58,18 @@ const NAMES = [
 const SCHEMES = ["", "Basic ", "Bearer ", "Digest "];
 const HOSTS = ["host.example", "10.0.0.1", "example.com:8080", "h"];
 const HARMLESS_NAMES = ["detail", "note", "error", "url", "https", "message"];
+const PROTOCOLS = [
+	"https",
+	"http",
+	"postgres",
+	"ws",
+	"ftp",
+	"my_db",
+	"_https",
+	"9",
+];
+// What a sent secret can hold between two random halves.
+const SENT_JOINS = ["://", "@", "_5://", "@x://"];
 const QUERY_NAMES = [
 	"api_key",
 	"apiKey",
@@ -101,7 +122,7 @@ function spelled(input: FuzzedDataProvider, name: string): string {
 }
 
 function planted(input: FuzzedDataProvider, value: string): string {
-	const form = input.consumeIntegralInRange(0, 8);
+	const form = input.consumeIntegralInRange(0, 9);
 	const scheme = pick(input, SCHEMES);
 	const name = spelled(input, pick(input, NAMES));
 	switch (form) {
@@ -138,11 +159,46 @@ function planted(input: FuzzedDataProvider, value: string): string {
 			const rest = input.consumeBoolean() ? "%26page%3D2" : "";
 			return `next=https%3A%2F%2F${host}%2Fx%3F${first}${query}%3D${value}${rest}`;
 		}
-		default: {
+		case 8: {
 			const user = text(input, ALNUM, 8) || "u";
-			const proto = pick(input, ["https", "http", "postgres", "ws", "ftp"]);
+			const proto = pick(input, PROTOCOLS);
 			return `${proto}://${user}:${value}@${pick(input, HOSTS)}/x`;
 		}
+		default: {
+			const harmless = pick(input, HARMLESS_NAMES);
+			const separator = pick(input, [": ", "=", ":"]);
+			const [user, host] = input.consumeBoolean()
+				? [value, pick(input, HOSTS)]
+				: [text(input, ALNUM, 8) || "u", value];
+			return `${harmless}${separator}${name}://${user}@${host}`;
+		}
+	}
+}
+
+/**
+ * A sent secret where an upstream might repeat it. One that holds `://` never
+ * has `@host` after it: the first pass reads `abc://def@host` as a URL whatever
+ * `abc` is, and masks only `def`.
+ */
+function echoed(input: FuzzedDataProvider, sent: string): string {
+	const harmless = pick(input, HARMLESS_NAMES);
+	const name = spelled(input, pick(input, NAMES));
+	const proto = pick(input, PROTOCOLS);
+	switch (input.consumeIntegralInRange(0, 5)) {
+		case 0:
+			return sent;
+		case 1:
+			return `${harmless}: ${sent}`;
+		case 2:
+			return `${name}=${sent}`;
+		case 3:
+			return `${proto}://${sent}`;
+		case 4: {
+			const host = sent.includes("://") ? "" : `@${pick(input, HOSTS)}/x`;
+			return `${proto}://u:${sent}${host}`;
+		}
+		default:
+			return `${harmless}: ${name}://${sent}`;
 	}
 }
 
@@ -167,7 +223,7 @@ function assertBounded(source: string, out: string): void {
 
 export function fuzz(data: Buffer): void {
 	const input = new FuzzedDataProvider(data);
-	const mode = input.consumeIntegralInRange(0, 2);
+	const mode = input.consumeIntegralInRange(0, 3);
 
 	if (mode === 0) {
 		const source = text(input, NEUTRAL, 120);
@@ -182,6 +238,24 @@ export function fuzz(data: Buffer): void {
 	if (mode === 1) {
 		const source = input.consumeRemainingAsString();
 		assertBounded(source, redactErrorText(source));
+		return;
+	}
+
+	if (mode === 2) {
+		const sent = `${secret(input)}${pick(input, SENT_JOINS)}${secret(input)}`;
+		// As a failed write does, also remove what the pattern scrubber makes of it.
+		const scrub = (same: string) =>
+			same
+				.replaceAll(sent, "[REDACTED]")
+				.replaceAll(redactNamedCredentials(sent), "[REDACTED]");
+		const source = `${text(input, PLAIN, 60)} ${echoed(input, sent)} ${text(input, PLAIN, 60)}`;
+		const out = redactErrorText(source, scrub);
+		assertNoSecretWindows(out, [sent], source, "a sent secret");
+		assert.equal(
+			redactErrorText(out, scrub),
+			out,
+			"a second pass changed the text",
+		);
 		return;
 	}
 

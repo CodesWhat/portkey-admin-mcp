@@ -36,6 +36,13 @@ release until that reference and the release notes say so.
 - Reads showed a list of hosts or URLs with no `https://` in full, such as `custom_host: ["user:password@host"]` or `url: ["/v1?api_key=..."]`. Each item is masked now, as a single string is, so send the real one if you write it back. A list under `host` or `custom_host` masks an email address too.
 - A failed guardrail write, prompt write, render, completion or `insert_log` call now removes the credentials in those lists from schemas too.
 - A failed write could repeat a query credential, such as an `?api_key=` value, from a schema value that's masked whole. That covers one under a `headers` property. It's removed now.
+- `get_log` showed the user and password in a path or URL that starts with `//`, such as `//user:password@host/path`. They're masked now.
+- `get_log` and `list_audit_logs` showed credentials under `hosts`, `custom_hosts` and `customHosts`. A string or list there is masked as `host` and `custom_host` are. In all of them, hosts joined by commas each lose their user and password.
+- They also showed credentials in query parameters given as a list, such as `[{"name": "api_key", "value": "..."}]` or `[["api_key", "..."]]`. `get_log` now masks `query_params`, `queryParams` and `query` as `list_audit_logs` masks query parameters.
+- So an object under a log's `query` now has members such as `code` and `key` masked, and `headers` is masked whole. A `query` string that is search text stays readable, apart from credentials in URLs. One that is only `name=value`, such as `code=5`, is read as a parameter.
+- `get_log` masked `api_key_id` and `api_key_ids` in `path` and URL fields. They're IDs, so they're readable now, as in `list_audit_logs`.
+- If an `insert_log` custom host header joined two hosts with a comma, a failed call could leave the second password in the error and log line. Both are removed now.
+- Error text showed the user and password after an unusual scheme, such as `my_db://user:password@host`. It also showed the end of a password that holds an `@`, and the part after the `@` in text like `detail: password://a@b`. These are masked now, apart from a password that looks like a host name and a comma after its first `@`.
 
 ## [0.17.2] - 2026-12-25
 
