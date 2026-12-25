@@ -1810,3 +1810,41 @@ describe("a path that opens with a host", () => {
 		}
 	});
 });
+
+describe("a user and password in a URL in error text", () => {
+	it("is masked whatever the scheme", () => {
+		for (const scheme of ["https", "HTTPS", "git+ssh", "s3", "x".repeat(40)]) {
+			assert.equal(
+				redactErrorText(`cannot reach ${scheme}://u:p4ss@h.example/x`),
+				`cannot reach ${scheme}://${MASK}@h.example/x`,
+			);
+		}
+	});
+
+	it("doesn't cut a secret that another step removes whole", () => {
+		assert.equal(
+			redactErrorText("detail: client_secret://Xk9p@Zt7Lq2Rw"),
+			`detail: client_secret:${MASK}`,
+		);
+		const secret = "Hk7Lq2_5://Zt9pXa";
+		assert.equal(
+			redactErrorText(`rejected ${secret}@h`, (text) =>
+				text.replaceAll(secret, MASK),
+			),
+			`rejected ${MASK}@h`,
+		);
+	});
+
+	it("is found in linear time", () => {
+		for (const text of [
+			`//${"a.".repeat(50_000)}@h`,
+			`${"a+".repeat(50_000)}@h`,
+			`x://${"u:".repeat(50_000)}@h`,
+			`${"x://u".repeat(20_000)}@h`,
+		]) {
+			const started = performance.now();
+			redactErrorText(text);
+			assert.ok(performance.now() - started < 1000, text.slice(0, 20));
+		}
+	});
+});

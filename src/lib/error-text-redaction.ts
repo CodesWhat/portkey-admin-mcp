@@ -40,7 +40,9 @@ const SCHEME_ALONE = new RegExp(`^${SCHEME}$`, "i");
 // The port of `//secrets.internal:8200` or `user@auth.internal:443`.
 const PORT_HERE = /\d{1,5}(?![^\s/?#"'<>,;&)}\]])/y;
 const BEARER_VALUE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi;
+// The scheme is read back from its `://`. Scanning forward for one takes time
+// quadratic in the length of a run such as `a.a.a.`.
+const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi;
 
 function normalizeName(name: string): string {
 	return name.toLowerCase().replace(/[_\-.\s]/g, "");
@@ -143,7 +145,7 @@ export function redactNamedCredentials(text: string): string {
 		result = result.replace(BEARER_VALUE, `$1 ${REDACTED}`);
 	}
 	if (result.includes("@")) {
-		result = result.replace(URL_USERINFO, `$1${REDACTED}@`);
+		result = result.replace(URL_USERINFO, `${REDACTED}@`);
 	}
 	return result;
 }
