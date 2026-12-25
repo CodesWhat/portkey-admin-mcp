@@ -41,15 +41,15 @@ The complete generated tool catalog and route matrix lives in
 [ENDPOINTS.md](./ENDPOINTS.md). `npm run verify:readme-tools` checks the source,
 README, endpoint catalog, domain counts, and Enterprise-gated inventory together.
 
-## Published 0.17.0
+## Published 0.17.1
 
-[0.17.0](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.17.0)
-is the latest published release. It includes discover mode, per-caller Portkey
-keys for HTTP, the `.mcpb` desktop extension, runbook prompts, truncated list
-pages and more credential masking. See the
-[changelog](./CHANGELOG.md#0170---2026-12-24) for the full list.
+[0.17.1](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.17.1)
+is the latest published release. It fixes update tools that deleted settings
+you didn't mention and create tools that ignored fields. See the
+[changelog](./CHANGELOG.md#0171---2026-12-24) for the full list, including what
+to check if you used 0.17.0 or earlier.
 
-Clerk auth mode still works in 0.17.0 and is deprecated. Its removal is planned
+Clerk auth mode still works in 0.17.1 and is deprecated. Its removal is planned
 for 0.18.0, on or after January 31, 2027.
 
 ## Completed 2026-12-24 (0.17.0)
