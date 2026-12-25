@@ -11,6 +11,11 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Fixed
+
+- `create_virtual_key` refused `aws_auth_type: "serviceRole"` on its own, and AWS credentials passed only through `secret_mappings`. Both work now.
+- `create_virtual_key` accepted an incomplete AWS credential, such as an access key ID with no secret. It now refuses it before sending anything and names what's missing.
+
 ## [0.17.1] - 2026-12-24
 
 This release fixes update tools that deleted settings you didn't mention, and create tools that ignored fields and still reported success. It covers configs, workspaces, guardrails, API keys, virtual keys, providers, integrations and prompts. If you changed any of these with 0.17.0 or earlier, check them, starting with config targets, workspace default guardrails, and spending and rate limits.

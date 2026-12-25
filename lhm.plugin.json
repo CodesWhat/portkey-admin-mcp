@@ -4142,7 +4142,7 @@
 						"exclusiveMinimum": 0
 					},
 					"aws_auth_type": {
-						"description": "Bedrock auth: accessKey or assumedRole",
+						"description": "AWS auth: accessKey, assumedRole, serviceRole or apiKey",
 						"type": "string"
 					},
 					"aws_access_key_id": {

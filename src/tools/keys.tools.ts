@@ -142,7 +142,7 @@ const virtualKeyCredentialFields = {
 	aws_auth_type: z
 		.string()
 		.optional()
-		.describe("Bedrock auth: accessKey or assumedRole"),
+		.describe("AWS auth: accessKey, assumedRole, serviceRole or apiKey"),
 	aws_access_key_id: z.string().optional().describe("AWS access key ID"),
 	aws_secret_access_key: z
 		.string()
@@ -475,6 +475,63 @@ const KEYS_TOOL_SCHEMAS = {
 	},
 } as const;
 
+/** Why a virtual key create lacks a usable credential, or undefined if it has one. */
+function credentialProblem(
+	value: z.infer<z.ZodObject<typeof KEYS_TOOL_SCHEMAS.createVirtualKey>>,
+): string | undefined {
+	// A secret mapping stands in for the field it targets.
+	const mapped = new Set(
+		value.secret_mappings?.map((mapping) => mapping.target_field),
+	);
+	const hasKey = value.key !== undefined || mapped.has("key");
+	const hasAccessKeyId =
+		value.aws_access_key_id !== undefined ||
+		mapped.has("model_config.awsAccessKeyId");
+	const hasSecretKey =
+		value.aws_secret_access_key !== undefined ||
+		mapped.has("model_config.awsSecretAccessKey");
+	const hasRoleArn =
+		value.aws_role_arn !== undefined || mapped.has("model_config.awsRoleArn");
+	const authType =
+		value.aws_auth_type ??
+		(!hasRoleArn && (hasAccessKeyId || hasSecretKey) ? "accessKey" : undefined);
+
+	const missing: string[] = [];
+	switch (authType) {
+		case "serviceRole":
+			return undefined;
+		case "accessKey":
+			if (!hasAccessKeyId) {
+				missing.push("aws_access_key_id");
+			}
+			// Portkey also takes the secret access key in `key`.
+			if (!hasSecretKey && !hasKey) {
+				missing.push("aws_secret_access_key (or key)");
+			}
+			break;
+		case "assumedRole":
+			if (!hasRoleArn) {
+				missing.push("aws_role_arn");
+			}
+			break;
+		case "apiKey":
+			if (!hasKey) {
+				missing.push("key");
+			}
+			break;
+		default:
+			return hasKey ||
+				hasAccessKeyId ||
+				hasRoleArn ||
+				value.vertex_service_account_json !== undefined
+				? undefined
+				: "key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id with aws_secret_access_key, aws_role_arn or aws_auth_type serviceRole instead, Vertex AI vertex_service_account_json)";
+	}
+	return missing.length === 0
+		? undefined
+		: `AWS ${authType} auth is missing ${missing.join(" and ")}; pass each inline or through secret_mappings`;
+}
+
 const createVirtualKeySchema = z
 	.object(KEYS_TOOL_SCHEMAS.createVirtualKey)
 	.superRefine((value, context) => {
@@ -489,19 +546,9 @@ const createVirtualKeySchema = z
 					"periodic_reset and periodic_reset_days are mutually exclusive",
 			});
 		}
-		if (
-			value.key === undefined &&
-			value.aws_access_key_id === undefined &&
-			value.aws_role_arn === undefined &&
-			value.vertex_service_account_json === undefined &&
-			!value.secret_mappings?.some((mapping) => mapping.target_field === "key")
-		) {
-			context.addIssue({
-				code: "custom",
-				path: [],
-				message:
-					"key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id or aws_role_arn instead, Vertex AI vertex_service_account_json)",
-			});
+		const message = credentialProblem(value);
+		if (message !== undefined) {
+			context.addIssue({ code: "custom", path: [], message });
 		}
 	});
 
