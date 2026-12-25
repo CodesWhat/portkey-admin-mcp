@@ -13,7 +13,7 @@ release until that reference and the release notes say so.
 
 ### Changed
 
-- The website marks its events `utm_source: "codeswhat-test"` when a visit starts with `?utm_source=codeswhat-test`, so our own checks of the live site can be filtered out. No other campaign parameter or click ID is collected.
+- The website marks the events of a page opened with `?utm_source=codeswhat-test`, so our own checks of the live site can be filtered out. Following a link loads a new page, so each page a check opens needs the parameter. No other campaign parameter or click ID is collected.
 
 ### Fixed
 

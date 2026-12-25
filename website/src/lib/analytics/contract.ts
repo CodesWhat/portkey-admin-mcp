@@ -191,11 +191,12 @@ function isAcceptableReferringDomain(value: unknown): value is string {
 }
 
 // Set for our own checks of the live site, so they can be filtered out in
-// PostHog. Memory only: it lasts until the page is reloaded.
+// PostHog. Memory only, so it covers one page load. The site's links are full
+// page loads: each page a check opens needs the parameter in its own URL.
 let testVisit = false;
 
-// Call with the query string of the first load, before any in-site navigation
-// drops it. Every utm_source present has to be the test value.
+// Call once per page load with its query string. Every utm_source present has to
+// be the test value.
 export function readTestVisit(search: string): void {
   const sources = new URLSearchParams(search).getAll("utm_source");
   testVisit = sources.length > 0 && sources.every((source) => source === TEST_UTM_SOURCE);

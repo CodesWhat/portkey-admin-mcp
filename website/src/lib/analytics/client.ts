@@ -27,8 +27,8 @@ export function initializeAnalytics(
   if (!isProductionHostname(window.location.hostname)) return;
   const options = createPostHogOptions(projectToken, proxyHost, uiHost);
   if (!options || !projectToken) return;
-  // Runs from instrumentation-client, so the address is still the one the
-  // visit started with.
+  // Runs from instrumentation-client, so the address is still the one this page
+  // was loaded with.
   readTestVisit(window.location.search);
   posthog.init(projectToken, options);
   initialized = true;

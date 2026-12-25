@@ -42,9 +42,10 @@ registerHooks({
 let loads = 0;
 const stubUrl = (load) => `data:text/javascript,${encodeURIComponent(`${POSTHOG_STUB}\n// ${load}`)}`;
 
-// One full page load of the production site, followed by every event the site
-// sends: a page view, then an in-site navigation that drops the query string,
-// then a page view, a CTA click, web vitals and posthog's own page leave.
+// One full page load of the production site and every event it can send: a page
+// view, a CTA click, web vitals and posthog's own page leave. It also blanks the
+// query string and sends a second page view, as a client-side route change would.
+// The site has none today: its links are full page loads, so each is a new visit().
 async function visit(search, { navigator = {}, hostname = "portkey.codeswhat.com", then } = {}) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "window");
   globalThis.sentEvents = [];
@@ -75,7 +76,7 @@ const EVERY_EVENT = ["$pageview", "$pageview", "cta activated", "$web_vitals", "
 const sources = (events) => events.map((event) => event.properties.utm_source);
 const unmarked = (events) => events.filter((event) => "utm_source" in event.properties).length === 0;
 
-test("a test visit marks every event, including after an in-site navigation", async () => {
+test("a marked page load marks every event it sends", async () => {
   for (const search of [
     "?utm_source=codeswhat-test",
     "?utm_medium=email&utm_source=codeswhat-test&gclid=click-id",
@@ -109,7 +110,7 @@ test("no other campaign value marks a visit", async () => {
   }
 });
 
-test("a full reload without the parameter starts unmarked", async () => {
+test("the next page load is unmarked unless its own URL has the parameter", async () => {
   assert.equal(sources(await visit("?utm_source=codeswhat-test"))[0], "codeswhat-test");
   const reloaded = await visit("");
   assert.equal(reloaded.length, EVERY_EVENT.length);
