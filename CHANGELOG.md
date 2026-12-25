@@ -11,6 +11,12 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-24
+
+This release fixes update tools that deleted settings you didn't mention, and create tools that ignored fields and still reported success. It covers configs, workspaces, guardrails, API keys, virtual keys, providers, integrations and prompts. If you changed any of these with 0.17.0 or earlier, check them, starting with config targets, workspace default guardrails, and spending and rate limits.
+
+Two things can look different after you upgrade. Some calls that used to drop a field now refuse it and say what to use instead. And some updates read the current record first, so the Portkey key needs read permission as well as update.
+
 ### Fixed
 
 - `update_config` kept only `provider` and `virtual_key` on each target you passed in `targets`. Portkey replaces the whole config on update, so `weight`, `custom_host`, `api_key`, `override_params` and every other field stored on those targets were deleted. `create_config` ignored the same fields. Both now send every target field as given, including nested targets and fields this server doesn't list. If you updated targets with 0.17.0 or earlier, check them against `list_config_versions`.
