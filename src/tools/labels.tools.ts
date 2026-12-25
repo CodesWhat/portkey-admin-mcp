@@ -21,7 +21,7 @@ const LABELS_TOOL_SCHEMAS = {
 			.regex(/^#[0-9A-Fa-f]{6}$/)
 			.optional()
 			.describe(
-				"Hex format, e.g. '#FF5733'. Optional — omit for default color.",
+				"Hex format, e.g. '#FF5733'. Optional. Omit for default color.",
 			),
 	},
 	listPromptLabels: {
