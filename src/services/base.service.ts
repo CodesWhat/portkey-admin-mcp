@@ -478,6 +478,7 @@ export class BaseService {
 					apiError.message = scrubSentCredentials(
 						apiError.message,
 						options.sentSecrets,
+						response.status,
 					);
 				}
 				Logger.error("HTTP request failed", {
@@ -516,8 +517,13 @@ export class BaseService {
 				// A parse error quotes the start of the body, and a body that
 				// echoes a key would leave part of it, which no scrub matches.
 				if (error instanceof SyntaxError) {
-					throw new Error(
-						`Portkey ${method} ${loggedPath} returned a response that is not valid JSON (HTTP ${response.status})`,
+					// The status goes on the error too, for a write whose text is
+					// withheld.
+					throw Object.assign(
+						new Error(
+							`Portkey ${method} ${loggedPath} returned a response that is not valid JSON (HTTP ${response.status})`,
+						),
+						{ status: response.status },
 					);
 				}
 				throw error;

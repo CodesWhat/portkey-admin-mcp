@@ -560,6 +560,7 @@ describe("config write failures", () => {
 			assert.equal(result.isError, true);
 			assert.ok(!result.text.includes("header-value-"), result.text);
 			assert.match(result.text, /withheld/);
+			assert.match(result.text, /HTTP 400/);
 		});
 	}
 });
@@ -1011,5 +1012,279 @@ describe("MCP integration URLs mask query credentials", () => {
 		);
 		assert.match(write.text, /Refusing/);
 		assert.equal(writes().length, 0);
+	});
+});
+
+/** Runs `run` and returns everything it wrote to stderr, where logs go. */
+async function capturingLogs(run: () => Promise<void>): Promise<string> {
+	const original = process.stderr.write;
+	let logged = "";
+	process.stderr.write = ((chunk: string | Uint8Array) => {
+		logged += String(chunk);
+		return true;
+	}) as typeof process.stderr.write;
+	try {
+		await run();
+	} finally {
+		process.stderr.write = original;
+	}
+	return logged;
+}
+
+describe("tails of a header that carries no credential", () => {
+	const AGENT = { "User-Agent": "acme-sync/1.0 provider" };
+	const ECHO = "Unknown providers: provider_id is not valid";
+
+	for (const [tool, base] of WRITES) {
+		it(`${tool} leaves a longer word that only holds the tail`, async () => {
+			writeFailure = ECHO;
+			const result = await callTool(tool, {
+				...base,
+				targets: [{ provider: "openai", custom_headers: AGENT }],
+			});
+
+			assert.equal(result.isError, true);
+			assert.ok(result.text.includes(ECHO), result.text);
+		});
+
+		it(`${tool} still removes the whole value and a tail that stands alone`, async () => {
+			writeFailure = `rejected ${AGENT["User-Agent"]} then (provider) alone`;
+			const result = await callTool(tool, {
+				...base,
+				targets: [{ provider: "openai", custom_headers: AGENT }],
+			});
+
+			assert.equal(result.isError, true);
+			assert.ok(!result.text.includes("acme-sync"), result.text);
+			assert.match(result.text, /then \(\[REDACTED\]\) alone/);
+		});
+	}
+
+	// A letters-only tail, the one kind an ordinary header matches as a word.
+	const WORD = "tailsecretzz";
+	const kept: Array<[label: string, sent: unknown]> = [
+		...[
+			"Authorization",
+			"x-api-key",
+			"Cookie",
+			"x-portkey-virtual-key",
+			"X-Amz-Signature",
+			"x-portkey-config",
+		].map((name): [string, unknown] => [
+			`the ${name} header`,
+			{ custom_headers: { [name]: `abc ${WORD}` } },
+		]),
+		[
+			"a value that names a credential",
+			{ custom_headers: { "x-note": `api_key: ${WORD}` } },
+		],
+		[
+			"a value with an auth scheme",
+			{ custom_headers: { "x-note": `Token abc ${WORD}` } },
+		],
+		[
+			"a header map under a credential key",
+			{ credentials: { headers: { "x-note": `abc ${WORD}` } } },
+		],
+		["a header list", { headers: [{ name: "x-note", value: `abc ${WORD}` }] }],
+		["a repeated header", { headers: { "x-note": [`abc ${WORD}`] } }],
+		[
+			"a value that is also an api_key",
+			{
+				custom_headers: { "x-note": `abc ${WORD}` },
+				api_key: `abc ${WORD}`,
+			},
+		],
+		[
+			"an api_key that is also a header value",
+			{
+				api_key: `abc ${WORD}`,
+				custom_headers: { "x-note": `abc ${WORD}` },
+			},
+		],
+	];
+	for (const [label, sent] of kept) {
+		it(`keeps removing a glued word for ${label}`, () => {
+			const out = scrubSentCredentials(`echo xx${WORD}yy`, sent);
+			assert.ok(!out.includes(WORD), out);
+		});
+	}
+
+	const notWords: Array<[label: string, tail: string]> = [
+		["digits", "abc123def456"],
+		["a hyphen", "tail-secret"],
+		["an underscore", "tail_secret"],
+		["mixed case", "tailSecretZz"],
+		["a symbol", "tailsecret!"],
+		["letters outside ASCII", "tailsécret"],
+		["16 letters", "abcdefghijklmnop"],
+		["a long run of letters", "qzjxkvwpmfhgtrnbdlsyc"],
+	];
+	for (const [label, tail] of notWords) {
+		it(`keeps removing a glued tail with ${label}`, () => {
+			const out = scrubSentCredentials(`echo xx${tail}yy`, {
+				custom_headers: { "x-note": `Key ${tail}` },
+			});
+			assert.equal(out, "echo xx[REDACTED]yy");
+		});
+	}
+
+	it("keeps removing every encoded spelling of a tail that isn't a word", () => {
+		const tail = 'a+b/c="d" e';
+		const spellings = [
+			encodeURIComponent(tail),
+			encodeURIComponent(tail).replace(/%[0-9A-F]{2}/g, (hex) =>
+				hex.toLowerCase(),
+			),
+			new URLSearchParams({ k: tail }).toString().slice(2),
+			JSON.stringify(tail).slice(1, -1),
+		];
+		for (const spelling of spellings) {
+			const out = scrubSentCredentials(`echo xx${spelling}yy`, {
+				custom_headers: { "x-note": `Key ${tail}` },
+			});
+			assert.equal(out, "echo xx[REDACTED]yy", spelling);
+		}
+	});
+
+	it("matches a word of up to 15 letters as a word, in three shapes", () => {
+		for (const word of [
+			"provider",
+			"Provider",
+			"PROVIDER",
+			"abcdefghijklmno",
+		]) {
+			const sent = { custom_headers: { "x-note": `agent ${word}` } };
+			const glued = `echo ${word}s and ${word}_id`;
+
+			assert.equal(scrubSentCredentials(glued, sent), glued);
+			assert.equal(
+				scrubSentCredentials(`echo ${word}.`, sent),
+				"echo [REDACTED].",
+			);
+		}
+	});
+
+	it("keeps a header tail out of the error and the log", async () => {
+		writeFailure = "rejected tail-secret-88.";
+		let text = "";
+		const logged = await capturingLogs(async () => {
+			const result = await callTool("update_config", {
+				slug: "production",
+				targets: [
+					{
+						provider: "openai",
+						custom_headers: { "x-note": "abc tail-secret-88" },
+					},
+				],
+			});
+			text = result.text;
+		});
+
+		assert.ok(!text.includes("tail-secret-88"), text);
+		assert.ok(!logged.includes("tail-secret-88"), logged);
+	});
+});
+
+describe("a credential in a URL nested in another URL's query", () => {
+	const NESTED =
+		"https://a.example/cb?next=https://user:s3cr3t-pw@b.example/x?api_key=s3cr3t-nested";
+	const MASKED =
+		"https://a.example/cb?next=https://[REDACTED]@b.example/x?api_key=[REDACTED]";
+
+	it("is removed from a failed write's error", async () => {
+		writeFailure = "rejected s3cr3t-nested for s3cr3t-pw";
+		const result = await callTool("update_config", {
+			slug: "production",
+			targets: [{ provider: "openai", proxy: NESTED }],
+		});
+
+		assert.equal(result.isError, true);
+		assert.ok(!result.text.includes("s3cr3t"), result.text);
+	});
+
+	it("is removed from a failed write's log", async () => {
+		writeFailure = "rejected s3cr3t-nested for s3cr3t-pw";
+		const logged = await capturingLogs(async () => {
+			await callTool("update_config", {
+				slug: "production",
+				targets: [{ provider: "openai", proxy: NESTED }],
+			});
+		});
+
+		assert.match(logged, /HTTP request failed|rejected/);
+		assert.ok(!logged.includes("s3cr3t"), logged);
+	});
+
+	it("is masked by get_config, and refused when written back", async () => {
+		storedConfig = {
+			targets: [{ provider: "openai", custom_host: NESTED, note: NESTED }],
+		};
+		const read = await callTool("get_config", { slug: "production" });
+
+		assert.ok(!read.text.includes("s3cr3t"), read.text);
+		assert.ok(read.text.includes(MASKED), read.text);
+		assert.throws(() => assertNoRedactedMarkers({ note: MASKED }), /Refusing/);
+	});
+});
+
+describe("a password beside userinfo that holds no secret", () => {
+	it("stays out of a failed write's error and log", async () => {
+		writeFailure = "rejected s3cr3t-ssh-pw for ssh://git:s3cr3t-ssh-pw@host";
+		let text = "";
+		const logged = await capturingLogs(async () => {
+			const result = await callTool("update_config", {
+				slug: "production",
+				targets: [
+					{
+						provider: "openai",
+						repo: "ssh://git:s3cr3t-ssh-pw@host",
+						docs: "https://a.com,ops@a.com",
+					},
+				],
+			});
+			text = result.text;
+		});
+
+		assert.match(text, /rejected/);
+		assert.ok(!text.includes("s3cr3t"), text);
+		assert.ok(!logged.includes("s3cr3t"), logged);
+	});
+});
+
+describe("withheld error text keeps the HTTP status", () => {
+	const headers = Object.fromEntries(
+		Array.from({ length: 5000 }, (_, index) => [
+			`h${index}`,
+			`header-value-${index}`,
+		]),
+	);
+	const args = {
+		slug: "production",
+		targets: [{ provider: "openai", custom_headers: headers }],
+	};
+
+	it("names it for a response that is not valid JSON", async () => {
+		globalThis.fetch = (async () =>
+			new Response("header-value-1 was not accepted", {
+				status: 200,
+			})) as typeof globalThis.fetch;
+		const result = await callTool("create_config", {
+			name: "New",
+			targets: args.targets,
+		});
+
+		assert.equal(result.isError, true);
+		assert.match(result.text, /withheld[^"]*\(HTTP 200\)/);
+		assert.ok(!result.text.includes("header-value-"), result.text);
+	});
+
+	it("leaves it out when there was no response", () => {
+		const out = scrubSentCredentials("socket hang up", {
+			custom_headers: headers,
+		});
+
+		assert.match(out, /withheld/);
+		assert.ok(!out.includes("HTTP"), out);
 	});
 });

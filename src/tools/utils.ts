@@ -20,7 +20,8 @@ export async function scrubWriteErrors<T>(
 		return await write();
 	} catch (error) {
 		const raw = error instanceof Error ? error.message : String(error);
-		const scrubbed = scrubSentCredentials(raw, body);
+		const status = (error as { status?: number } | undefined)?.status;
+		const scrubbed = scrubSentCredentials(raw, body, status);
 		if (scrubbed === raw) throw error;
 		// A new error, since the old one's stack, response and cause hold the text.
 		if (error instanceof FetchError) {

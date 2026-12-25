@@ -11,6 +11,7 @@ import {
 	redactCredentialHeaders,
 	redactCredentials,
 	redactLogHeaders,
+	redactUrlUserinfo,
 } from "../src/lib/credential-redaction.js";
 import { redactErrorText } from "../src/lib/error-text-redaction.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
@@ -772,6 +773,127 @@ describe("MT43 resolveRedactValues", () => {
 		} finally {
 			if (previous === undefined) delete process.env.PORTKEY_API_KEY;
 			else process.env.PORTKEY_API_KEY = previous;
+		}
+	});
+});
+
+describe("a credential in a URL nested in another URL's query", () => {
+	const cases: Array<[label: string, sent: string, shown: string]> = [
+		[
+			"an unencoded nested URL",
+			"https://a.com/cb?next=https://user:pw@b.com/x?api_key=k",
+			`https://a.com/cb?next=https://${MASK}@b.com/x?api_key=${MASK}`,
+		],
+		[
+			"two levels down",
+			"https://a.com/?a=https://b.com/?b=https://c.com/?sig=s3cr3t&n=1",
+			`https://a.com/?a=https://b.com/?b=https://c.com/?sig=${MASK}&n=1`,
+		],
+		[
+			"after a fragment",
+			"https://a.com/#next=https://b.com/x?code=s3cr3t#top",
+			`https://a.com/#next=https://b.com/x?code=${MASK}#top`,
+		],
+		[
+			"a credential that holds a question mark",
+			"https://a.com/?api_key=s3?cr=3t&next=https://b.com/?n=1",
+			`https://a.com/?api_key=${MASK}&next=https://b.com/?n=1`,
+		],
+	];
+	for (const [label, sent, shown] of cases) {
+		it(`masks ${label}`, () => {
+			assert.deepEqual(redactCredentials({ note: sent, url: sent }), {
+				note: shown,
+				url: shown,
+			});
+			assert.equal(redactUrlUserinfo(sent), shown);
+		});
+	}
+
+	it("leaves a nested URL with nothing secret as it was", () => {
+		const url = "https://a.com/cb?next=https://b.com/x?page=2&q=what?";
+		assert.deepEqual(redactCredentials({ url }), { url });
+	});
+
+	it("walks a long run of nested parameters in linear time", () => {
+		for (const url of [
+			`https://a.com/?${"a=?".repeat(40_000)}`,
+			`https://a.com/${"?".repeat(120_000)}`,
+			`https://a.com/?key=${";a".repeat(60_000)}`,
+		]) {
+			const started = performance.now();
+			redactCredentials({ url, note: url });
+			assert.ok(performance.now() - started < 1000);
+		}
+	});
+});
+
+describe("userinfo that holds no secret", () => {
+	const readable = [
+		"https://a.com,ops@a.com",
+		"https://docs.a.com,ops@a.com",
+		"[https://a.com](mailto:ops@a.com)",
+		"[site](https://a.com)[mail](mailto:ops.team2@a.com)",
+		"ssh://git@host",
+		"clone ssh://git@github.com/org/repo.git now",
+	];
+	for (const value of readable) {
+		it(`reads back ${value} unchanged`, () => {
+			const record = { note: value, url: value };
+			assert.deepEqual(redactCredentials(record), record);
+			assert.equal(redactUrlUserinfo(value), value);
+		});
+	}
+
+	const secret = [
+		"ssh://git:s3cr3t@host",
+		"ssh://s3cr3t@host",
+		"https://git@host",
+		"https://s3cr3t@host",
+		"https://a.com:s3cr3t,ops@a.com",
+		"https://a.com,s3cr3t@a.com",
+		"https://a.com,ops@b.org",
+		"https://s3cr3t,ops@a.com",
+		"https://u:s3cr3t](mailto:ops@a.com",
+		"https://s3cr3t](mailto:ops@a.com",
+		"https://a.com,ops@a.com@host",
+	];
+	for (const value of secret) {
+		it(`still masks ${value}`, () => {
+			const out = redactCredentials({ note: value, url: value });
+			assert.ok(out && JSON.stringify(out).includes(`${MASK}@`));
+			assert.ok(!JSON.stringify(out).includes("s3cr3t"), JSON.stringify(out));
+		});
+	}
+
+	it("still masks a real URL written after one that holds no secret", () => {
+		assert.deepEqual(
+			redactCredentials({ note: "ssh://git@h,https://u:s3cr3t@h2" }),
+			{ note: `ssh://git@h,https://${MASK}@h2` },
+		);
+	});
+
+	it("still masks ssh://git:pw@host in error text and a header log", () => {
+		const url = "ssh://git:s3cr3t@host";
+		assert.ok(!redactErrorText(`failed ${url}`).includes("s3cr3t"));
+		assert.ok(
+			!JSON.stringify(redactLogHeaders({ request: { url } })).includes(
+				"s3cr3t",
+			),
+		);
+	});
+
+	it("checks long userinfo in linear time", () => {
+		for (const value of [
+			`https://${"a.".repeat(60_000)},ops@a.com`,
+			`https://a.com,${"a.".repeat(60_000)}1@a.com`,
+			`https://a.com](mailto:${"a".repeat(120_000)}!@a.com`,
+			`ssh://git@${"http:".repeat(30_000)}`,
+			`${"https:".repeat(30_000)}a.com,ops@a.com`,
+		]) {
+			const started = performance.now();
+			redactCredentials({ note: value });
+			assert.ok(performance.now() - started < 1000);
 		}
 	});
 });
