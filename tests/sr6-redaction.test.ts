@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
+	assertNoRedactedMarkers,
 	redactAuditRequestBody,
+	redactAuditRequestHeaders,
 	redactCredentialHeaders,
 	redactCredentials,
 	redactLogHeaders,
@@ -895,5 +897,257 @@ describe("userinfo that holds no secret", () => {
 			redactCredentials({ note: value });
 			assert.ok(performance.now() - started < 1000);
 		}
+	});
+});
+
+describe("credentials inside a value the error text scrubber skips", () => {
+	const masked: Array<[sent: string, shown: string]> = [
+		["see https://a.com/x?api_key=kkkk", `see https://a.com/x?api_key=${MASK}`],
+		["detail: token=abc123", `detail: token=${MASK}`],
+		['message="bad api_key=kkkk"', `message="bad api_key=${MASK}"`],
+		["note: 'password: hunter2' end", `note: 'password: ${MASK}' end`],
+		[
+			"url=https://a.com/?token=t111&page=2&api_key=k222",
+			`url=https://a.com/?token=${MASK}&page=2&api_key=${MASK}`,
+		],
+		[
+			"see https://a.com/?page=2#access_token=a333",
+			`see https://a.com/?page=2#access_token=${MASK}`,
+		],
+		[
+			"detail: api_key=https://u:p4ss@h.example/x",
+			`detail: api_key=${MASK}@h.example/x`,
+		],
+		[
+			"see https://a.com/p;api_key=kkkk;page=2",
+			`see https://a.com/p;api_key=${MASK};page=2`,
+		],
+		[
+			"see https://a.com/?api_key=ab;cd&n=1",
+			`see https://a.com/?api_key=${MASK}&n=1`,
+		],
+		["got api_key=ab&x=1?sig=ab;cd", `got api_key=${MASK}&x=1?sig=${MASK}`],
+		[
+			'{"url":"https://a.com/?page=1&api_key=kkkk"}',
+			`{"url":"https://a.com/?page=1&api_key=${MASK}"}`,
+		],
+		[
+			"at 'https://a.com/?code=c0de' now",
+			`at 'https://a.com/?code=${MASK}' now`,
+		],
+		[
+			"at <https://a.com/?X-Amz-Signature=5555>",
+			`at <https://a.com/?X-Amz-Signature=${MASK}>`,
+		],
+		[
+			'see https://a.com/?api%5Fkey=kkkk and detail: client_secret="s3 cr3t"',
+			`see https://a.com/?api%5Fkey=${MASK} and detail: client_secret="${MASK}"`,
+		],
+		["note: x-api-key=Basic dXNlcjpw next", `note: x-api-key=${MASK} next`],
+		[
+			"note: authorization=Bearer abcdefgh1234",
+			`note: authorization=Bearer ${MASK}`,
+		],
+		[
+			"next=https%3A%2F%2Fb.com%3Fapi_key%3Dk",
+			`next=https%3A%2F%2Fb.com%3Fapi_key%3D${MASK}`,
+		],
+		[
+			"see https://a.com/?next=https%3a%2f%2fb.com%3fpage%3d2%26sig%3ds111%26n%3d1&m=2",
+			`see https://a.com/?next=https%3a%2f%2fb.com%3fpage%3d2%26sig%3d${MASK}%26n%3d1&m=2`,
+		],
+		[
+			"go https%3A%2F%2Fuser%3Ap4ss%40b.com%2Fx",
+			`go https%3A%2F%2F${MASK}%40b.com%2Fx`,
+		],
+	];
+	for (const [sent, shown] of masked) {
+		it(`masks ${sent}`, () => {
+			assert.equal(redactErrorText(sent), shown);
+		});
+	}
+
+	const harmless = [
+		"see https://a.com/x?page=2&model=x",
+		"detail: https://a.com/?max_tokens=100&token_count=3#top",
+		"connect to https://secrets.internal:8200/v1/x failed",
+		"connect to https://u.turnkey:443?page=2 failed",
+		"url=https://a.com/?next=https%3A%2F%2Fb.com%3Fpage%3D2%26model%3Dx",
+		"message: \"custom headers=abc rejected, password=''\"",
+		"status: 429, retry_after: 3; idempotency_key_check: ok",
+	];
+	for (const value of harmless) {
+		it(`leaves ${value} unchanged`, () => {
+			assert.equal(redactErrorText(value), value);
+		});
+	}
+
+	it("keeps the punctuation after a value it had already masked", () => {
+		assert.equal(
+			redactErrorText("got ?api_key=abc123), then api_key=abc123."),
+			`got ?api_key=${MASK}), then api_key=${MASK}`,
+		);
+		assert.equal(
+			redactErrorText("got (api_key=abc123) and ?sig=abc123, retry"),
+			`got (api_key=${MASK}) and ?sig=${MASK} retry`,
+		);
+	});
+
+	it("masks it in a failed read's error and log line", async () => {
+		process.env.PORTKEY_API_KEY = "test-key-sr6";
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ error: { message: "see https://a.com/x?api_key=kkkk-made-up" } },
+				{ status: 422 },
+			)) as typeof globalThis.fetch;
+		let logged = "";
+		mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
+			logged += String(chunk);
+			return true;
+		});
+		const { server } = createMcpServer({ toolDomains: ["logging"] });
+		const client = new Client({ name: "sr6", version: "1.0.0" });
+		const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+		await server.connect(serverSide);
+		await client.connect(clientSide);
+		const result = JSON.stringify(
+			await client.callTool({
+				name: "get_log",
+				arguments: { log_id: "log-1" },
+			}),
+		);
+		await Promise.allSettled([client.close(), server.close()]);
+		mock.restoreAll();
+
+		for (const text of [result, logged]) {
+			assert.ok(text.includes(`api_key=${MASK}`), text);
+			assert.ok(!text.includes("kkkk-made-up"), text);
+		}
+	});
+
+	it("scans hostile error text in linear time", () => {
+		const hostile = [
+			"a=".repeat(100_000),
+			"a:".repeat(100_000),
+			'a="'.repeat(70_000),
+			'password="'.repeat(20_000),
+			`password="${"\\\\".repeat(100_000)}`,
+			`password="${'\\"'.repeat(100_000)}`,
+			`password:Bearer${" ".repeat(200_000)}`,
+			`a${" ".repeat(200_000)}`,
+			`a:${" ".repeat(200_000)}`,
+			"secrets:".repeat(25_000),
+			"//key:1".repeat(30_000),
+			"?key=".repeat(40_000),
+			"?a=".repeat(70_000),
+			`?key=${";a".repeat(100_000)}`,
+			`?${"a".repeat(200_000)}=1`,
+			"?%=".repeat(70_000),
+			"%3F%=%3D".repeat(25_000),
+			"%3F".repeat(70_000),
+			"%3Fkey%3D".repeat(22_000),
+			`%3Fkey%3D${";a".repeat(100_000)}`,
+			`%3Fkey%3D${"%".repeat(200_000)}`,
+			"%3A%2F%2F".repeat(22_000),
+			`%3A%2F%2F${"a".repeat(200_000)}`,
+			`api_key=${"[REDACTED]".repeat(20_000)}`,
+			"api_key=[REDACTED] ".repeat(10_000),
+		];
+		for (const value of hostile) {
+			const started = performance.now();
+			redactErrorText(value);
+			redactCredentials({ url: value, note: `https://h/${value}` });
+			const elapsed = performance.now() - started;
+			assert.ok(elapsed < 2000, `${value.slice(0, 40)}: ${elapsed} ms`);
+		}
+	});
+});
+
+describe("query credentials in a log read", () => {
+	it("masks them in URL fields and URL headers, and leaves bodies alone", async () => {
+		upstream = {
+			request: {
+				url: "https://u:p4ss@h.example/v1?api_key=kkkk&page=2&model=x",
+				headers: { referer: "https://h.example/a?sig=ssss&page=2" },
+				portkeyHeaders: JSON.stringify({
+					"x-forwarded-to": ["https://h.example/?token=tttt"],
+				}),
+				body: { note: "https://h.example/?api_key=in-body" },
+			},
+			request_url: "/v1/x?key=kkkk&page=2",
+			endpoint:
+				"https://h.example/?next=https%3A%2F%2Fb.example%3Fapi_key%3Deeee",
+			redirect_uri: "https://h.example/cb?page=2&q=a;b",
+		};
+		const getLog = tool("get_log", (server) =>
+			registerLoggingTools(server, {
+				logging: new LoggingService("test-key-sr6", BASE_URL),
+			} as never),
+		);
+		const out = JSON.parse(
+			await getLog({ log_id: "log-1", include_bodies: true }),
+		);
+
+		assert.deepEqual(out, {
+			request: {
+				url: `https://${MASK}@h.example/v1?api_key=${MASK}&page=2&model=x`,
+				headers: { referer: `https://h.example/a?sig=${MASK}&page=2` },
+				portkeyHeaders: JSON.stringify({
+					"x-forwarded-to": [`https://h.example/?token=${MASK}`],
+				}),
+				body: { note: "https://h.example/?api_key=in-body" },
+			},
+			request_url: `/v1/x?key=${MASK}&page=2`,
+			endpoint: `https://h.example/?next=https%3A%2F%2Fb.example%3Fapi_key%3D${MASK}`,
+			redirect_uri: "https://h.example/cb?page=2&q=a;b",
+		});
+	});
+
+	it("masks them in an audit record's header values", () => {
+		assert.equal(
+			redactAuditRequestHeaders(
+				JSON.stringify({ referer: "https://h.example/?sig=ssss&page=2" }),
+			),
+			JSON.stringify({ referer: `https://h.example/?sig=${MASK}&page=2` }),
+		);
+	});
+});
+
+describe("percent-encoded nested URLs on reads", () => {
+	const nested = "next=https%3A%2F%2Fb.com%3Fapi_key%3Dkkkk%26page%3D2";
+	const shown = `next=https%3A%2F%2Fb.com%3Fapi_key%3D${MASK}%26page%3D2`;
+
+	it("masks the credential in URL fields and in text with a URL", () => {
+		const out = redactCredentials({
+			url: `/cb?${nested}`,
+			note: `go to https://a.com/cb?${nested} now`,
+			bare: "https%3A%2F%2Fu%3Ap4ss%40b.com",
+			custom_host: "h.example/?to=https%3A%2F%2Fb.com%3Fsig%3Dssss",
+		});
+
+		assert.deepEqual(out, {
+			url: `/cb?${shown}`,
+			note: `go to https://a.com/cb?${shown} now`,
+			bare: `https%3A%2F%2F${MASK}%40b.com`,
+			custom_host: `h.example/?to=https%3A%2F%2Fb.com%3Fsig%3D${MASK}`,
+		});
+		assert.equal(redactUrlUserinfo(`/cb?${nested}`), `/cb?${shown}`);
+	});
+
+	it("refuses a write that carries the masked form back", () => {
+		for (const value of [
+			{ url: `/cb?${shown}` },
+			{ note: `https%3A%2F%2F${MASK}%40b.com` },
+		]) {
+			assert.throws(() => assertNoRedactedMarkers(value), /Refusing/);
+		}
+	});
+
+	it("leaves a harmless encoded URL unchanged", () => {
+		const value = {
+			url: "/cb?next=https%3A%2F%2Fb.com%3Fpage%3D2%26model%3Dx",
+			note: "https://a.com/?u=https%3A%2F%2Fb.com%2Fa%40b",
+		};
+		assert.deepEqual(redactCredentials(value), value);
 	});
 });

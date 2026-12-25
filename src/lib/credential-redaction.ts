@@ -213,19 +213,24 @@ const MARKER_AS_QUERY_VALUE =
 // A URL field is one URL from end to end, so a name in it can hold a space.
 const MARKER_AS_URL_FIELD_VALUE =
 	/[?&#;][^?&#;=]*=(?:\[REDACTED\]|%5[Bb]REDACTED%5[Dd])/;
+// The mask inside a percent-encoded nested URL: a query value or its userinfo.
+const MARKER_IN_ENCODED_URL =
+	/(?:%3D|%3A%2F%2F)(?:\[REDACTED\]|%5BREDACTED%5D)/i;
 
 /**
  * True when a string carries the mask a read put there: the whole value is the
  * marker, the marker sits before an `@` (masked URL userinfo), it is the value
- * of a query parameter, or it sits in the same whitespace-free run as `://` (a
- * URL whose path held a key). All but the first also match the percent-encoded
- * marker. `key` is the member the string sits under.
+ * of a query parameter, it sits in a percent-encoded URL, or it sits in the same
+ * whitespace-free run as `://` (a URL whose path held a key). All but the first
+ * also match the percent-encoded marker. `key` is the member the string sits
+ * under.
  */
 function carriesRedactionMarker(value: string, key: string): boolean {
 	// Every spelling of the marker holds this word, so other strings cost one scan.
 	if (!value.includes("REDACTED")) return false;
 	if (value === REDACTED || MARKER_BEFORE_AT.test(value)) return true;
 	if (MARKER_AS_QUERY_VALUE.test(value)) return true;
+	if (MARKER_IN_ENCODED_URL.test(value)) return true;
 	if (
 		holdsWholeUrl(normalizeKey(key)) &&
 		MARKER_AS_URL_FIELD_VALUE.test(value)
@@ -513,14 +518,34 @@ interface QueryPatterns {
 	readonly name: RegExp;
 	readonly value: RegExp;
 }
-const EMBEDDED_QUERY_PARAM: QueryPatterns = {
+//
+// A URL nested percent-encoded in another is read one level deep, with `%3D` for
+// its `=`. Its values end at `%26` or `%23` too.
+interface UrlPatterns extends QueryPatterns {
+	readonly encoded: QueryPatterns;
+}
+const EMBEDDED_QUERY_PARAM: UrlPatterns = {
 	name: /[?&#;]([^?&#;=\s"'<>]*)=/g,
 	value: /[^&#;\s"'<>]*(?:;(?![^?&#;=\s"'<>]+=)[^&#;\s"'<>]*)*/y,
+	encoded: {
+		name: /(?:[?&#;]|%(?:3F|26|23|3B))((?:(?!%(?:3F|26|23|3B|3D))[^?&#;=\s"'<>])*)%3D/gi,
+		value: /(?:(?!%(?:26|23))[^&#;\s"'<>]|;(?![^?&#;=\s"'<>]+=))*/y,
+	},
 };
-const URL_FIELD_QUERY_PARAM: QueryPatterns = {
+const URL_FIELD_QUERY_PARAM: UrlPatterns = {
 	name: /[?&#;]([^?&#;=]*)=/g,
 	value: /[^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*/y,
+	encoded: {
+		name: /(?:[?&#;]|%(?:3F|26|23|3B))((?:(?!%(?:3F|26|23|3B|3D))[^?&#;=])*)%3D/gi,
+		value: /(?:(?!%(?:26|23))[^&#;]|;(?![^?&#;=]+=))*/y,
+	},
 };
+// The userinfo of a percent-encoded nested URL. An encoder that writes `://`
+// this way writes `=` as `%3D`, so a written `=` isn't part of it.
+const ENCODED_USERINFO =
+	/(?<=%3A%2F%2F)(?:(?!%(?:2F|3F|23|40))[^/?#&=@\s"'<>])+(?=%40|@)/gi;
+// A string that holds a URL, written out or percent-encoded.
+const URL_MENTION = /:\/\/|%3A%2F%2F/i;
 
 /** Percent-decoded text, or the text as it was when it isn't valid encoding. */
 export function decodePercent(text: string): string {
@@ -566,15 +591,54 @@ function credentialQueryValues(
 	return found;
 }
 
-/** Masks the value of each credential query parameter and nothing else. */
-function maskQueryCredentials(value: string, param: QueryPatterns): string {
+export type Span = [start: number, end: number];
+
+/** `value` with each span replaced by the marker. Spans that overlap get one. */
+export function maskSpans(value: string, spans: Span[]): string {
+	if (spans.length === 0) return value;
+	spans.sort((a, b) => a[0] - b[0]);
 	let out = "";
 	let copied = 0;
-	for (const [start, secret] of credentialQueryValues(value, param)) {
-		out += `${value.slice(copied, start)}${REDACTED}`;
-		copied = start + secret.length;
+	for (const [start, end] of spans) {
+		if (start >= copied) out += `${value.slice(copied, start)}${REDACTED}`;
+		copied = Math.max(copied, end);
 	}
-	return copied === 0 ? value : out + value.slice(copied);
+	return out + value.slice(copied);
+}
+
+/**
+ * Where the credentials of a URL's query sit, and those of a percent-encoded
+ * URL nested in it, userinfo included. Spans can overlap. Without `param` the
+ * string is read as free text.
+ */
+export function urlCredentialSpans(
+	value: string,
+	param: UrlPatterns = EMBEDDED_QUERY_PARAM,
+): Span[] {
+	const spans = [
+		...credentialQueryValues(value, param),
+		...credentialQueryValues(value, param.encoded),
+	].map(([start, secret]): Span => [start, start + secret.length]);
+	for (const match of value.matchAll(ENCODED_USERINFO)) {
+		spans.push([match.index, match.index + match[0].length]);
+	}
+	return spans;
+}
+
+/** Masks each credential `urlCredentialSpans` finds and nothing else. */
+function maskQueryCredentials(value: string, param: UrlPatterns): string {
+	return maskSpans(value, urlCredentialSpans(value, param));
+}
+
+/**
+ * The userinfo and query credentials of any URL in a string that isn't a URL
+ * field, such as a header value.
+ */
+function maskEmbeddedUrls(value: string): string {
+	const masked = maskUrlUserinfo(value);
+	return URL_MENTION.test(value)
+		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM)
+		: masked;
 }
 
 /**
@@ -600,6 +664,23 @@ export function urlSecrets(value: string, key: string): string[] {
 		for (const [, secret] of credentialQueryValues(value, param)) {
 			found.push(secret);
 		}
+	}
+	return found;
+}
+
+/**
+ * `urlSecrets` for a percent-encoded URL nested in a string: its usernames,
+ * passwords and credential query values, as written.
+ */
+export function encodedUrlSecrets(value: string, key: string): string[] {
+	const isUrlField = holdsWholeUrl(normalizeKey(key));
+	if (!isUrlField && !URL_MENTION.test(value)) return [];
+	const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
+	const found = credentialQueryValues(value, param.encoded).map(
+		([, secret]) => secret,
+	);
+	for (const [userinfo] of value.matchAll(ENCODED_USERINFO)) {
+		found.push(...userinfo.split(/%3A|:/i));
 	}
 	return found;
 }
@@ -662,7 +743,7 @@ function isUrlFieldNormalized(normalized: string): boolean {
  * walking to `MAX_REDACTION_DEPTH` and replacing anything deeper by the marker.
  */
 function maskHeaderObject(value: unknown, depth = 0): unknown {
-	if (typeof value === "string") return maskUrlUserinfo(value);
+	if (typeof value === "string") return maskEmbeddedUrls(value);
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 		return value.map((item) => maskHeaderObject(item, depth + 1));
@@ -884,7 +965,7 @@ function redactHeaderValue(
 	if (isPortkeyConfigHeaderName(name)) {
 		return redactPortkeyConfigValue(value, depth);
 	}
-	if (typeof value === "string") return maskUrlUserinfo(value);
+	if (typeof value === "string") return maskEmbeddedUrls(value);
 	if (Array.isArray(value)) {
 		// A repeated header arrives as an array of values. An item that isn't a
 		// string goes through the same depth-capped walk as an object value.
@@ -1006,7 +1087,8 @@ function isLogHeaderMapKey(key: string): boolean {
  * comes back as `[REDACTED]` whole. Every `body` is left alone, whatever it
  * holds. The walk stops at `MAX_REDACTION_DEPTH`, and an object or array down
  * there is replaced by `[REDACTED]`. A string under a URL-named key (`url`,
- * `request_url`, `endpoint`) loses the `user:pass@` of any URL in it.
+ * `request_url`, `endpoint`) loses the `user:pass@` of any URL in it and the
+ * value of each credential query parameter, as does a URL in a header value.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	return redactLogNode(log, 0);
@@ -1031,7 +1113,7 @@ function redactLogNode(node: unknown, depth: number): unknown {
 				}
 			}
 			if (typeof value === "string" && isUrlFieldKey(key)) {
-				return [key, maskUrlUserinfo(value)];
+				return [key, redactUrlUserinfo(value)];
 			}
 			return [key, redactLogNode(value, depth + 1)];
 		}),
@@ -1375,9 +1457,7 @@ export function definitionSecrets({
 
 function redactCredentialsAt(value: unknown, depth: number): unknown {
 	if (typeof value === "string") {
-		return value.includes("://")
-			? maskQueryCredentials(maskUrlUserinfo(value), EMBEDDED_QUERY_PARAM)
-			: value;
+		return URL_MENTION.test(value) ? maskEmbeddedUrls(value) : value;
 	}
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
