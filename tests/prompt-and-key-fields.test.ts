@@ -843,7 +843,7 @@ const COMPLETE_AWS: Array<[string, Json, Json]> = [
 			aws_access_key_id: "id",
 			aws_secret_access_key: "s",
 		},
-		{ awsAuthType: " ", awsAccessKeyId: "id", awsSecretAccessKey: "s" },
+		{ awsAuthType: "", awsAccessKeyId: "id", awsSecretAccessKey: "s" },
 	],
 	[
 		"a mapping behind a blank inline secret",
@@ -2244,8 +2244,10 @@ describe("a failed promote_prompt keeps the source's credentials out", () => {
 				model: "m",
 				tools: [{ type: "mcp", authorization: LOGGED }],
 				functions: [{ name: "f", headers: { "x-team": `${LOGGED}-fn` } }],
+				parameters: { api_key: "made-up-stored-param" },
+				template_metadata: { password: "made-up-stored-meta" },
 			});
-			writeFailure = `upstream rejected ${LOGGED} and ${LOGGED}-fn here`;
+			writeFailure = `upstream rejected ${LOGGED} and ${LOGGED}-fn here, made-up-stored-param, made-up-stored-meta`;
 			let text = "";
 
 			const logged = await capturingLogs(async () => {
@@ -2267,6 +2269,8 @@ describe("a failed promote_prompt keeps the source's credentials out", () => {
 			assert.match(text, /upstream rejected/);
 			assert.ok(!logged.includes(LOGGED), logged);
 			assert.ok(!text.includes(LOGGED), text);
+			assert.ok(!logged.includes("made-up-stored"), logged);
+			assert.ok(!text.includes("made-up-stored"), text);
 		});
 	}
 });

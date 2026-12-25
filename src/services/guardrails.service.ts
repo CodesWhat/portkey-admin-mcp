@@ -243,7 +243,7 @@ export class GuardrailsService extends BaseService {
 	async createGuardrail(
 		data: CreateGuardrailRequest,
 	): Promise<GuardrailMutationResponse> {
-		return this.post<GuardrailMutationResponse>("/guardrails", data);
+		return this.post<GuardrailMutationResponse>("/guardrails", data, data);
 	}
 
 	/**
@@ -255,6 +255,8 @@ export class GuardrailsService extends BaseService {
 	): Promise<GuardrailMutationResponse> {
 		return this.put<GuardrailMutationResponse>(
 			`/guardrails/${this.encodePathSegment(guardrailId)}`,
+			data,
+			undefined,
 			data,
 		);
 	}

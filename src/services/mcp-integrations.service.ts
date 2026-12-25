@@ -154,6 +154,17 @@ export interface McpIntegrationMetadata {
 	object: "metadata";
 }
 
+/**
+ * What an MCP integration write must keep out of errors and logs.
+ * secret_mappings only names references, and its name would mask them.
+ */
+export function mcpIntegrationSecrets(
+	data: CreateMcpIntegrationRequest | UpdateMcpIntegrationRequest,
+): unknown {
+	const { secret_mappings: _references, ...sent } = data;
+	return sent;
+}
+
 // ===== Service =====
 
 export class McpIntegrationsService extends BaseService {
@@ -175,7 +186,11 @@ export class McpIntegrationsService extends BaseService {
 	async createMcpIntegration(
 		data: CreateMcpIntegrationRequest,
 	): Promise<CreateMcpIntegrationResponse> {
-		return this.post<CreateMcpIntegrationResponse>("/mcp-integrations", data);
+		return this.post<CreateMcpIntegrationResponse>(
+			"/mcp-integrations",
+			data,
+			mcpIntegrationSecrets(data),
+		);
 	}
 
 	async getMcpIntegration(id: string): Promise<McpIntegration> {
@@ -188,7 +203,12 @@ export class McpIntegrationsService extends BaseService {
 		id: string,
 		data: UpdateMcpIntegrationRequest,
 	): Promise<{ success: boolean }> {
-		await this.put(`/mcp-integrations/${this.encodePathSegment(id)}`, data);
+		await this.put(
+			`/mcp-integrations/${this.encodePathSegment(id)}`,
+			data,
+			undefined,
+			mcpIntegrationSecrets(data),
+		);
 		return { success: true };
 	}
 

@@ -37,6 +37,54 @@ const PROMOTE_INCOMPLETE_SOURCE_MESSAGE =
 /** Pages (100 prompts each) the exact-name lookup reads before it gives up. */
 const MAX_PROMPT_LOOKUP_PAGES = 50;
 
+/**
+ * What a prompt write must keep out of errors and logs: credentials in its
+ * definitions, parameters and template_metadata.
+ */
+export function promptSecrets({
+	tools,
+	functions,
+	parameters,
+	template_metadata,
+}: {
+	tools?: unknown[];
+	functions?: unknown[];
+	parameters?: unknown;
+	template_metadata?: unknown;
+}): unknown {
+	return {
+		definitions: definitionSecrets({ tools, functions }),
+		parameters,
+		template_metadata,
+	};
+}
+
+/**
+ * What a render or completion must keep out of errors and logs: credentials in
+ * variables and hyperparameters. response_format is a schema, so a property
+ * named like a credential isn't one.
+ */
+export function completionSecrets({
+	variables,
+	hyperparameters,
+}: Pick<PromptCompletionRequest, "variables" | "hyperparameters">): unknown {
+	const {
+		tools,
+		functions,
+		response_format: _schema,
+		...settings
+	} = (hyperparameters ?? {}) as Record<string, unknown>;
+	const list = (value: unknown) => (Array.isArray(value) ? value : undefined);
+	return {
+		variables,
+		settings,
+		definitions: definitionSecrets({
+			tools: list(tools),
+			functions: list(functions),
+		}),
+	};
+}
+
 export class PromptsService extends BaseService {
 	async createPrompt(
 		data: CreatePromptRequest,
@@ -237,6 +285,7 @@ export class PromptsService extends BaseService {
 				...data.hyperparameters,
 				variables: data.variables,
 			},
+			completionSecrets(data),
 		);
 	}
 
@@ -264,6 +313,7 @@ export class PromptsService extends BaseService {
 				metadata: data.metadata,
 				stream: false,
 			},
+			completionSecrets(data),
 		);
 	}
 
@@ -442,7 +492,7 @@ export class PromptsService extends BaseService {
 		}
 
 		// Both writes copy the source's definitions, stored credentials included.
-		const sentSecrets = definitionSecrets(sourceVersion);
+		const sentSecrets = promptSecrets(sourceVersion);
 
 		const targetName =
 			data.target_name ||

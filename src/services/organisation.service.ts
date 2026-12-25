@@ -6,6 +6,7 @@ import {
 	DataPlaneEnforcementsSchema,
 	DataPlaneSecuritySettingsSchema,
 	EncryptionSettingsSchema,
+	JWK_PRIVATE_MEMBERS,
 	JwtAuthSettingsSchema,
 	ListAuthDomainsResponseSchema,
 	type ListScimGroupMappingsRequestSchema,
@@ -39,6 +40,23 @@ const SETTINGS_PATH = "/admin/organisation/settings";
 const ENFORCEMENTS_PATH = "/admin/organisation/enforcements";
 const SECURITY_PATH = "/admin/organisation/security-settings";
 const AUTH_PATH = "/admin/organisation/auth-settings";
+
+/**
+ * What an auth settings write must keep out of errors. The private members of
+ * the SSO client key set are listed under `secret` because their names don't
+ * say they are one.
+ */
+export function organisationAuthSecrets(
+	data: z.infer<typeof UpdateOrganisationAuthSettingsRequestSchema>,
+): unknown {
+	const keys = (data.sso_settings ?? data.oidc_settings)?.jwks?.keys;
+	const secret = (Array.isArray(keys) ? keys : []).flatMap((key) =>
+		JWK_PRIVATE_MEMBERS.map(
+			(member) => (key as Record<string, unknown> | null)?.[member],
+		),
+	);
+	return { sent: data, secret };
+}
 
 export class OrganisationService extends BaseService {
 	async getOrganisationSettings(): Promise<

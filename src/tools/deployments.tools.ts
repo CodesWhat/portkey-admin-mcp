@@ -1,8 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { assertNoRedactedMarkers } from "../lib/credential-redaction.js";
 import type { PortkeyService } from "../services/index.js";
 import { resourceTagsSchema } from "./tags.schemas.js";
-import { jsonResult } from "./utils.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 const binaryFlagSchema = z.union([z.literal(0), z.literal(1)]);
 const deploymentTypeSchema = z.enum(["production", "non_production"]);
@@ -202,18 +203,21 @@ export function registerDeploymentsTools(
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.registerDeployment,
 		},
 		async (params) => {
+			// Audit logs mask credentials, so a replayed body would store the mask.
+			assertNoRedactedMarkers(params);
 			const auth_settings = authSettingsFrom(params);
-			const result = await service.deployments.registerDeployment(
-				compact({
-					name: params.name,
-					organisation_id: params.organisation_id,
-					slug: params.slug,
-					type: params.type,
-					deployment_config: params.deployment_config,
-					is_default: params.is_default,
-					tags: params.tags,
-					auth_settings,
-				}),
+			const body = compact({
+				name: params.name,
+				organisation_id: params.organisation_id,
+				slug: params.slug,
+				type: params.type,
+				deployment_config: params.deployment_config,
+				is_default: params.is_default,
+				tags: params.tags,
+				auth_settings,
+			});
+			const result = await scrubWriteErrors(body, () =>
+				service.deployments.registerDeployment(body),
 			);
 			return jsonResult(mutationResult(result));
 		},
@@ -238,20 +242,26 @@ export function registerDeploymentsTools(
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.updateDeployment,
 		},
 		async (params) => {
+			// Audit logs mask credentials, so a replayed body would overwrite
+			// the stored ones.
+			assertNoRedactedMarkers(
+				params,
+				"deployment_config is sent whole, so leaving a key inside it out removes it: send the real value, or leave deployment_config out.",
+			);
 			const auth_settings = authSettingsFrom(params, true);
-			const result = await service.deployments.updateDeployment(
-				params.id,
-				compact({
-					name: params.name,
-					type: params.type,
-					status: params.status,
-					deployment_config: params.deployment_config,
-					is_default: params.is_default,
-					rotate_auth: params.rotate_auth,
-					override_existing: params.override_existing,
-					tags: params.tags,
-					auth_settings,
-				}),
+			const body = compact({
+				name: params.name,
+				type: params.type,
+				status: params.status,
+				deployment_config: params.deployment_config,
+				is_default: params.is_default,
+				rotate_auth: params.rotate_auth,
+				override_existing: params.override_existing,
+				tags: params.tags,
+				auth_settings,
+			});
+			const result = await scrubWriteErrors(body, () =>
+				service.deployments.updateDeployment(params.id, body),
 			);
 			return jsonResult(mutationResult(result));
 		},

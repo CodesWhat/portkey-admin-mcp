@@ -127,6 +127,13 @@ export interface ListUserInvitesParams {
 	status?: "pending" | "cancelled" | "accepted" | "expired";
 }
 
+/** What an invite must keep out of errors and logs: its API key's metadata. */
+export function inviteSecrets({
+	workspace_api_key_details,
+}: Pick<InviteUserRequest, "workspace_api_key_details">): unknown {
+	return { metadata: workspace_api_key_details?.metadata };
+}
+
 export class UsersService extends BaseService {
 	async listUsers(params?: ListUsersParams): Promise<PortkeyUsersResponse> {
 		return this.get<PortkeyUsersResponse>("/admin/users", {
@@ -138,7 +145,11 @@ export class UsersService extends BaseService {
 	}
 
 	async inviteUser(data: InviteUserRequest): Promise<InviteUserResponse> {
-		return this.post<InviteUserResponse>("/admin/users/invites", data);
+		return this.post<InviteUserResponse>(
+			"/admin/users/invites",
+			data,
+			inviteSecrets(data),
+		);
 	}
 
 	async getUserGroupedData(

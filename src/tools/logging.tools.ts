@@ -1,11 +1,17 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { redactLogHeaders } from "../lib/credential-redaction.js";
+import {
+	assertNoRedactedMarkers,
+	redactLogHeaders,
+} from "../lib/credential-redaction.js";
 import { omitLogBodies } from "../lib/log-bodies.js";
 import { numberInput, optionalNumberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
-import type { LogExportField } from "../services/logging.service.js";
-import { jsonResult } from "./utils.js";
+import {
+	insertLogSecrets,
+	type LogExportField,
+} from "../services/logging.service.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 // Schema for log export fields enum
 const logExportFieldSchema = z.enum([
@@ -378,7 +384,9 @@ export function registerLoggingTools(
 				},
 			};
 
-			const result = await service.logging.insertLog(entry);
+			const result = await scrubWriteErrors(insertLogSecrets(entry), () =>
+				service.logging.insertLog(entry),
+			);
 
 			return jsonResult({
 				message: "Successfully inserted log entry",
@@ -396,15 +404,20 @@ export function registerLoggingTools(
 			inputSchema: LOGGING_TOOL_SCHEMAS.createLogExport,
 		},
 		async (params) => {
-			const result = await service.logging.createLogExport({
-				workspace_id: params.workspace_id,
-				description: params.description,
-				filters: pickLogExportFilters(params, {
-					time_min: "time_of_generation_min",
-					time_max: "time_of_generation_max",
+			const { metadata } = params;
+			// Audit logs mask credential-named metadata keys.
+			assertNoRedactedMarkers({ metadata });
+			const result = await scrubWriteErrors({ metadata }, () =>
+				service.logging.createLogExport({
+					workspace_id: params.workspace_id,
+					description: params.description,
+					filters: pickLogExportFilters(params, {
+						time_min: "time_of_generation_min",
+						time_max: "time_of_generation_max",
+					}),
+					requested_data: params.requested_fields,
 				}),
-				requested_data: params.requested_fields,
-			});
+			);
 
 			return jsonResult({
 				message: "Successfully created log export",
@@ -537,6 +550,10 @@ export function registerLoggingTools(
 			inputSchema: LOGGING_TOOL_SCHEMAS.updateLogExport,
 		},
 		async (params) => {
+			const { metadata } = params;
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would overwrite the stored filter.
+			assertNoRedactedMarkers({ metadata });
 			const updateData: {
 				filters?: Record<string, unknown>;
 				workspace_id?: string;
@@ -565,9 +582,8 @@ export function registerLoggingTools(
 				);
 			}
 
-			const result = await service.logging.updateLogExport(
-				params.export_id,
-				updateData,
+			const result = await scrubWriteErrors({ metadata }, () =>
+				service.logging.updateLogExport(params.export_id, updateData),
 			);
 
 			return jsonResult({

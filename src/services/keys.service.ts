@@ -271,10 +271,12 @@ export class KeysService extends BaseService {
 		type: "organisation" | "workspace",
 		subType: "user" | "service",
 		data: CreateApiKeyRequest,
+		sentSecrets?: unknown,
 	): Promise<CreateApiKeyResponse> {
 		return this.post<CreateApiKeyResponse>(
 			`/api-keys/${this.encodePathSegment(type)}/${this.encodePathSegment(subType)}`,
 			data,
+			sentSecrets,
 		);
 	}
 

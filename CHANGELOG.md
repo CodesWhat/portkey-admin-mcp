@@ -33,6 +33,13 @@ release until that reference and the release notes say so.
 - `https://a.com,ops@a.com`, a link followed by a Markdown mailto link and `ssh://git@host` lost their host or user when masked. They hold no secret, so they read back unchanged now. `ssh://git:password@host` is still masked.
 - When a failed write's error text was withheld because the request was very large, the HTTP status went with it. It's kept now.
 - A prompt tool's schema showed `[REDACTED]` for references under `discriminator.mapping` keys such as `auth`, and refused them on write. A local `#/` pointer or a `.json`, `.yaml` or `.yml` schema path is readable and writable now. Other strings under those keys are still masked.
+- A failed integration, secret reference, guardrail or MCP integration write could repeat a credential you'd sent, in the error and the log. It's removed now.
+- The same goes for `insert_log`, `render_prompt`, `run_prompt_completion`, `create_api_key`, `invite_user`, feedback and log export metadata, and a prompt's `parameters` and `template_metadata`.
+- Deployment and organisation settings writes now remove your credentials from the error too. Their log line isn't changed by this.
+- `update_jwt_auth_settings`, `update_organisation_settings`, `register_deployment` and `update_deployment` sent `[REDACTED]` as a real value. They refuse it now.
+- So do `create_prompt`, `update_prompt` and `migrate_prompt` for `parameters` and `template_metadata`, and `create_api_key`, `invite_user`, feedback and log export writes for their metadata.
+- `create_virtual_key` sent an empty or blank `key` for `bedrock` and `sagemaker`. It's refused now. Other providers can still send one.
+- `create_virtual_key` now trims `aws_auth_type`. Its missing-credential error also says Vertex and Azure Entra credentials can come through `secret_mappings`.
 
 ## [0.17.1] - 2026-12-24
 
