@@ -40,9 +40,9 @@ const SCHEME_ALONE = new RegExp(`^${SCHEME}$`, "i");
 // The port of `//secrets.internal:8200` or `user@auth.internal:443`.
 const PORT_HERE = /\d{1,5}(?![^\s/?#"'<>,;&)}\]])/y;
 const BEARER_VALUE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-// Only the scheme's last character is checked: scanning for its start takes time
+// The scheme is read back from its `://`. Scanning forward for one takes time
 // quadratic in the length of a run such as `a.a.a.`.
-const URL_USERINFO = /(?<=[a-z0-9+.-]:\/\/)[^\s/?#@]+@/gi;
+const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi;
 
 function normalizeName(name: string): string {
 	return name.toLowerCase().replace(/[_\-.\s]/g, "");
