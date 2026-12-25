@@ -4,6 +4,9 @@ import {
 	assertNoRedactedMarkers,
 	findRedactedMarkers,
 	REDACTED,
+	redactCredentials,
+	redactLogHeaders,
+	redactToolDefinition,
 } from "../src/lib/credential-redaction.js";
 import { ConfigsService } from "../src/services/configs.service.js";
 import { GuardrailsService } from "../src/services/guardrails.service.js";
@@ -1501,5 +1504,164 @@ describe("a config's JSON schemas on read", () => {
 
 		assert.ok(!shown.includes("made-up-"));
 		assert.ok(!shown.includes("properties"));
+	});
+});
+
+// Only the list's member name marks its strings as hosts or URLs.
+describe("a list of hosts or URLs with no scheme", () => {
+	const host = "svcuser:made-up-list-371@llm.example";
+	const hidden = `${REDACTED}@llm.example`;
+	const url = "/v1?api_key=made-up-list-372&mode=a";
+	const hiddenUrl = `/v1?api_key=${REDACTED}&mode=a`;
+	const stored = {
+		custom_host: [host, "llm.example"],
+		customHost: [host],
+		host: [[host]],
+		url: [url],
+		uri: [url],
+		endpoint: [[url]],
+		base_url: [url, "https://a.example/v1"],
+	};
+	const shown = {
+		custom_host: [hidden, "llm.example"],
+		customHost: [hidden],
+		host: [[hidden]],
+		url: [hiddenUrl],
+		uri: [hiddenUrl],
+		endpoint: [[hiddenUrl]],
+		base_url: [hiddenUrl, "https://a.example/v1"],
+	};
+	// No credential, or no member name that makes it a host or a URL.
+	const plain = {
+		custom_host: ["llm.example", "llm.example:8080/v1"],
+		host: [["*.example.com", "10.0.0.1"]],
+		url: ["/v1/chat?mode=a", "https://a.example", "a.example/x@y"],
+		endpoint: ["", null, 3, true],
+		allowed: [host, url],
+		description: [host],
+		dependentRequired: { host: ["@type", "@context"] },
+	};
+
+	it("is masked on get_config and list_config_versions", async () => {
+		assert.deepEqual(await readConfig({ targets: [stored, plain] }), {
+			targets: [shown, plain],
+		});
+	});
+
+	it("is masked inside a config's JSON schemas", async () => {
+		const schema = (members: unknown) => ({
+			override_params: {
+				guided_json: {
+					type: "object",
+					properties: members,
+					...(members as object),
+				},
+			},
+		});
+
+		assert.deepEqual(await readConfig(schema(stored)), schema(shown));
+		assert.deepEqual(await readConfig(schema(plain)), schema(plain));
+	});
+
+	it("is masked in a tool definition's schema", () => {
+		assert.deepEqual(redactToolDefinition({ parameters: stored }), {
+			parameters: shown,
+		});
+		assert.deepEqual(redactToolDefinition({ parameters: plain }), {
+			parameters: plain,
+		});
+	});
+
+	it("is masked on get_guardrail and get_integration", async () => {
+		getResponse = {
+			id: "g",
+			checks: [{ id: "default.webhook", parameters: stored }],
+			actions: plain,
+		};
+		const guardrail = parseToolResult(
+			await guardrailTool("get_guardrail")({ guardrail_id: "g" }),
+		) as { checks: Array<{ parameters: unknown }>; actions: unknown };
+		getResponse = { slug: "i", configurations: stored };
+		const integration = parseToolResult(
+			await integrationTool("get_integration")({ slug: "i" }),
+		);
+
+		assert.deepEqual(guardrail.checks[0]?.parameters, shown);
+		assert.deepEqual(guardrail.actions, plain);
+		assert.deepEqual(integration.configurations, shown);
+	});
+
+	it("masks a host list in a log", () => {
+		const hosts = (all: typeof stored | typeof shown) => ({
+			custom_host: all.custom_host,
+			customHost: all.customHost,
+			host: all.host,
+		});
+
+		assert.deepEqual(redactLogHeaders({ request: hosts(stored) }), {
+			request: hosts(shown),
+		});
+		assert.deepEqual(
+			redactLogHeaders({ custom_host: plain.custom_host, host: plain.host }),
+			{ custom_host: plain.custom_host, host: plain.host },
+		);
+	});
+
+	it("still walks an object in a host list", () => {
+		const log = {
+			host: [{ headers: { authorization: "made-up-list-373" } }],
+		};
+
+		assert.deepEqual(redactLogHeaders(log), {
+			host: [{ headers: { authorization: REDACTED } }],
+		});
+	});
+
+	it("shows the same in a dry run's changes", async () => {
+		const target = (hosts: string[]) => ({ custom_host: hosts });
+		getResponse = storedConfigRecord({ targets: [target(["a.example"])] });
+		const dry = parseToolResult(
+			await configTool("update_config")({
+				slug: "pc-demo",
+				targets: [target([host])],
+				dry_run: true,
+			}),
+		);
+
+		assert.deepEqual(dry.changes, [
+			{
+				path: "config.targets[0].custom_host[0]",
+				op: "replace",
+				before: "a.example",
+				after: hidden,
+			},
+		]);
+		assert.ok(!JSON.stringify(dry).includes("made-up-"));
+	});
+
+	it("is refused on write with the mask in it", async () => {
+		for (const dry_run of [false, true]) {
+			await assert.rejects(
+				configTool("update_config")({
+					slug: "pc-demo",
+					targets: [redactCredentials(stored)],
+					dry_run,
+				}),
+				/Refusing to send \[REDACTED\]/,
+			);
+		}
+		assert.equal(calls.length, 0);
+	});
+
+	// A URL member is one URL from end to end, so a name in it can hold a space.
+	it("finds the mask a list's name puts there", () => {
+		const masked = redactCredentials({ url: ["/v1?my api_key=made-up-374"] });
+
+		assert.deepEqual(masked, { url: [`/v1?my api_key=${REDACTED}`] });
+		assert.deepEqual(findRedactedMarkers(masked), ["url[0]"]);
+		assert.deepEqual(
+			findRedactedMarkers({ notes: [`/v1?my api_key=${REDACTED}`] }),
+			[],
+		);
 	});
 });

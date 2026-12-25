@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer } from "../src/lib/mcp-server.js";
+import { configSecrets } from "../src/lib/secret-shapes.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -1626,6 +1627,17 @@ const HOST_SCHEMAS: Array<[string, Json]> = [
 		"a list of custom hosts under a header map",
 		{ type: "object", headers: { custom_host: [SCHEMELESS] } },
 	],
+	["a list of custom hosts", { type: "object", custom_host: [SCHEMELESS] }],
+	["a nested list of hosts", { type: "object", host: [[SCHEMELESS]] }],
+	[
+		"a list of hosts beside a credential's name",
+		{
+			type: "object",
+			properties: {
+				password: { type: "object", dependentRequired: { host: [SCHEMELESS] } },
+			},
+		},
+	],
 	[
 		"a custom_host under a credential name",
 		{
@@ -1792,6 +1804,126 @@ describe("a query credential in a schema's URL member under a credential name", 
 			});
 		}
 	}
+});
+
+describe("a query credential in a schema's list of URLs with no scheme", () => {
+	const query = "/v1?api_key=made-up-query-362";
+	const schemas: Array<[string, Json]> = [
+		["url", { type: "object", url: [query] }],
+		["uri", { type: "object", uri: [query] }],
+		["endpoint", { type: "object", endpoint: [[query]] }],
+		["base_url", { type: "object", base_url: [query] }],
+	];
+	for (const [write, build] of HOST_WRITES) {
+		for (const [member, urlSchema] of schemas) {
+			it(`${write} removes the one under ${member}`, async () => {
+				const [tool, args] = build(urlSchema);
+
+				await assertRemoved(tool, args, ["made-up-query-362"], HOST_ERROR);
+			});
+		}
+
+		it(`${write} leaves a plain list and other lists readable`, async () => {
+			const [tool, args] = build({
+				type: "object",
+				url: ["llm.example/v1/chat"],
+				description: [query],
+			});
+
+			await assertReadable(
+				tool,
+				args,
+				"llm.example/v1/chat refused made-up-query-362",
+			);
+		});
+	}
+});
+
+// The read masks each of these whole, so no member name says it holds a URL.
+describe("a query credential in a schema value masked whole", () => {
+	const encoded =
+		"?api_key=made-up-query-363&next=https%3A%2F%2Fa.example&mode=batch";
+	const bare = "/v1?api_key=made-up-query-363&mode=batch";
+	const under = (value: unknown) => ({
+		type: "object",
+		properties: { headers: { "x-extra": value } },
+	});
+	const schemas: Array<[string, Json]> = [
+		["a string with an encoded URL", under(encoded)],
+		["a string with no URL in it", under(bare)],
+		["an object", under({ next: encoded })],
+		["a list", under([[encoded]])],
+	];
+	// A tool's parameters are read loosely, and show a string with no URL in it.
+	const loose = new Set([
+		"a prompt's tools",
+		"a prompt's functions",
+		"a completion's tools",
+		"a logged tool",
+	]);
+	for (const [write, build] of HOST_WRITES) {
+		for (const [label, masked] of schemas) {
+			if (label === "a string with no URL in it" && loose.has(write)) continue;
+			it(`${write} removes the one in ${label}`, async () => {
+				const [tool, args] = build(masked);
+
+				await assertRemoved(
+					tool,
+					args,
+					["made-up-query-363"],
+					"the batch mode is not on",
+				);
+			});
+		}
+
+		it(`${write} leaves other words of such a value readable`, async () => {
+			const [tool, args] = build(under("batch mode, not streaming"));
+
+			await assertReadable(tool, args, "the batch mode is not on");
+		});
+	}
+});
+
+// configSecrets runs before every config write, so a large stored config can't
+// be allowed to stall one.
+describe("a stored config with very many checks", () => {
+	const check = { id: "default.jsonSchema", schema: { type: "string" } };
+	const many = (length: number) =>
+		Object.fromEntries(
+			Array.from({ length }, (_, index) => [`c${index}`, check]),
+		);
+	const shapes: Array<[string, Json]> = [
+		["in one input_guardrails entry", { input_guardrails: [many(20_000)] }],
+		[
+			"in as many entries",
+			{ input_guardrails: Array.from({ length: 20_000 }, () => many(1)) },
+		],
+	];
+	for (const [label, config] of shapes) {
+		it(`is read in linear time with its checks ${label}`, () => {
+			const before = JSON.stringify(config);
+			const started = performance.now();
+
+			const { sent } = configSecrets(config) as { sent: Json };
+
+			assert.ok(performance.now() - started < 5000);
+			assert.ok(!JSON.stringify(sent).includes('"schema"'));
+			assert.equal(JSON.stringify(config), before);
+		});
+	}
+
+	it("copes with a schema nested 3,000 levels", () => {
+		let deep: Json = { type: "string" };
+		for (let level = 0; level < 3000; level += 1) {
+			deep = { type: "object", properties: { child: deep } };
+		}
+		const config = { override_params: { guided_json: deep } };
+
+		const { sent } = configSecrets(config) as { sent: Json };
+
+		assert.deepEqual(sent, { override_params: {} });
+		assert.equal(config.override_params.guided_json, deep);
+	});
 });
 
 // The read takes this string for a URL, which a `description` name alone would not.

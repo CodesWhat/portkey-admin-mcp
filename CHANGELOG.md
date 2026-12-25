@@ -25,6 +25,9 @@ release until that reference and the release notes say so.
 - An `update_config` dry run now masks and shows the same things in `changes` as in `current` and `would_send`. A change inside a masked value is listed once, at that spot. A whole added or removed header map now lists its header names, with each value masked.
 - A failed config write's error and log line could lose ordinary words from those schemas. They're left in now. The values the read masks are still removed.
 - In 0.17.2, a failed guardrail write, prompt write, render, completion or `insert_log` call could leave a password in the error and log line. It had to be in a schema's `custom_host` or `host` with no `https://` in front. An `?api_key=` in a `url` with no `https://`, under a schema's `headers`, was left in too. Both are removed now.
+- Reads showed a list of hosts or URLs with no `https://` in full, such as `custom_host: ["user:password@host"]` or `url: ["/v1?api_key=..."]`. Each item is masked now, as a single string is, so send the real one if you write it back. A list under `host` or `custom_host` masks an email address too.
+- A failed guardrail write, prompt write, render, completion or `insert_log` call now removes the credentials in those lists from schemas too.
+- A failed write could repeat a query credential, such as an `?api_key=` value, from a schema value that's masked whole. That covers one under a `headers` property. It's removed now.
 
 ## [0.17.2] - 2026-12-25
 
