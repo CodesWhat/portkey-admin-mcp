@@ -10,6 +10,7 @@ import {
 	assertNoRedactedMarkers,
 	redactAuditRequestBody,
 	redactAuditRequestHeaders,
+	redactAuditUri,
 	redactCredentialHeaders,
 	redactCredentials,
 	redactLogHeaders,
@@ -1692,5 +1693,120 @@ describe("custom_host and host in a gateway log", () => {
 			request: { host: "[::1]:443", body: { host: "u:p@h" } },
 		};
 		assert.deepEqual(redactLogHeaders(log), log);
+	});
+});
+
+describe("a custom host header with no scheme", () => {
+	const name = "X-Portkey-Custom-Host";
+	const sent = "u:p4ss@h.example:8080";
+	const shown = `${MASK}@h.example:8080`;
+	const forms: Array<[label: string, make: (value: string) => unknown]> = [
+		["a header map", (value) => ({ [name]: value })],
+		["a list of pairs", (value) => [[name, value]]],
+		["a list of name and value objects", (value) => [{ name, value }]],
+		["a list of key and value objects", (value) => [{ key: name, value }]],
+		["a repeated header", (value) => ({ [name]: [value, value] })],
+		["a repeated pair", (value) => [[name, value, value]]],
+	];
+	for (const [label, make] of forms) {
+		it(`is masked in ${label}`, () => {
+			assert.deepEqual(redactLogHeaders({ headers: make(sent) }), {
+				headers: make(shown),
+			});
+			assert.equal(
+				redactAuditRequestHeaders(JSON.stringify(make(sent))),
+				JSON.stringify(make(shown)),
+			);
+			assert.deepEqual(
+				redactLogHeaders({ portkeyHeaders: JSON.stringify(make(sent)) }),
+				{ portkeyHeaders: JSON.stringify(make(shown)) },
+			);
+		});
+	}
+
+	it("is masked in each part of a comma-joined value", () => {
+		for (const [value, masked] of [
+			[`h1.example, ${sent}`, `h1.example, ${shown}`],
+			[`h1.example,${sent}`, shown],
+			[`${sent}, a:p4ss@b`, `${shown}, ${MASK}@b`],
+			["https://h1.example/v1, u:p4ss@h2", `https://h1.example/v1, ${MASK}@h2`],
+			["u:p4,ss@h", `${MASK}@h`],
+		]) {
+			assert.deepEqual(redactLogHeaders({ headers: { [name]: value } }), {
+				headers: { [name]: masked },
+			});
+		}
+	});
+
+	it("is masked by list_audit_logs", async () => {
+		upstream = {
+			total: 1,
+			records: [{ request_headers: JSON.stringify({ [name]: sent }) }],
+		};
+		const listAudit = tool("list_audit_logs", (server) =>
+			registerAuditTools(server, {
+				audit: new AuditService("test-key-sr6", BASE_URL),
+			} as never),
+		);
+		const out = JSON.parse(
+			await listAudit({
+				start_time: "2026-01-01T00:00:00Z",
+				end_time: "2026-01-02T00:00:00Z",
+				organisation_id: "org-1",
+			}),
+		);
+		assert.equal(
+			out.audit_logs[0].request_headers,
+			JSON.stringify({ [name]: shown }),
+		);
+	});
+
+	it("leaves a plain host as it was", () => {
+		const headers = {
+			host: "h.example",
+			Host: "h.example:8080",
+			"x-forwarded-host": "[::1]:443",
+			"x-portkey-custom-host": "h.example:8080",
+			"X-Portkey-Custom-Host": "https://h.example/v1?page=2, h2.example",
+			"X-PORTKEY-CUSTOM-HOST": ["h.example", "h2.example:1"],
+		};
+		assert.deepEqual(redactLogHeaders({ headers }), { headers });
+		const raw = JSON.stringify(headers);
+		assert.equal(redactAuditRequestHeaders(raw), raw);
+	});
+
+	it("reads a long joined value quickly", () => {
+		for (const value of [
+			"a,".repeat(100_000),
+			",".repeat(200_000),
+			"a:b@c, ".repeat(30_000),
+			`${"a".repeat(200_000)},`,
+		]) {
+			const started = performance.now();
+			redactLogHeaders({ headers: { [name]: value } });
+			assert.ok(performance.now() - started < 1000, value.slice(0, 20));
+		}
+	});
+});
+
+describe("a path that opens with a host", () => {
+	it("loses its user and password", () => {
+		assert.equal(redactAuditUri("//u:p4ss@h/x"), `//${MASK}@h/x`);
+		assert.equal(
+			redactAuditUri("//u:p4ss@h/x?api_key=kkkk"),
+			`//${MASK}@h/x?api_key=${MASK}`,
+		);
+	});
+
+	it("is otherwise unchanged", () => {
+		for (const uri of [
+			"//h.example/x",
+			"//h.example:8080/a@b",
+			"/v1//a@b",
+			"/v1/users/a@b.com",
+			"//v1/x?to=a@b.com",
+		]) {
+			assert.equal(redactAuditUri(uri), uri);
+		}
 	});
 });

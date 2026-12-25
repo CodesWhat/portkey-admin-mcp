@@ -1030,6 +1030,18 @@ function redactPortkeyConfigValue(value: unknown, depth: number): unknown {
 }
 
 /**
+ * The value of an `x-portkey-custom-host` header, masked as the `custom_host`
+ * field is. A repeated header can arrive joined with commas, so the userinfo
+ * rule is applied again to each part.
+ */
+function maskCustomHostHeader(value: string): string {
+	return redactCustomHost(maskHeaderString(value))
+		.split(/(,\s+)/)
+		.map(maskCustomHostUserinfo)
+		.join("");
+}
+
+/**
  * The value of one header, masked when its name says it is a credential.
  * `depth` is how deep the value sits in the structure being redacted, so the
  * depth cap counts the levels above it.
@@ -1043,12 +1055,20 @@ function redactHeaderValue(
 	if (isPortkeyConfigHeaderName(name)) {
 		return redactPortkeyConfigValue(value, depth);
 	}
-	if (typeof value === "string") return maskHeaderString(value);
+	const maskString =
+		normalizeKey(name) === "xportkeycustomhost"
+			? maskCustomHostHeader
+			: maskHeaderString;
+	if (typeof value === "string") return maskString(value);
 	if (Array.isArray(value)) {
 		// A repeated header arrives as an array of values. An item that isn't a
 		// string goes through the same depth-capped walk as an object value.
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
-		const masked = value.map((item) => maskHeaderObject(item, depth + 1));
+		const masked = value.map((item) =>
+			typeof item === "string"
+				? maskString(item)
+				: maskHeaderObject(item, depth + 1),
+		);
 		return masked.every((item, index) => item === value[index])
 			? value
 			: masked;
@@ -1283,7 +1303,10 @@ function isAuditQueryName(name: string): boolean {
  */
 export function redactAuditUri<T>(value: T): T {
 	if (typeof value !== "string") return value;
-	const masked = maskUrlUserinfo(value);
+	// A path that opens with `//` names a host, maybe with a user and password.
+	const masked = value.startsWith("//")
+		? maskCustomHostUserinfo(value)
+		: maskUrlUserinfo(value);
 	return maskQueryCredentials(
 		masked,
 		URL_FIELD_QUERY_PARAM,

@@ -306,6 +306,7 @@ export function insertLogSecrets(
 ): unknown {
 	const url: unknown[] = [];
 	const secret: string[] = [];
+	const custom_host: string[] = [];
 	const configs: unknown[] = [];
 	const plain: string[] = [];
 	const metadata: unknown[] = [];
@@ -329,12 +330,15 @@ export function insertLogSecrets(
 			...Object.entries(entry.response?.headers ?? {}),
 		]) {
 			if (isCredentialHeaderName(name)) secret.push(value);
+			// Can hold a user and password with no scheme before them.
+			else if (name.toLowerCase() === "x-portkey-custom-host")
+				custom_host.push(value);
 			// The config header: an ID, or inline JSON.
 			else if (!isPlainHeaderName(name)) configs.push(parsedConfig(value));
 			else plain.push(value);
 		}
 	}
-	return { url, secret, configs, plain, metadata, bodies };
+	return { url, secret, custom_host, configs, plain, metadata, bodies };
 }
 
 export class LoggingService extends BaseService {

@@ -355,6 +355,18 @@ const WRITES: Write[] = [
 		ordinary: "openai is not a configured integration for application/json",
 	},
 	{
+		label: "insert_log, a custom host header",
+		tool: "insert_log",
+		args: {
+			request_headers: {
+				"X-Portkey-Custom-Host":
+					"made-up-log-user-168:made-up-log-pass-169@llm.example.com:8080",
+			},
+		},
+		secrets: ["made-up-log-user-168", "made-up-log-pass-169"],
+		ordinary: "cannot reach llm.example.com:8080",
+	},
+	{
 		label: "insert_log, a config ID header",
 		tool: "insert_log",
 		args: {
