@@ -1216,7 +1216,8 @@ function issueMessages(schema: z.ZodType, input: unknown): string[] {
 	return (result.error?.issues ?? []).map((issue) => issue.message);
 }
 
-const TARGET_MESSAGE = "Each target must have at least provider or virtual_key";
+const TARGET_MESSAGE =
+	"Each target must have at least provider or virtual_key, nested targets, or passthrough: true";
 
 describe("configuration tool input schemas", () => {
 	for (const [tool, required, base] of [
@@ -1660,7 +1661,7 @@ describe("configuration tool guard mutants", () => {
 		});
 	});
 
-	it("get_config echoes identifiers and strips unknown nested fields", async () => {
+	it("get_config echoes identifiers and returns every stored field", async () => {
 		const callback = configCallbacks({
 			getConfig: async () => ({
 				id: "config-1",
@@ -1690,10 +1691,15 @@ describe("configuration tool guard mutants", () => {
 			status: "active",
 			config: {
 				auto_caching: false,
-				cache: { mode: "simple", max_age: 60 },
-				retry: { attempts: 2, on_status_codes: [429] },
-				strategy: { mode: "fallback" },
-				targets: [{ provider: "openai", virtual_key: "vk-1" }],
+				request_timeout: 3000,
+				cache: { mode: "simple", max_age: 60, namespace: "ns" },
+				retry: { attempts: 2, on_status_codes: [429], backoff: "exp" },
+				strategy: {
+					mode: "fallback",
+					on_status_codes: [500],
+					conditions: [],
+				},
+				targets: [{ provider: "openai", virtual_key: "vk-1", weight: 2 }],
 			},
 		});
 	});

@@ -271,7 +271,7 @@ describe("list_config_versions masks credentials in the config JSON", () => {
 });
 
 describe("get_config and list_configs leak no config credentials", () => {
-	it("get_config returns only the whitelisted settings", async () => {
+	it("get_config returns every setting with credentials masked", async () => {
 		upstream = {
 			id: "cfg-1",
 			slug: "production",
@@ -285,8 +285,13 @@ describe("get_config and list_configs leak no config credentials", () => {
 			config: { targets: unknown[]; retry: unknown };
 		};
 		assert.deepEqual(body.config.targets, [
-			{ provider: "openai" },
-			{ virtual_key: "vk-bedrock" },
+			{
+				provider: "openai",
+				api_key: MASK,
+				custom_headers: { "x-gateway-auth": MASK },
+				override_params: { model: "gpt-4o", api_key: MASK },
+			},
+			{ virtual_key: "vk-bedrock", aws_access_key_id: MASK, weight: 0.5 },
 		]);
 		assert.deepEqual(body.config.retry, {
 			attempts: 3,

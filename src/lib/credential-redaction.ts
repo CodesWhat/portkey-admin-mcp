@@ -961,7 +961,11 @@ function redactCredentialsAt(value: unknown, depth: number): unknown {
 				if (isHeaderMapNormalized(normalized)) {
 					return [key, inner == null ? inner : maskAllLeaves(inner, depth + 1)];
 				}
-				if (isCredentialNormalized(key, normalized)) return [key, REDACTED];
+				if (isCredentialNormalized(key, normalized)) {
+					// Null holds no secret, and the marker in its place would make a
+					// write back of the record be refused.
+					return [key, inner == null ? inner : REDACTED];
+				}
 				if (isCustomHostNormalized(normalized) && typeof inner === "string") {
 					return [key, maskCustomHostUserinfo(inner)];
 				}

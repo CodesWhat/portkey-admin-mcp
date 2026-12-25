@@ -11,6 +11,12 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Fixed
+
+- `update_config` kept only `provider` and `virtual_key` on each target you passed in `targets`. Portkey replaces the whole config on update, so `weight`, `custom_host`, `api_key`, `override_params` and every other field stored on those targets were deleted. `create_config` ignored the same fields. Both now send every target field as given, including nested targets and fields this server doesn't list. If you updated targets with 0.17.0 or earlier, check them against `list_config_versions`.
+- `get_config` showed only some settings, so a read, edit and write back could lose the rest without any sign. It now returns the whole config, with credentials and URL passwords masked as `[REDACTED]`. Supply those values again when you send targets back.
+- A target that has only nested `targets` or `passthrough: true` is now accepted.
+
 ## [0.17.0] - 2026-12-24
 
 This release adds a low-context discover mode, per-caller Portkey keys for HTTP, a `.mcpb` desktop extension and three runbook prompts. Oversized list results now come back as a truncated page instead of an error, and credential masking covers more places. Clerk auth mode still works in 0.17.0, but it's deprecated and will be removed in 0.18.0, no earlier than 2027-01-31, so move to `MCP_AUTH_MODE=bearer`.
