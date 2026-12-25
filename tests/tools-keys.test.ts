@@ -1054,7 +1054,7 @@ describe("update_api_key", () => {
 				alert_threshold: 85,
 			},
 			rate_limits: [{ type: "requests", unit: "rpm", value: 45 }],
-			defaults: { config_id: "cfg_2", metadata: undefined },
+			defaults: { config_id: "cfg_2" },
 			alert_emails: undefined,
 			expires_at: null,
 		});
@@ -1930,7 +1930,6 @@ describe("keys tools mutation-testing guards", () => {
 				default_metadata: { team: "a" },
 			});
 			assert.deepEqual(state.payload?.defaults, {
-				config_id: undefined,
 				metadata: { team: "a" },
 			});
 		});
@@ -1942,8 +1941,6 @@ describe("keys tools mutation-testing guards", () => {
 				default_allow_config_override: false,
 			});
 			assert.deepEqual(state.payload?.defaults, {
-				config_id: undefined,
-				metadata: undefined,
 				allow_config_override: false,
 			});
 		});

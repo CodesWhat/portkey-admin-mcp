@@ -10,12 +10,16 @@ import {
 	PageSizeSchema,
 	PathIdSchema,
 } from "../lib/schemas.js";
-import type { UpdateGuardrailRequest } from "../services/guardrails.service.js";
+import type {
+	GuardrailMcpServerMappingConfig,
+	UpdateGuardrailRequest,
+} from "../services/guardrails.service.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
-// Zod schemas for guardrail check parameters
-const guardrailCheckSchema = z.object({
+// Zod schemas for guardrail check parameters. `checks` is sent whole, so an
+// entry is loose: a stripped field would be removed from the stored check.
+const guardrailCheckSchema = z.looseObject({
 	id: z
 		.string()
 		.describe("Check identifier (e.g., 'default.jwt', 'default.pii')"),
@@ -29,16 +33,29 @@ const guardrailCheckSchema = z.object({
 		),
 });
 
-const guardrailFeedbackSchema = z.object({
-	value: z.coerce.number().optional().describe("Feedback value"),
-	weight: z.coerce.number().optional().describe("Feedback weight"),
+// `actions` is stored as sent, so these objects are loose: a field this server
+// doesn't list has to survive a read then write back. So do stored nulls, which
+// number coercion would otherwise turn into 0.
+const guardrailFeedbackFields = {
+	value: z.coerce.number().nullable().optional().describe("Feedback value"),
+	weight: z.coerce.number().nullable().optional().describe("Feedback weight"),
 	metadata: z
-		.record(z.string(), z.unknown())
+		.union([z.string(), z.record(z.string(), z.unknown())])
+		.nullable()
 		.optional()
 		.describe("Additional metadata"),
+};
+
+const guardrailFeedbackSchema = z.looseObject({
+	feedback: z
+		.looseObject(guardrailFeedbackFields)
+		.nullable()
+		.optional()
+		.describe("Feedback to record for this outcome"),
+	...guardrailFeedbackFields,
 });
 
-const guardrailActionSchema = z.object({
+const guardrailActionSchema = z.looseObject({
 	deny: z
 		.boolean()
 		.optional()
@@ -47,10 +64,16 @@ const guardrailActionSchema = z.object({
 		.boolean()
 		.optional()
 		.describe("Whether to run checks asynchronously"),
+	sequential: z
+		.boolean()
+		.optional()
+		.describe("Whether to run checks one after another"),
 	on_success: guardrailFeedbackSchema
+		.nullable()
 		.optional()
 		.describe("Feedback configuration for successful checks"),
 	on_fail: guardrailFeedbackSchema
+		.nullable()
 		.optional()
 		.describe("Feedback configuration for failed checks"),
 	on_fail_action: z
@@ -81,12 +104,63 @@ const guardrailMcpServerMappingConfigShape = {
 		.describe("Guardrail phases to run for this MCP server"),
 	mcp_integration_capability_ids: z
 		.array(z.string().uuid())
+		.nullable()
 		.optional()
 		.describe("MCP integration capability UUIDs covered by this mapping"),
+	capability_ids: z
+		.array(z.string().uuid())
+		.nullable()
+		.optional()
+		.describe(
+			"Alias for mcp_integration_capability_ids, the name reads return",
+		),
 } as const;
-const guardrailMcpServerMappingConfigSchema = z.object(
+// Loose so that an unknown key reaches the handler, which refuses it by name.
+// Stripping it could drop the capability list and widen the mapping.
+const guardrailMcpServerMappingConfigSchema = z.looseObject(
 	guardrailMcpServerMappingConfigShape,
 );
+
+// What a mapping read returns that a write doesn't take.
+const GUARDRAIL_MCP_MAPPING_READ_ONLY_KEYS: ReadonlySet<string> = new Set([
+	"id",
+	"guardrail_id",
+	"mcp_server_id",
+	"created_at",
+	"last_updated_at",
+	"updated_at",
+]);
+
+function buildGuardrailMcpServerMapping(
+	entry: z.infer<typeof guardrailMcpServerMappingConfigSchema>,
+): GuardrailMcpServerMappingConfig {
+	const { run_on, mcp_integration_capability_ids, capability_ids, ...rest } =
+		entry;
+	const unknown = Object.keys(rest).filter(
+		(key) => !GUARDRAIL_MCP_MAPPING_READ_ONLY_KEYS.has(key),
+	);
+	if (unknown.length > 0) {
+		throw new Error(
+			`Unknown key in MCP-server mapping: ${unknown.join(", ")}. A mapping takes run_on and mcp_integration_capability_ids (or capability_ids).`,
+		);
+	}
+	const sorted = (ids: string[]): string => JSON.stringify([...ids].sort());
+	// A null list is one that was left out.
+	if (
+		mcp_integration_capability_ids &&
+		capability_ids &&
+		sorted(mcp_integration_capability_ids) !== sorted(capability_ids)
+	) {
+		throw new Error(
+			"capability_ids and mcp_integration_capability_ids differ. Send one of them.",
+		);
+	}
+	const ids = mcp_integration_capability_ids ?? capability_ids ?? undefined;
+	return {
+		run_on,
+		...(ids === undefined ? {} : { mcp_integration_capability_ids: ids }),
+	};
+}
 
 const GUARDRAILS_TOOL_SCHEMAS = {
 	getOrganisationDefaults: {},
@@ -232,7 +306,9 @@ function buildUpdateGuardrailBody(params: {
 const replaceGuardrailMcpServerMappingsSchema = z.object(
 	GUARDRAILS_TOOL_SCHEMAS.replaceGuardrailMcpServerMappings,
 );
-const upsertGuardrailMcpServerMappingSchema = z.object(
+// Loose for the same reason as a mapping entry, and registered as is so the
+// SDK doesn't strip an unknown argument first.
+const upsertGuardrailMcpServerMappingSchema = z.looseObject(
 	GUARDRAILS_TOOL_SCHEMAS.upsertGuardrailMcpServerMapping,
 );
 
@@ -469,7 +545,7 @@ export function registerGuardrailsTools(
 		"replace_guardrail_mcp_servers",
 		{
 			description:
-				"Replace the complete MCP-server mapping set for one guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. To add or replace one server and keep the rest, use upsert_guardrail_mcp_server. Read list_guardrail_mcp_servers first. Repeating the same map is safe.",
+				"Replace the complete MCP-server mapping set for one guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. To add or replace one server and keep the rest, use upsert_guardrail_mcp_server. Read list_guardrail_mcp_servers first. Repeating the same map is safe. A mapping with no mcp_integration_capability_ids (capability_ids on reads) covers all tools on its server.",
 			inputSchema: GUARDRAILS_TOOL_SCHEMAS.replaceGuardrailMcpServerMappings,
 			annotations: {
 				title: "Replace Guardrail MCP Servers",
@@ -482,10 +558,16 @@ export function registerGuardrailsTools(
 		async (rawParams) => {
 			const { guardrail_id, ...data } =
 				replaceGuardrailMcpServerMappingsSchema.parse(rawParams);
+			const mcp_servers = Object.fromEntries(
+				Object.entries(data.mcp_servers).map(([serverId, entry]) => [
+					serverId,
+					buildGuardrailMcpServerMapping(entry),
+				]),
+			);
 			return jsonResult(
 				await service.guardrails.replaceGuardrailMcpServerMappings(
 					guardrail_id,
-					data,
+					{ mcp_servers },
 				),
 			);
 		},
@@ -495,8 +577,8 @@ export function registerGuardrailsTools(
 		"upsert_guardrail_mcp_server",
 		{
 			description:
-				"Add or replace one MCP-server mapping on a guardrail with target mcp_tools, leaving other servers' mappings unchanged. This replaces that server's whole mapping, so an omitted run_on goes back to both input and output. To set the whole list and remove links left out, use replace_guardrail_mcp_servers. Use list_guardrail_mcp_servers to inspect the current set first. Repeating the same mapping is safe.",
-			inputSchema: GUARDRAILS_TOOL_SCHEMAS.upsertGuardrailMcpServerMapping,
+				"Add or replace one MCP-server mapping on a guardrail with target mcp_tools, leaving other servers' mappings unchanged. This replaces that server's whole mapping, so an omitted run_on goes back to both input and output, and omitted mcp_integration_capability_ids (capability_ids on reads) covers all tools on the server. To set the whole list and remove links left out, use replace_guardrail_mcp_servers. Use list_guardrail_mcp_servers to inspect the current set first. Repeating the same mapping is safe.",
+			inputSchema: upsertGuardrailMcpServerMappingSchema,
 			annotations: {
 				title: "Upsert Guardrail MCP Server",
 				readOnlyHint: false,
@@ -512,7 +594,7 @@ export function registerGuardrailsTools(
 				await service.guardrails.upsertGuardrailMcpServerMapping(
 					guardrail_id,
 					mcp_server_id,
-					data,
+					buildGuardrailMcpServerMapping(data),
 				),
 			);
 		},

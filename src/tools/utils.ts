@@ -1,8 +1,45 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { FetchError } from "../lib/fetch.js";
+import { scrubSentCredentials } from "../lib/sent-credentials.js";
 import { isRecord } from "../lib/type-guards.js";
 
 export function formatFullName(firstName?: string, lastName?: string): string {
 	return [firstName, lastName].filter(Boolean).join(" ").trim();
+}
+
+/**
+ * Runs a write and removes the credentials in `body`, the request as sent, from
+ * the text of any error. A merged body holds stored values the caller never
+ * saw, so an upstream error that repeats one would show it.
+ */
+export async function scrubWriteErrors<T>(
+	body: unknown,
+	write: () => Promise<T>,
+): Promise<T> {
+	try {
+		return await write();
+	} catch (error) {
+		const raw = error instanceof Error ? error.message : String(error);
+		const scrubbed = scrubSentCredentials(raw, body);
+		if (scrubbed === raw) throw error;
+		// A new error, since the old one's stack, response and cause hold the text.
+		if (error instanceof FetchError) {
+			throw new FetchError(scrubbed, error.status);
+		}
+		throw new Error(scrubbed);
+	}
+}
+
+/**
+ * The stored defaults a write sends back, without the ones stored as null. A
+ * null default is unset, and Portkey could reject it sent back.
+ */
+export function withoutNullValues(
+	stored: object | null | undefined,
+): Record<string, unknown> {
+	return Object.fromEntries(
+		Object.entries(stored ?? {}).filter(([, value]) => value !== null),
+	);
 }
 
 /**

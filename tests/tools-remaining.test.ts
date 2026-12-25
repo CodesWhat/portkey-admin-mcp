@@ -700,6 +700,7 @@ describe("workspace mutation callbacks", () => {
 	it("builds defaults for workspace updates and omits them when untouched", async () => {
 		const calls: unknown[] = [];
 		const callback = callbacksFor(registerWorkspacesTools, "workspaces", {
+			getWorkspace: async () => ({ defaults: null }),
 			updateWorkspace: async (id: string, params: unknown) => {
 				calls.push([id, params]);
 				return { success: true };

@@ -2666,7 +2666,7 @@
 		},
 		{
 			"name": "update_workspace",
-			"description": "Update a workspace's name, slug, description, default flag, or metadata by id, unlike update_workspace_member which changes role assignments within a workspace. Only provided fields change and updates take effect immediately; changing the slug can break URLs, API key references, and other external links, so confirm no dependencies first.",
+			"description": "Update a workspace's name, slug, description, default flag, metadata, or default guardrails and config by id, unlike update_workspace_member which changes role assignments within a workspace. Only provided fields change (metadata and each guardrail list are replaced whole) and updates take effect immediately; changing the slug can break URLs, API key references, and other external links, so confirm no dependencies first. Changing any default reads the current defaults, overlays the passed fields and writes them back, and Portkey has no conditional writes, so concurrent updates to the same workspace can overwrite each other. Serialize them.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -4594,7 +4594,7 @@
 		},
 		{
 			"name": "update_api_key",
-			"description": "Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them.",
+			"description": "Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them. Passing any default_* argument also reads the key's defaults, overlays the passed fields and writes them back, so serialize those too.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11092,7 +11092,8 @@
 									"additionalProperties": {}
 								}
 							},
-							"required": ["id"]
+							"required": ["id"],
+							"additionalProperties": {}
 						}
 					},
 					"actions": {
@@ -11107,49 +11108,185 @@
 								"description": "Whether to run checks asynchronously",
 								"type": "boolean"
 							},
+							"sequential": {
+								"description": "Whether to run checks one after another",
+								"type": "boolean"
+							},
 							"on_success": {
 								"description": "Feedback configuration for successful checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail": {
 								"description": "Feedback configuration for failed checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail_action": {
 								"description": "Simple action on failure (e.g., 'block')",
@@ -11159,7 +11296,8 @@
 								"description": "Message to return when guardrail triggers",
 								"type": "string"
 							}
-						}
+						},
+						"additionalProperties": {}
 					},
 					"workspace_id": {
 						"description": "Workspace ID to create the guardrail in",
@@ -11205,7 +11343,7 @@
 		},
 		{
 			"name": "replace_guardrail_mcp_servers",
-			"description": "Replace the complete MCP-server mapping set for one guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. To add or replace one server and keep the rest, use upsert_guardrail_mcp_server. Read list_guardrail_mcp_servers first. Repeating the same map is safe.",
+			"description": "Replace the complete MCP-server mapping set for one guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. To add or replace one server and keep the rest, use upsert_guardrail_mcp_server. Read list_guardrail_mcp_servers first. Repeating the same map is safe. A mapping with no mcp_integration_capability_ids (capability_ids on reads) covers all tools on its server.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11236,14 +11374,38 @@
 								},
 								"mcp_integration_capability_ids": {
 									"description": "MCP integration capability UUIDs covered by this mapping",
-									"type": "array",
-									"items": {
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-									}
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"capability_ids": {
+									"description": "Alias for mcp_integration_capability_ids, the name reads return",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								}
-							}
+							},
+							"additionalProperties": {}
 						},
 						"description": "Complete MCP-server mapping set keyed by server UUID; an empty object clears every mapping"
 					}
@@ -11261,7 +11423,7 @@
 		},
 		{
 			"name": "upsert_guardrail_mcp_server",
-			"description": "Add or replace one MCP-server mapping on a guardrail with target mcp_tools, leaving other servers' mappings unchanged. This replaces that server's whole mapping, so an omitted run_on goes back to both input and output. To set the whole list and remove links left out, use replace_guardrail_mcp_servers. Use list_guardrail_mcp_servers to inspect the current set first. Repeating the same mapping is safe.",
+			"description": "Add or replace one MCP-server mapping on a guardrail with target mcp_tools, leaving other servers' mappings unchanged. This replaces that server's whole mapping, so an omitted run_on goes back to both input and output, and omitted mcp_integration_capability_ids (capability_ids on reads) covers all tools on the server. To set the whole list and remove links left out, use replace_guardrail_mcp_servers. Use list_guardrail_mcp_servers to inspect the current set first. Repeating the same mapping is safe.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11288,16 +11450,40 @@
 					},
 					"mcp_integration_capability_ids": {
 						"description": "MCP integration capability UUIDs covered by this mapping",
-						"type": "array",
-						"items": {
-							"type": "string",
-							"format": "uuid",
-							"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-						}
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"format": "uuid",
+									"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"capability_ids": {
+						"description": "Alias for mcp_integration_capability_ids, the name reads return",
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"format": "uuid",
+									"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"required": ["guardrail_id", "mcp_server_id"],
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": {}
 			},
 			"annotations": {
 				"title": "Upsert Guardrail MCP Server",
@@ -11350,7 +11536,8 @@
 									"additionalProperties": {}
 								}
 							},
-							"required": ["id"]
+							"required": ["id"],
+							"additionalProperties": {}
 						}
 					},
 					"actions": {
@@ -11365,49 +11552,185 @@
 								"description": "Whether to run checks asynchronously",
 								"type": "boolean"
 							},
+							"sequential": {
+								"description": "Whether to run checks one after another",
+								"type": "boolean"
+							},
 							"on_success": {
 								"description": "Feedback configuration for successful checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail": {
 								"description": "Feedback configuration for failed checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail_action": {
 								"description": "Simple action on failure (e.g., 'block')",
@@ -11417,7 +11740,8 @@
 								"description": "Message to return when guardrail triggers",
 								"type": "string"
 							}
-						}
+						},
+						"additionalProperties": {}
 					},
 					"dry_run": {
 						"description": "When true, return the request body and a diff against the current guardrail without updating",
