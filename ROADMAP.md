@@ -52,6 +52,16 @@ to check if you used 0.17.0 or earlier.
 Clerk auth mode still works in 0.17.1 and is deprecated. Its removal is planned
 for 0.18.0, on or after January 31, 2027.
 
+## Completed 2026-12-24 (0.17.1)
+
+- Published 0.17.1: tag `v0.17.1` at
+  `168381c053ac912b300da6d686cc20f08faa6675`, GitHub Latest, npm dist-tag
+  `latest` with SLSA provenance, and the MCP Registry entry at 0.17.1. Release
+  workflow [51706924554](https://github.com/CodesWhat/portkey-admin-mcp/actions/runs/51706924554)
+  succeeded.
+- LobeHub was updated to 0.17.1, Glama published 0.17.1 and the site manual is
+  live on 0.17.1. See `docs/DISTRIBUTION.md`.
+
 ## Completed 2026-12-24 (0.17.0)
 
 - Published 0.17.0: tag `v0.17.0` at
@@ -588,7 +598,7 @@ path can be checked during the next maintenance pass.
   archived. The fork branch was last pinned to v0.17.0.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
   merged on 2026-09-13.
-- Glama: synced to `d38866b` and published 0.17.0 on 2026-12-24 with 226 tools.
+- Glama: synced to `e263041` and published 0.17.1 on 2026-12-24.
   It is synced only on the last release of a run (maintainer decision
   2026-11-27). Generated descriptions and quality-score evaluation can lag the
   inventory. See the dated publication record in `docs/DISTRIBUTION.md`.
