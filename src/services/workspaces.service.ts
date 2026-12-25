@@ -4,6 +4,9 @@ import { BaseService } from "./base.service.js";
 export interface WorkspaceDefaults {
 	is_default?: number;
 	metadata?: Record<string, string>;
+	input_guardrails?: string[];
+	output_guardrails?: string[];
+	user_api_key_config?: string | null;
 	object: "workspace";
 }
 
@@ -239,17 +242,23 @@ export class WorkspacesService extends BaseService {
 		);
 	}
 
-	async createWorkspace(data: CreateWorkspaceRequest): Promise<Workspace> {
-		return this.post<Workspace>("/admin/workspaces", data);
+	async createWorkspace(
+		data: CreateWorkspaceRequest,
+		sentSecrets?: unknown,
+	): Promise<Workspace> {
+		return this.post<Workspace>("/admin/workspaces", data, sentSecrets);
 	}
 
 	async updateWorkspace(
 		workspaceId: string,
 		data: UpdateWorkspaceRequest,
+		sentSecrets?: unknown,
 	): Promise<{ success: true }> {
 		await this.put<Record<string, never>>(
 			`/admin/workspaces/${this.encodePathSegment(workspaceId)}`,
 			data,
+			undefined,
+			sentSecrets,
 		);
 		return { success: true };
 	}

@@ -315,7 +315,7 @@ export function registerLimitsTools(
 		"list_usage_limits",
 		{
 			description:
-				"List cumulative cost or token usage-limit policies with current conditions, grouping, reset schedule, status, and scope. Filter by workspace, policy type, status, and pagination.",
+				"List cumulative cost or token budget policies; returns total and each policy's id, limit, conditions, grouping, reset schedule, status and scope. Use list_rate_limits for per-minute to per-week throttles, and list_usage_limit_entities for one policy's usage per grouped value. Filter by workspace, type or status; pages start at 0.",
 			inputSchema: LIMITS_TOOL_SCHEMAS.listUsageLimits,
 		},
 		async (params) => {
@@ -342,7 +342,7 @@ export function registerLimitsTools(
 		"create_usage_limit",
 		{
 			description:
-				"Create a cumulative cost or token usage-limit policy with non-empty conditions and grouping. A periodic reset can be weekly, monthly, or omitted for a cumulative lifetime limit.",
+				"Create a cumulative cost or token budget policy and return its id. For request or token throttling use create_rate_limit; for one API key's own budget use create_api_key or update_api_key. Conditions and group_by must be non-empty; type and group_by can't be updated later. Reset is weekly, monthly, or omitted for a lifetime limit.",
 			inputSchema: LIMITS_TOOL_SCHEMAS.createUsageLimit,
 		},
 		async (params) => {

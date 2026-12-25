@@ -261,8 +261,9 @@ describe("update_config dry_run", () => {
 		assert.deepEqual(result.changes, [
 			{
 				path: "config.targets[0].api_key",
-				op: "remove",
+				op: "replace",
 				before: "[REDACTED]",
+				after: "[REDACTED]",
 			},
 		]);
 		assert.equal(writeCalls().length, 0);

@@ -10,8 +10,8 @@ import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 // names (a credential first, a harmless copy last), names spelled with
 // unicode escapes (`api_key`), whitespace, nesting past the redaction
 // depth cap, and a cut-off tail. It plants secrets under credential names
-// (api_key, Authorization, x-api-key, password, client_secret) and under a
-// bare `key`, and calls the function on a write route for an integration,
+// (api_key, Authorization, x-api-key, password, client_secret), under the
+// extra_headers map, in URL query parameters and under a bare `key`, and calls the function on a write route for an integration,
 // provider or virtual key and on routes that aren't one.
 //
 // Invariants, checked against the planted secrets and a JSON.parse of the
@@ -52,6 +52,7 @@ const CREDENTIAL_NAMES = [
 	"authorization",
 	"password",
 	"client_secret",
+	"extra_headers",
 ];
 const BENIGN_NAMES = [
 	"name",
@@ -64,6 +65,7 @@ const BENIGN_NAMES = [
 	"enabled",
 ];
 const BARE_KEY_NAMES = ["key", "Key", "KEY"];
+const QUERY_NAMES = ["api-key", "sig", "code", "token", "key"];
 const INNER_NAMES = ["a", "b", "c"];
 const WORDS = ["alpha", "beta", "gamma", "delta", "n", "x y"];
 const ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -189,7 +191,7 @@ class Builder {
 		const out: Member[] = [];
 		const count = this.input.consumeIntegralInRange(1, 6);
 		for (let i = 0; i < count; i++) {
-			switch (this.input.consumeIntegralInRange(0, 5)) {
+			switch (this.input.consumeIntegralInRange(0, 6)) {
 				case 0: {
 					const name = pick(this.input, BENIGN_NAMES);
 					this.benign.add(name);
@@ -266,6 +268,18 @@ class Builder {
 							`{${this.credentialName()}:${this.secretValue(secret, 1)}}`,
 							depth,
 						),
+					});
+					break;
+				}
+				case 6: {
+					// A credential in the query of a URL under a harmless name.
+					this.harmless = false;
+					const secret = this.secret();
+					this.credentialSecrets.push(secret);
+					const name = pick(this.input, QUERY_NAMES);
+					out.push({
+						name: quoted(this.input, "webhook"),
+						value: quoted(this.input, `https://h.example/x?${name}=${secret}`),
 					});
 					break;
 				}

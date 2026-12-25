@@ -393,7 +393,9 @@ function guardrailTools(guardrails: Record<string, unknown> = {}) {
 	const schema = (name: string): z.ZodObject => {
 		const config = configs.get(name);
 		assert.ok(config, `expected ${name} config`);
-		return z.object(config.inputSchema as Record<string, z.ZodType>);
+		// A tool registers either a raw shape or a whole object schema.
+		const input = config.inputSchema as z.ZodObject | Record<string, z.ZodType>;
+		return input instanceof z.ZodObject ? input : z.object(input);
 	};
 	return { configs, schema, tool };
 }
@@ -1278,7 +1280,11 @@ describe("integration workspace access edge cases", () => {
 	it("builds per-workspace limits while leaving global access unchanged", async () => {
 		let received: unknown;
 		const callback = callbacksForDomain("integrations", {
+			workspaces: {
+				getWorkspace: async (id: string) => ({ id, slug: id }),
+			},
 			integrations: {
+				listIntegrationWorkspaces: async () => ({ total: 0, data: [] }),
 				updateIntegrationWorkspaces: async (slug: string, params: unknown) => {
 					received = [slug, params];
 					return { success: true };
@@ -1532,7 +1538,8 @@ function generateMaskingCase(rng: () => number, sentinels: string[]) {
 	const credentialValue = (): Generated => {
 		const roll = rng();
 		if (roll < 0.6) return { input: sentinel(), expected: MASKED };
-		if (roll < 0.7) return { input: null, expected: MASKED };
+		if (roll < 0.65) return { input: null, expected: null };
+		if (roll < 0.7) return { input: "", expected: "" };
 		if (roll < 0.8) return { input: 12345, expected: MASKED };
 		if (roll < 0.85) return { input: true, expected: MASKED };
 		if (roll < 0.93) {
@@ -1554,9 +1561,16 @@ function generateMaskingCase(rng: () => number, sentinels: string[]) {
 
 	const customHeaders = (): Generated => {
 		const name = pick(["Authorization", "x-api-key", "X-Custom", "cookie"]);
-		const shape = Math.floor(rng() * 3);
+		const shape = Math.floor(rng() * 4);
 		if (shape === 0) {
 			return { input: { [name]: sentinel() }, expected: { [name]: MASKED } };
+		}
+		if (shape === 3) {
+			// Inside a header map every leaf is masked, null and empty included.
+			return {
+				input: { [name]: null, empty: "" },
+				expected: { [name]: MASKED, empty: MASKED },
+			};
 		}
 		if (shape === 1) {
 			return {
@@ -1818,6 +1832,7 @@ describe("integrations tool guard corpus", () => {
 	it("requires global_workspace_access_enabled whenever a global limit is set", async () => {
 		let calls = 0;
 		const callback = integrationsWith({
+			getIntegration: async () => ({}),
 			updateIntegrationWorkspaces: async () => {
 				calls++;
 				return { success: true };
@@ -1858,6 +1873,7 @@ describe("integrations tool guard corpus", () => {
 	it("builds global usage limits from either credit limit or alert threshold alone", async () => {
 		const received: Array<{ global_workspace_access?: unknown }> = [];
 		const callback = integrationsWith({
+			getIntegration: async () => ({}),
 			updateIntegrationWorkspaces: async (
 				_slug: string,
 				params: { global_workspace_access?: unknown },

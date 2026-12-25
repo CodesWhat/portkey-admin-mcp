@@ -7,13 +7,13 @@ import {
 	type IncomingMessage,
 	type ServerResponse,
 } from "node:http";
-import net from "node:net";
 import { describe, it, mock } from "node:test";
 import { McpServer } from "@modelcontextprotocol/server";
 import { Logger } from "../src/lib/logger.js";
 import { parseConfiguredToolDomains } from "../src/lib/mcp-server.js";
 import { getSharedPortkeyService } from "../src/services/index.js";
 import { TOOL_DOMAIN_NAMES } from "../src/tools/index.js";
+import { getFreePort } from "./helpers/free-port.js";
 import {
 	OPENSSL_AVAILABLE,
 	writeSelfSignedCertFiles,
@@ -167,50 +167,6 @@ async function withListeningApp(
 			await closeServer(server);
 		}
 	});
-}
-
-async function probeFreePort(): Promise<number> {
-	const server = net.createServer();
-	await new Promise<void>((resolveListen, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", resolveListen);
-	});
-	const address = server.address();
-	assert.ok(address && typeof address !== "string");
-	const { port } = address;
-	await new Promise<void>((resolveClose, reject) => {
-		server.close((error) => (error ? reject(error) : resolveClose()));
-	});
-	return port;
-}
-
-/**
- * The runtime reads PORT before it listens and config rejects PORT=0, so these
- * tests cannot bind port 0 and read the port back. Instead the candidate is
- * bound a second time right before it is handed out, and a port that was
- * taken in between (EADDRINUSE) is replaced by a fresh one.
- */
-async function getFreePort(): Promise<number> {
-	for (let attempt = 0; attempt < 10; attempt++) {
-		const port = await probeFreePort();
-		const confirm = net.createServer();
-		try {
-			await new Promise<void>((resolveListen, reject) => {
-				confirm.once("error", reject);
-				confirm.listen(port, "127.0.0.1", resolveListen);
-			});
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
-				continue;
-			}
-			throw error;
-		}
-		await new Promise<void>((resolveClose, reject) => {
-			confirm.close((error) => (error ? reject(error) : resolveClose()));
-		});
-		return port;
-	}
-	assert.fail("no free port found after 10 attempts");
 }
 
 async function waitUntilListening(server: HttpServer): Promise<void> {

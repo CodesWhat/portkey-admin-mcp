@@ -19,6 +19,8 @@ import { applyChanges, type Json, normalise } from "./lib/json-diff-oracle.js";
 //   - The forward and reverse diffs have the same length.
 //   - Equal values, a clone included, give no changes.
 //   - diffRedacted reports the same paths and ops as diffJson.
+//   - At an api_key, not below one or a header map, diffRedacted shows null and
+//     "" as they are and masks anything else.
 
 const KEYS = [
 	"__proto__",
@@ -36,7 +38,17 @@ const KEYS = [
 	"b",
 	"api_key",
 	"custom_headers",
+	"extra_headers",
 ];
+
+// A change at an api_key that isn't inside another credential key or a header
+// map.
+function isTopApiKey(path: string): boolean {
+	return (
+		/(?:^|\.)api_key$/.test(path) &&
+		!/api_key|custom_headers|extra_headers/.test(path.slice(0, -7))
+	);
+}
 
 function key(input: FuzzedDataProvider): string {
 	const index = input.consumeIntegralInRange(0, KEYS.length);
@@ -147,6 +159,13 @@ function check(before: Json, after: Json): void {
 	redacted.forEach((change, i) => {
 		assert.equal(change.path, forward[i]?.path, note);
 		assert.equal(change.op, forward[i]?.op, note);
+		if (!isTopApiKey(change.path)) return;
+		for (const side of ["before", "after"] as const) {
+			if (!(side in change)) continue;
+			const raw = forward[i]?.[side];
+			const shown = raw === null || raw === "" ? raw : "[REDACTED]";
+			assert.deepStrictEqual(change[side], shown, note);
+		}
 	});
 }
 

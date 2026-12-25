@@ -384,7 +384,7 @@ describe("config writes reject the redaction marker", () => {
 		}
 	});
 
-	it("sends only provider and virtual_key for each target", async () => {
+	it("sends every target field, not only provider and virtual_key", async () => {
 		writeResponse = { id: "cfg-2", version_id: "v-1" };
 		await configTool("create_config")({
 			name: "New",
@@ -397,7 +397,10 @@ describe("config writes reject the redaction marker", () => {
 		assert.ok(post, "create_config should POST");
 		assert.deepEqual(
 			(post.body as { config: { targets: unknown } }).config.targets,
-			[{ provider: "openai" }, { virtual_key: "vk-1" }],
+			[
+				{ provider: "openai", api_key: "real-key", weight: 1 },
+				{ virtual_key: "vk-1" },
+			],
 		);
 	});
 
@@ -674,10 +677,9 @@ describe("a read then a write of a masked URL", () => {
 			});
 
 			assert.deepEqual(methods(), ["GET", "PUT"]);
-			// Targets replace whole and carry only provider and virtual_key, so
-			// custom_host is accepted here but not sent.
+			// Targets replace whole, and a real custom_host is sent as given.
 			const body = calls[1]?.body as { config?: unknown } | undefined;
-			assert.deepEqual(body?.config, { targets: [{ provider: "openai" }] });
+			assert.deepEqual(body?.config, storedConfig);
 		});
 	}
 

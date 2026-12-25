@@ -3831,7 +3831,8 @@ describe("workspaces tools guards", () => {
 		created_at: "2026-01-01T00:00:00.000Z",
 		last_updated_at: "2026-02-02T00:00:00.000Z",
 		is_default: 1,
-		defaults: { is_default: 0, metadata: { team: "eng" } },
+		// The stored copy says 0; the top-level flag is shown in its place.
+		defaults: { is_default: 1, metadata: { team: "eng" } },
 		usage_limits: [{ type: "cost", credit_limit: 10 }],
 		rate_limits: [{ type: "requests", unit: "rpm", value: 5 }],
 	};
@@ -3995,6 +3996,7 @@ describe("workspaces tools guards", () => {
 	it("update_workspace keeps falsy and single-key defaults", async () => {
 		const updates: unknown[] = [];
 		const callbacks = workspaceCallbacks({
+			getWorkspace: async () => ({ defaults: null }),
 			updateWorkspace: async (id: string, params: unknown) => {
 				updates.push([id, params]);
 				return { success: true };

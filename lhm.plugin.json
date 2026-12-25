@@ -1,7 +1,7 @@
 {
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
-	"version": "0.17.0",
+	"version": "0.17.1",
 	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
@@ -1832,7 +1832,7 @@
 		},
 		{
 			"name": "list_scim_group_mappings",
-			"description": "List SCIM group to workspace role mappings through the organisation auth settings API, with page, page_size and workspace, group and role filters. Use this with an organisation API key that has the organisation_auth.read scope. list_scim_workspace_mappings lists SCIM group to workspace mappings through the older /scim/workspaces route instead. Use this one when you also need to change a mapping's role with update_scim_group_mapping, which the /scim/workspaces tools cannot do; mapping ids are not interchangeable between the two sets of tools. Returns total_count and the current page.",
+			"description": "List SCIM group to workspace role mappings through the organisation auth settings API (organisation API key, organisation_auth.read scope). Pick this over list_scim_workspace_mappings (older /scim/workspaces route) when you'll change a role; a mapping id from one set doesn't work in the other. Filter by workspace, group or role; returns total_count and the current page.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1875,7 +1875,7 @@
 		},
 		{
 			"name": "create_scim_group_mapping",
-			"description": "Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
+			"description": "Map a SCIM group to a workspace role (admin, manager or member) through the organisation auth settings API (organisation API key, organisation_auth.update scope). Prefer it to create_scim_workspace_mapping (older /scim/workspaces route) since the role can be updated later; a mapping id from one set doesn't work in the other. This changes who gets access automatically. Provide scim_group_id or scim_group_name; a new name is created. Reposting returns the existing mapping.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1913,7 +1913,7 @@
 		},
 		{
 			"name": "update_scim_group_mapping",
-			"description": "Change the role an existing SCIM group mapping grants, which changes workspace access for every member of that group. Only the role changes; the workspace and group stay as they are. Inspect list_scim_group_mappings first. There is no equivalent in the /scim/workspaces tools, which can only create and delete. Repeating the same role is safe. Returns the mapping. Requires an organisation API key with the organisation_auth.update scope.",
+			"description": "Change a SCIM group mapping's role through the organisation auth settings API (organisation API key, organisation_auth.update scope). The /scim/workspaces tools can't update, and a mapping id from that set doesn't work here; get the id from list_scim_group_mappings. This changes access for every group member; workspace and group stay as they are. Repeating a role is safe. Returns the mapping.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1941,7 +1941,7 @@
 		},
 		{
 			"name": "delete_scim_group_mapping",
-			"description": "Delete a SCIM group mapping by id through the organisation auth settings API, so the group stops granting that workspace role. Other mappings for the same SCIM group are not affected, and the SCIM group and workspace are not deleted. Inspect list_scim_group_mappings first. delete_scim_workspace_mapping does the same through the older /scim/workspaces route using a mapping_id from list_scim_workspace_mappings; use the tool that matches where the id came from. Requires an organisation API key with the organisation_auth.update scope.",
+			"description": "Delete a SCIM group mapping through the organisation auth settings API (organisation API key, organisation_auth.update scope), so the group stops granting that workspace role. Use it for ids from list_scim_group_mappings; a mapping id from the /scim/workspaces set doesn't work here (use delete_scim_workspace_mapping). Other mappings, the SCIM group and the workspace are not deleted.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2332,7 +2332,7 @@
 		},
 		{
 			"name": "list_scim_workspace_mappings",
-			"description": "List identity-provider SCIM group mappings that automatically grant Portkey workspace roles. Use it to audit provisioned access or obtain mapping_id before delete_scim_workspace_mapping; filter by workspace, group, or role and page through large directories. This reads mappings only and does not query individual workspace members. This is the older /scim/workspaces route. With an organisation API key that has the organisation_auth.read scope, list_scim_group_mappings reads the organisation auth settings API instead, with page/page_size paging and ids that update_scim_group_mapping accepts. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List SCIM group to workspace role mappings through the older /scim/workspaces route, which needs an organisation API key. With organisation_auth.read, prefer list_scim_group_mappings (organisation auth settings API), whose roles can be updated; a mapping id from one set doesn't work in the other. Use this to audit access or get mapping_id for delete_scim_workspace_mapping; filter by workspace, group or role. It doesn't list workspace members. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2374,7 +2374,7 @@
 		},
 		{
 			"name": "create_scim_workspace_mapping",
-			"description": "Map one identity-provider SCIM group to a Portkey workspace role so current and future group members receive access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the Portkey SCIM group before the IdP provisions it. Use list_scim_groups to discover existing groups and list_workspaces for the workspace ID. This changes access provisioning and is distinct from add_workspace_member, which grants one user directly. This is the older /scim/workspaces route and its mappings cannot be updated, only deleted; create_scim_group_mapping is the organisation auth settings equivalent, usable with an organisation API key that has the organisation_auth.update scope, and its mappings can be changed with update_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Map a SCIM group to a workspace role through the older /scim/workspaces route, which needs an organisation API key. With organisation_auth.update, prefer create_scim_group_mapping (organisation auth settings API), since mappings made here can't be updated; a mapping id from one set doesn't work in the other. Current and future group members get access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the group before the IdP provisions it. Find groups with list_scim_groups and workspaces with list_workspaces. To grant one user, use add_workspace_member. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2411,7 +2411,7 @@
 		},
 		{
 			"name": "delete_scim_workspace_mapping",
-			"description": "Delete a SCIM group-to-workspace mapping by mapping_id and stop future group updates from affecting that workspace. Existing provisioned members remain in the workspace and must be managed separately. Inspect list_scim_workspace_mappings first; this does not delete the identity-provider group or the Portkey workspace. Use it with a mapping_id from list_scim_workspace_mappings; ids from list_scim_group_mappings belong to delete_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Delete a SCIM group to workspace mapping through the older /scim/workspaces route, which needs an organisation API key. Use it for a mapping_id from list_scim_workspace_mappings; a mapping id from the organisation auth settings set doesn't work here (use delete_scim_group_mapping). Later group updates stop affecting the workspace; provisioned members remain. The IdP group and workspace are not deleted. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2666,7 +2666,7 @@
 		},
 		{
 			"name": "update_workspace",
-			"description": "Update a workspace's name, slug, description, default flag, or metadata by id, unlike update_workspace_member which changes role assignments within a workspace. Only provided fields change and updates take effect immediately; changing the slug can break URLs, API key references, and other external links, so confirm no dependencies first.",
+			"description": "Update a workspace's name, slug, description, default flag, metadata, or default guardrails and config by id, unlike update_workspace_member which changes role assignments within a workspace. Only provided fields change (metadata and each guardrail list are replaced whole) and updates take effect immediately; changing the slug can break URLs, API key references, and other external links, so confirm no dependencies first. Changing any default reads the current defaults, overlays the passed fields and writes them back, and Portkey has no conditional writes, so concurrent updates to the same workspace can overwrite each other. Serialize them.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3036,7 +3036,7 @@
 		},
 		{
 			"name": "get_config",
-			"description": "Get one config by slug and return its routing, cache, retry, and target settings. Requires a known slug; use list_configs to discover one before editing.",
+			"description": "Get one config by slug and return the whole stored config: every routing, cache, retry, and target setting, with credential-like values such as a target's api_key, and URL passwords, masked as [REDACTED]. Requires a known slug; use list_configs to discover one. Read a config here before replacing its targets.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3102,18 +3102,173 @@
 						"enum": ["loadbalance", "fallback"]
 					},
 					"targets": {
-						"description": "Array of target providers with virtual keys",
+						"description": "Routing targets, sent as given for Portkey to validate. An empty target, or one with only null values, is refused",
 						"type": "array",
 						"items": {
 							"type": "object",
 							"properties": {
+								"strategy": {
+									"description": "Routing strategy over nested targets, such as {mode}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
 								"provider": {
 									"description": "Provider slug to route requests to",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"api_key": {
+									"description": "Provider API key",
+									"type": ["string", "null"]
 								},
 								"virtual_key": {
 									"description": "Virtual key slug to use for this routing target",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"cache": {
+									"description": "Cache settings: {mode, max_age}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"retry": {
+									"description": "Retry settings: {attempts, on_status_codes}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"weight": {
+									"description": "Load balancing weight",
+									"type": ["number", "null"]
+								},
+								"on_status_codes": {
+									"description": "Status codes that trigger fallback",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": ["number", "string"]
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"targets": {
+									"description": "Nested targets with these same fields",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"propertyNames": {
+													"type": "string"
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"request_timeout": {
+									"description": "Timeout in ms",
+									"type": ["number", "null"]
+								},
+								"custom_host": {
+									"description": "Base URL to use for the provider",
+									"type": ["string", "null"]
+								},
+								"forward_headers": {
+									"description": "Header names to forward to the provider",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"passthrough": {
+									"description": "When true, the target doesn't require provider; the provider is resolved from the incoming request.",
+									"type": ["boolean", "null"]
+								},
+								"override_params": {
+									"description": "Params that override the request's",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"default_params": {
+									"description": "Params used when the request omits them",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"drop_params": {
+									"description": "Paths of params to remove from the request",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								}
 							},
 							"additionalProperties": {}
@@ -3132,7 +3287,7 @@
 		},
 		{
 			"name": "update_config",
-			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace whole), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask list_config_versions shows in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
+			"description": "Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace as a whole list, so read them with get_config first and send every target back complete, supplying again any value shown as [REDACTED]), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask get_config and list_config_versions show in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -3182,18 +3337,173 @@
 						"enum": ["loadbalance", "fallback"]
 					},
 					"targets": {
-						"description": "Array of target providers",
+						"description": "Replaces all targets. Read them with get_config first and send each back complete, with any value shown as [REDACTED] supplied again",
 						"type": "array",
 						"items": {
 							"type": "object",
 							"properties": {
+								"strategy": {
+									"description": "Routing strategy over nested targets, such as {mode}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
 								"provider": {
 									"description": "Provider slug to route requests to",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"api_key": {
+									"description": "Provider API key",
+									"type": ["string", "null"]
 								},
 								"virtual_key": {
 									"description": "Virtual key slug to use for this routing target",
-									"type": "string"
+									"type": ["string", "null"]
+								},
+								"cache": {
+									"description": "Cache settings: {mode, max_age}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"retry": {
+									"description": "Retry settings: {attempts, on_status_codes}",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"weight": {
+									"description": "Load balancing weight",
+									"type": ["number", "null"]
+								},
+								"on_status_codes": {
+									"description": "Status codes that trigger fallback",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": ["number", "string"]
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"targets": {
+									"description": "Nested targets with these same fields",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"propertyNames": {
+													"type": "string"
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"request_timeout": {
+									"description": "Timeout in ms",
+									"type": ["number", "null"]
+								},
+								"custom_host": {
+									"description": "Base URL to use for the provider",
+									"type": ["string", "null"]
+								},
+								"forward_headers": {
+									"description": "Header names to forward to the provider",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"passthrough": {
+									"description": "When true, the target doesn't require provider; the provider is resolved from the incoming request.",
+									"type": ["boolean", "null"]
+								},
+								"override_params": {
+									"description": "Params that override the request's",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"default_params": {
+									"description": "Params used when the request omits them",
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"drop_params": {
+									"description": "Paths of params to remove from the request",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								}
 							},
 							"additionalProperties": {}
@@ -3708,7 +4018,7 @@
 						"description": "Provider slug (e.g., 'openai', 'anthropic', 'azure-openai', 'google')"
 					},
 					"key": {
-						"description": "Provider API key; omit when secret_mappings supplies key",
+						"description": "Provider API key; omit when secret_mappings or AWS or Vertex credentials supply it",
 						"type": "string"
 					},
 					"note": {
@@ -3830,6 +4140,50 @@
 						"description": "Requests per minute limit",
 						"type": "number",
 						"exclusiveMinimum": 0
+					},
+					"aws_auth_type": {
+						"description": "Bedrock auth: accessKey or assumedRole",
+						"type": "string"
+					},
+					"aws_access_key_id": {
+						"description": "AWS access key ID",
+						"type": "string"
+					},
+					"aws_secret_access_key": {
+						"description": "AWS secret access key",
+						"type": "string"
+					},
+					"aws_region": {
+						"description": "AWS region",
+						"type": "string"
+					},
+					"aws_role_arn": {
+						"description": "AWS role ARN",
+						"type": "string"
+					},
+					"aws_external_id": {
+						"description": "AWS external ID",
+						"type": "string"
+					},
+					"vertex_project_id": {
+						"description": "Vertex AI project ID",
+						"type": "string"
+					},
+					"vertex_region": {
+						"description": "Vertex AI region",
+						"type": "string"
+					},
+					"vertex_service_account_json": {
+						"description": "Vertex AI service account JSON",
+						"type": "object",
+						"propertyNames": {
+							"type": "string"
+						},
+						"additionalProperties": {}
+					},
+					"workers_ai_account_id": {
+						"description": "Workers AI account ID",
+						"type": "string"
 					}
 				},
 				"required": ["name", "provider"],
@@ -3913,9 +4267,35 @@
 						"maximum": 365
 					},
 					"rate_limit_rpm": {
-						"description": "New rate limit in requests per minute",
+						"description": "Requests per minute; other stored rate limits are kept",
 						"type": "number",
 						"exclusiveMinimum": 0
+					},
+					"rate_limits": {
+						"description": "Replaces all rate limits; not with rate_limit_rpm",
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"type": {
+									"type": "string",
+									"enum": ["requests", "tokens"],
+									"description": "Whether the limit counts requests or tokens"
+								},
+								"unit": {
+									"type": "string",
+									"enum": ["rpd", "rph", "rpm", "rps", "rpw"],
+									"description": "Rate window unit for the request or token count"
+								},
+								"value": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991,
+									"description": "Maximum count in the selected rate window"
+								}
+							},
+							"required": ["type", "unit", "value"]
+						}
 					},
 					"deployment_configurations": {
 						"description": "Replacement Azure deployment configurations",
@@ -4284,7 +4664,7 @@
 		},
 		{
 			"name": "update_api_key",
-			"description": "Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them.",
+			"description": "Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them. Passing any default_* argument also reads the key's defaults, overlays the passed fields and writes them back, so serialize those too.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -4337,12 +4717,12 @@
 						"maximum": 365
 					},
 					"rate_limit_rpm": {
-						"description": "New rate limit in requests per minute",
+						"description": "Requests per minute; other stored rate limits are kept",
 						"type": "number",
 						"exclusiveMinimum": 0
 					},
 					"rate_limits": {
-						"description": "Replacement request or token rate limits, or null to clear",
+						"description": "Replaces all rate limits, or null to clear; not with rate_limit_rpm",
 						"anyOf": [
 							{
 								"type": "array",
@@ -4780,18 +5160,30 @@
 								},
 								"description": {
 									"description": "Function description",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"parameters": {
 									"description": "Function parameters schema",
-									"type": "object",
-									"propertyNames": {
-										"type": "string"
-									},
-									"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"strict": {
+									"description": "Enforce the parameter schema exactly",
+									"type": ["boolean", "null"]
 								}
 							},
-							"required": ["name"]
+							"required": ["name"],
+							"additionalProperties": {}
 						}
 					},
 					"tools": {
@@ -4802,10 +5194,10 @@
 							"properties": {
 								"type": {
 									"type": "string",
-									"const": "function",
-									"description": "Tool type"
+									"description": "Tool type, usually 'function'"
 								},
 								"function": {
+									"description": "Required when type is 'function', unless name is set",
 									"type": "object",
 									"properties": {
 										"name": {
@@ -4814,22 +5206,34 @@
 										},
 										"description": {
 											"description": "Function description",
-											"type": "string"
+											"type": ["string", "null"]
 										},
 										"parameters": {
 											"description": "Function parameters schema",
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
+											"anyOf": [
+												{
+													"type": "object",
+													"propertyNames": {
+														"type": "string"
+													},
+													"additionalProperties": {}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"strict": {
+											"description": "Enforce the parameter schema exactly",
+											"type": ["boolean", "null"]
 										}
 									},
 									"required": ["name"],
-									"description": "Function definition"
+									"additionalProperties": {}
 								}
 							},
-							"required": ["type", "function"]
+							"required": ["type"],
+							"additionalProperties": {}
 						}
 					},
 					"tool_choice": {
@@ -5027,18 +5431,30 @@
 								},
 								"description": {
 									"description": "Function description",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"parameters": {
 									"description": "Function parameters schema",
-									"type": "object",
-									"propertyNames": {
-										"type": "string"
-									},
-									"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"strict": {
+									"description": "Enforce the parameter schema exactly",
+									"type": ["boolean", "null"]
 								}
 							},
-							"required": ["name"]
+							"required": ["name"],
+							"additionalProperties": {}
 						}
 					},
 					"tools": {
@@ -5049,10 +5465,10 @@
 							"properties": {
 								"type": {
 									"type": "string",
-									"const": "function",
-									"description": "Tool type"
+									"description": "Tool type, usually 'function'"
 								},
 								"function": {
+									"description": "Required when type is 'function', unless name is set",
 									"type": "object",
 									"properties": {
 										"name": {
@@ -5061,22 +5477,34 @@
 										},
 										"description": {
 											"description": "Function description",
-											"type": "string"
+											"type": ["string", "null"]
 										},
 										"parameters": {
 											"description": "Function parameters schema",
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
+											"anyOf": [
+												{
+													"type": "object",
+													"propertyNames": {
+														"type": "string"
+													},
+													"additionalProperties": {}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"strict": {
+											"description": "Enforce the parameter schema exactly",
+											"type": ["boolean", "null"]
 										}
 									},
 									"required": ["name"],
-									"description": "Function definition"
+									"additionalProperties": {}
 								}
 							},
-							"required": ["type", "function"]
+							"required": ["type"],
+							"additionalProperties": {}
 						}
 					},
 					"tool_choice": {
@@ -5208,46 +5636,144 @@
 						"properties": {
 							"max_tokens": {
 								"description": "Maximum tokens to generate",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"temperature": {
 								"description": "Sampling temperature (0-2)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_p": {
 								"description": "Top-p sampling (0-1)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 1
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_k": {
 								"description": "Top-k sampling",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"presence_penalty": {
 								"description": "Presence penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"frequency_penalty": {
 								"description": "Frequency penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"stop": {
 								"description": "Stop sequences",
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
+								"anyOf": [
+									{
+										"anyOf": [
+											{
+												"type": "string"
+											},
+											{
+												"type": "array",
+												"items": {
+													"type": "string"
+												}
+											}
+										]
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"max_completion_tokens": {
+								"description": "Maximum completion tokens",
+								"anyOf": [
+									{
+										"type": "integer",
+										"exclusiveMinimum": 0,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"seed": {
+								"description": "Sampling seed",
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"response_format": {
+								"description": "Output format, such as JSON schema",
+								"anyOf": [
+									{
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {}
+									},
+									{
+										"type": "null"
+									}
+								]
 							}
-						}
+						},
+						"additionalProperties": {}
 					}
 				},
 				"required": ["prompt_id", "variables"],
@@ -5307,6 +5833,9 @@
 							}
 						},
 						"required": ["client_id", "app", "env"],
+						"additionalProperties": {
+							"type": "string"
+						},
 						"description": "Billing metadata - client_id, app, env are REQUIRED for cost attribution"
 					},
 					"hyperparameters": {
@@ -5315,46 +5844,144 @@
 						"properties": {
 							"max_tokens": {
 								"description": "Maximum tokens to generate",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"temperature": {
 								"description": "Sampling temperature (0-2)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_p": {
 								"description": "Top-p sampling (0-1)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 1
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_k": {
 								"description": "Top-k sampling",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"presence_penalty": {
 								"description": "Presence penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"frequency_penalty": {
 								"description": "Frequency penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"stop": {
 								"description": "Stop sequences",
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
+								"anyOf": [
+									{
+										"anyOf": [
+											{
+												"type": "string"
+											},
+											{
+												"type": "array",
+												"items": {
+													"type": "string"
+												}
+											}
+										]
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"max_completion_tokens": {
+								"description": "Maximum completion tokens",
+								"anyOf": [
+									{
+										"type": "integer",
+										"exclusiveMinimum": 0,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"seed": {
+								"description": "Sampling seed",
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"response_format": {
+								"description": "Output format, such as JSON schema",
+								"anyOf": [
+									{
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {}
+									},
+									{
+										"type": "null"
+									}
+								]
 							}
-						}
+						},
+						"additionalProperties": {}
 					}
 				},
 				"required": ["prompt_id", "variables", "metadata"],
@@ -5472,18 +6099,30 @@
 								},
 								"description": {
 									"description": "Function description",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"parameters": {
 									"description": "Function parameters schema",
-									"type": "object",
-									"propertyNames": {
-										"type": "string"
-									},
-									"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"strict": {
+									"description": "Enforce the parameter schema exactly",
+									"type": ["boolean", "null"]
 								}
 							},
-							"required": ["name"]
+							"required": ["name"],
+							"additionalProperties": {}
 						}
 					},
 					"tools": {
@@ -5494,10 +6133,10 @@
 							"properties": {
 								"type": {
 									"type": "string",
-									"const": "function",
-									"description": "Tool type"
+									"description": "Tool type, usually 'function'"
 								},
 								"function": {
+									"description": "Required when type is 'function', unless name is set",
 									"type": "object",
 									"properties": {
 										"name": {
@@ -5506,22 +6145,34 @@
 										},
 										"description": {
 											"description": "Function description",
-											"type": "string"
+											"type": ["string", "null"]
 										},
 										"parameters": {
 											"description": "Function parameters schema",
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
+											"anyOf": [
+												{
+													"type": "object",
+													"propertyNames": {
+														"type": "string"
+													},
+													"additionalProperties": {}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"strict": {
+											"description": "Enforce the parameter schema exactly",
+											"type": ["boolean", "null"]
 										}
 									},
 									"required": ["name"],
-									"description": "Function definition"
+									"additionalProperties": {}
 								}
 							},
-							"required": ["type", "function"]
+							"required": ["type"],
+							"additionalProperties": {}
 						}
 					},
 					"tool_choice": {
@@ -5633,7 +6284,10 @@
 						"type": "string"
 					}
 				},
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": {
+					"type": "string"
+				}
 			},
 			"annotations": {
 				"readOnlyHint": true,
@@ -5644,7 +6298,7 @@
 		},
 		{
 			"name": "get_prompt_version",
-			"description": "Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, and model config for that version.",
+			"description": "Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, model config, and tool and function definitions for that version.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10782,7 +11436,8 @@
 									"additionalProperties": {}
 								}
 							},
-							"required": ["id"]
+							"required": ["id"],
+							"additionalProperties": {}
 						}
 					},
 					"actions": {
@@ -10797,49 +11452,185 @@
 								"description": "Whether to run checks asynchronously",
 								"type": "boolean"
 							},
+							"sequential": {
+								"description": "Whether to run checks one after another",
+								"type": "boolean"
+							},
 							"on_success": {
 								"description": "Feedback configuration for successful checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail": {
 								"description": "Feedback configuration for failed checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail_action": {
 								"description": "Simple action on failure (e.g., 'block')",
@@ -10849,7 +11640,8 @@
 								"description": "Message to return when guardrail triggers",
 								"type": "string"
 							}
-						}
+						},
+						"additionalProperties": {}
 					},
 					"workspace_id": {
 						"description": "Workspace ID to create the guardrail in",
@@ -10895,7 +11687,7 @@
 		},
 		{
 			"name": "replace_guardrail_mcp_servers",
-			"description": "Replace the complete MCP-server mapping set for one guardrail. Requires a guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. Read list_guardrail_mcp_servers first. Repeating the same complete map is safe.",
+			"description": "Replace the complete MCP-server mapping set for one guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. To add or replace one server and keep the rest, use upsert_guardrail_mcp_server. Read list_guardrail_mcp_servers first. Repeating the same map is safe. A mapping with no mcp_integration_capability_ids (capability_ids on reads) covers all tools on its server.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10926,14 +11718,38 @@
 								},
 								"mcp_integration_capability_ids": {
 									"description": "MCP integration capability UUIDs covered by this mapping",
-									"type": "array",
-									"items": {
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-									}
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"capability_ids": {
+									"description": "Alias for mcp_integration_capability_ids, the name reads return",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								}
-							}
+							},
+							"additionalProperties": {}
 						},
 						"description": "Complete MCP-server mapping set keyed by server UUID; an empty object clears every mapping"
 					}
@@ -10951,7 +11767,7 @@
 		},
 		{
 			"name": "upsert_guardrail_mcp_server",
-			"description": "Create or replace one guardrail mapping for one MCP server without changing mappings for other servers. Requires a guardrail with target mcp_tools. run_on defaults to both input and output. Use list_guardrail_mcp_servers to inspect the current mapping set first. Repeating the same mapping is safe.",
+			"description": "Add or replace one MCP-server mapping on a guardrail with target mcp_tools, leaving other servers' mappings unchanged. This replaces that server's whole mapping, so an omitted run_on goes back to both input and output, and omitted mcp_integration_capability_ids (capability_ids on reads) covers all tools on the server. To set the whole list and remove links left out, use replace_guardrail_mcp_servers. Use list_guardrail_mcp_servers to inspect the current set first. Repeating the same mapping is safe.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -10978,16 +11794,40 @@
 					},
 					"mcp_integration_capability_ids": {
 						"description": "MCP integration capability UUIDs covered by this mapping",
-						"type": "array",
-						"items": {
-							"type": "string",
-							"format": "uuid",
-							"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-						}
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"format": "uuid",
+									"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"capability_ids": {
+						"description": "Alias for mcp_integration_capability_ids, the name reads return",
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"format": "uuid",
+									"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"required": ["guardrail_id", "mcp_server_id"],
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": {}
 			},
 			"annotations": {
 				"title": "Upsert Guardrail MCP Server",
@@ -11040,7 +11880,8 @@
 									"additionalProperties": {}
 								}
 							},
-							"required": ["id"]
+							"required": ["id"],
+							"additionalProperties": {}
 						}
 					},
 					"actions": {
@@ -11055,49 +11896,185 @@
 								"description": "Whether to run checks asynchronously",
 								"type": "boolean"
 							},
+							"sequential": {
+								"description": "Whether to run checks one after another",
+								"type": "boolean"
+							},
 							"on_success": {
 								"description": "Feedback configuration for successful checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail": {
 								"description": "Feedback configuration for failed checks",
-								"type": "object",
-								"properties": {
-									"value": {
-										"description": "Feedback value",
-										"type": "number"
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": "number"
-									},
-									"metadata": {
-										"description": "Additional metadata",
+								"anyOf": [
+									{
 										"type": "object",
-										"propertyNames": {
-											"type": "string"
+										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
+											"value": {
+												"description": "Feedback value",
+												"type": ["number", "null"]
+											},
+											"weight": {
+												"description": "Feedback weight",
+												"type": ["number", "null"]
+											},
+											"metadata": {
+												"description": "Additional metadata",
+												"anyOf": [
+													{
+														"anyOf": [
+															{
+																"type": "string"
+															},
+															{
+																"type": "object",
+																"propertyNames": {
+																	"type": "string"
+																},
+																"additionalProperties": {}
+															}
+														]
+													},
+													{
+														"type": "null"
+													}
+												]
+											}
 										},
 										"additionalProperties": {}
+									},
+									{
+										"type": "null"
 									}
-								}
+								]
 							},
 							"on_fail_action": {
 								"description": "Simple action on failure (e.g., 'block')",
@@ -11107,7 +12084,8 @@
 								"description": "Message to return when guardrail triggers",
 								"type": "string"
 							}
-						}
+						},
+						"additionalProperties": {}
 					},
 					"dry_run": {
 						"description": "When true, return the request body and a diff against the current guardrail without updating",
@@ -11442,7 +12420,7 @@
 		},
 		{
 			"name": "list_usage_limits",
-			"description": "List cumulative cost or token usage-limit policies with current conditions, grouping, reset schedule, status, and scope. Filter by workspace, policy type, status, and pagination.",
+			"description": "List cumulative cost or token budget policies; returns total and each policy's id, limit, conditions, grouping, reset schedule, status and scope. Use list_rate_limits for per-minute to per-week throttles, and list_usage_limit_entities for one policy's usage per grouped value. Filter by workspace, type or status; pages start at 0.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11515,7 +12493,7 @@
 		},
 		{
 			"name": "create_usage_limit",
-			"description": "Create a cumulative cost or token usage-limit policy with non-empty conditions and grouping. A periodic reset can be weekly, monthly, or omitted for a cumulative lifetime limit.",
+			"description": "Create a cumulative cost or token budget policy and return its id. For request or token throttling use create_rate_limit; for one API key's own budget use create_api_key or update_api_key. Conditions and group_by must be non-empty; type and group_by can't be updated later. Reset is weekly, monthly, or omitted for a lifetime limit.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -13199,7 +14177,7 @@
 						"maximum": 365
 					},
 					"rate_limit_value": {
-						"description": "New rate limit value. Must be provided together with rate_limit_unit.",
+						"description": "Requests per window; needs rate_limit_unit. Other stored rate limits are kept.",
 						"type": "number",
 						"exclusiveMinimum": 0
 					},
@@ -13207,6 +14185,32 @@
 						"description": "Rate limit unit: 'rpm' (requests per minute), 'rph' (requests per hour), or 'rpd' (requests per day). Must be provided together with rate_limit_value.",
 						"type": "string",
 						"enum": ["rpm", "rph", "rpd"]
+					},
+					"rate_limits": {
+						"description": "Replaces all rate limits; not with rate_limit_value",
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"type": {
+									"type": "string",
+									"enum": ["requests", "tokens"],
+									"description": "What the limit counts"
+								},
+								"unit": {
+									"type": "string",
+									"enum": ["rpm", "rph", "rpd"],
+									"description": "Rate window"
+								},
+								"value": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991,
+									"description": "Maximum per window"
+								}
+							},
+							"required": ["type", "unit", "value"]
+						}
 					},
 					"expires_at": {
 						"description": "New expiration date in ISO 8601 format",
@@ -14344,7 +15348,8 @@
 																	}
 																]
 															}
-														}
+														},
+														"additionalProperties": false
 													},
 													{
 														"type": "null"
@@ -14376,9 +15381,11 @@
 													}
 												]
 											}
-										}
+										},
+										"additionalProperties": false
 									}
-								}
+								},
+								"additionalProperties": false
 							},
 							{
 								"type": "null"
@@ -14416,7 +15423,7 @@
 		},
 		{
 			"name": "get_integration",
-			"description": "Fetch one integration by slug, including masked key, workspace access, allowed models, and configuration metadata. Use this before editing provider-specific settings or auditing access. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Fetch one integration by slug, including masked key, workspace access, allowed models, configuration metadata, and tags. Use this before editing provider-specific settings or auditing access. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -14791,7 +15798,8 @@
 																	}
 																]
 															}
-														}
+														},
+														"additionalProperties": false
 													},
 													{
 														"type": "null"
@@ -14823,9 +15831,11 @@
 													}
 												]
 											}
-										}
+										},
+										"additionalProperties": false
 									}
-								}
+								},
+								"additionalProperties": false
 							},
 							{
 								"type": "null"
@@ -14884,7 +15894,7 @@
 		},
 		{
 			"name": "list_integration_models",
-			"description": "List models enabled on an integration. Use this to verify model availability before creating prompts or configs. Returns total plus model ids, display names, enabled state, and custom-model markers. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List models enabled on an integration. Use this to verify model availability before creating prompts or configs. Returns total plus model ids, display names, enabled state, custom-model markers, pricing, and pricing adjustments. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -14917,7 +15927,7 @@
 		},
 		{
 			"name": "update_integration_models",
-			"description": "Bulk enable or disable integration models, register custom or fine-tuned models, set per-model hosts and headers, and attach static token pricing. allow_all_models controls whether future provider models start enabled. These changes affect every workspace using the integration; inspect list_integration_models first and use get_model_pricing when deriving custom rates. Returns success and the number of models updated.",
+			"description": "Bulk enable or disable integration models, register custom or fine-tuned models, set per-model hosts and headers, and attach static token pricing. allow_all_models controls whether future provider models start enabled. These changes affect every workspace using the integration; inspect list_integration_models first and use get_model_pricing when deriving custom rates. A list_integration_models entry can be sent back: name is used as model_name, read-only fields are dropped, and masked values need the real ones. Returns success and the number of models updated.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -14940,7 +15950,7 @@
 								},
 								"model_name": {
 									"description": "Display name for the model (required for custom models)",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"enabled": {
 									"type": "boolean",
@@ -14948,81 +15958,232 @@
 								},
 								"is_custom": {
 									"description": "Whether this is a custom model (default: false)",
-									"type": "boolean"
+									"type": ["boolean", "null"]
 								},
 								"is_finetune": {
 									"description": "Whether this entry is a fine-tuned model",
-									"type": "boolean"
+									"type": ["boolean", "null"]
 								},
 								"base_model_slug": {
 									"description": "Base model slug for a fine-tuned model",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"configurations": {
 									"description": "Per-model custom upstream host and headers",
-									"type": "object",
-									"properties": {
-										"custom_host": {
-											"description": "Custom upstream URL used only for this model",
-											"type": "string",
-											"format": "uri"
-										},
-										"custom_headers": {
-											"description": "Headers sent only for this model; values may contain secrets",
+									"anyOf": [
+										{
 											"type": "object",
-											"propertyNames": {
-												"type": "string"
+											"properties": {
+												"custom_host": {
+													"description": "Custom upstream URL used only for this model",
+													"anyOf": [
+														{
+															"type": "string",
+															"format": "uri"
+														},
+														{
+															"type": "null"
+														}
+													]
+												},
+												"custom_headers": {
+													"description": "Headers sent only for this model; values may contain secrets",
+													"anyOf": [
+														{
+															"type": "object",
+															"propertyNames": {
+																"type": "string"
+															},
+															"additionalProperties": {
+																"type": "string"
+															}
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
 											},
-											"additionalProperties": {
-												"type": "string"
-											}
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
 										}
-									}
+									]
 								},
 								"pricing_config": {
 									"description": "Static custom pricing for this integration model",
-									"type": "object",
-									"properties": {
-										"type": {
-											"type": "string",
-											"const": "static",
-											"description": "Static per-token pricing configuration"
-										},
-										"pay_as_you_go": {
-											"description": "Pay-as-you-go rates for this integration model",
+									"anyOf": [
+										{
 											"type": "object",
 											"properties": {
-												"request_token": {
-													"description": "Input token pricing",
-													"type": "object",
-													"properties": {
-														"price": {
-															"type": "number",
-															"minimum": 0,
-															"description": "Static price per token in the integration pricing unit"
-														}
-													},
-													"required": ["price"]
+												"type": {
+													"type": "string",
+													"description": "Pricing type: static for per-token prices, or as read"
 												},
-												"response_token": {
-													"description": "Output token pricing",
+												"pay_as_you_go": {
+													"description": "Pay-as-you-go rates for this integration model",
+													"anyOf": [
+														{
+															"type": "object",
+															"properties": {
+																"request_token": {
+																	"description": "Input token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"response_token": {
+																	"description": "Output token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"cache_read_input_token": {
+																	"description": "Cache-read input token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"cache_write_input_token": {
+																	"description": "Cache-write input token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																}
+															},
+															"additionalProperties": {}
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": ["type"],
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"pricing_adjustments": {
+									"description": "Cost multipliers replacing the integration's",
+									"anyOf": [
+										{
+											"type": "object",
+											"properties": {
+												"multiplier": {
+													"description": "Keys as on update_integration, for this model only",
 													"type": "object",
 													"properties": {
-														"price": {
-															"type": "number",
-															"minimum": 0,
-															"description": "Static price per token in the integration pricing unit"
+														"default": {
+															"description": "Fallback multiplier for pricing units; 1 is unchanged, 0.8 is a 20% discount",
+															"anyOf": [
+																{
+																	"type": "number",
+																	"minimum": 0
+																},
+																{
+																	"type": "null"
+																}
+															]
 														}
 													},
-													"required": ["price"]
+													"additionalProperties": {}
 												}
-											}
+											},
+											"additionalProperties": false
+										},
+										{
+											"type": "null"
 										}
-									},
-									"required": ["type"]
+									]
 								}
 							},
-							"required": ["slug", "enabled"]
+							"required": ["slug", "enabled"],
+							"additionalProperties": {}
 						},
 						"description": "Array of model configurations to update"
 					}
@@ -15098,7 +16259,7 @@
 		},
 		{
 			"name": "update_integration_workspaces",
-			"description": "Control per-workspace and global access to an integration, including cost/rate limits, usage resets, and automatic default-provider creation. global_workspace_access_enabled affects current and future workspaces; override_existing_workspace_access determines whether it replaces explicit workspace settings. Per-workspace default-provider fields override top-level values. Review list_integration_workspaces first because access and limits change downstream usage immediately.",
+			"description": "Control per-workspace and global access to an integration, including cost/rate limits, usage resets, and automatic default-provider creation. global_workspace_access_enabled affects current and future workspaces; override_existing_workspace_access determines whether it replaces explicit workspace settings. Per-workspace default-provider fields override top-level values. usage_limits and rate_limits take the arrays reads return. credit_limit, alert_threshold and rate_limit_rpm, global ones included, change only that value on the stored limit, and are refused when it's unclear which limit they mean. Review list_integration_workspaces first because access and limits change downstream usage immediately.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -15112,20 +16273,150 @@
 							"type": "object",
 							"properties": {
 								"id": {
-									"type": "string",
-									"description": "The workspace ID"
+									"description": "The workspace ID",
+									"type": "string"
+								},
+								"workspace_id": {
+									"description": "Same as id, the name a read also uses",
+									"type": "string"
 								},
 								"enabled": {
 									"type": "boolean",
 									"description": "Whether the workspace has access to this integration"
 								},
+								"usage_limits": {
+									"description": "Usage limits as a read returns them",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"type": {
+														"description": "What the limit measures",
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": ["cost", "tokens"]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"credit_limit": {
+														"description": "Maximum cost or tokens",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"alert_threshold": {
+														"description": "Usage that triggers an alert",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"periodic_reset": {
+														"description": "Reset cadence: monthly or weekly",
+														"type": ["string", "null"]
+													},
+													"periodic_reset_days": {
+														"description": "Reset cadence in days",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"next_usage_reset_at": {
+														"description": "Next reset time, ISO 8601",
+														"type": ["string", "null"]
+													}
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"rate_limits": {
+									"description": "Rate limits as a read returns them",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"type": {
+														"description": "What the limit counts",
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": ["requests", "tokens"]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"unit": {
+														"description": "Per day, hour, or minute",
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": ["rpd", "rph", "rpm"]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"value": {
+														"description": "Maximum in the window",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													}
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
 								"credit_limit": {
-									"description": "Credit limit for this workspace",
+									"description": "Stored limit's amount; if none, sets monthly cost",
 									"type": "number",
 									"exclusiveMinimum": 0
 								},
 								"alert_threshold": {
-									"description": "Alert threshold percentage (0-100)",
+									"description": "Stored limit's alert % (0-100); if none, sets monthly cost",
 									"type": "number",
 									"minimum": 0,
 									"maximum": 100
@@ -15148,7 +16439,8 @@
 									"type": "string"
 								}
 							},
-							"required": ["id", "enabled"]
+							"required": ["enabled"],
+							"additionalProperties": {}
 						},
 						"description": "Array of workspace configurations to update"
 					},
@@ -15156,13 +16448,139 @@
 						"description": "Enable or disable access for all current and future workspaces",
 						"type": "boolean"
 					},
+					"global_usage_limits": {
+						"description": "Global usage limits as get_integration returns them",
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"type": {
+											"description": "What the limit measures",
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": ["cost", "tokens"]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"credit_limit": {
+											"description": "Maximum cost or tokens",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"alert_threshold": {
+											"description": "Usage that triggers an alert",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"periodic_reset": {
+											"description": "Reset cadence: monthly or weekly",
+											"type": ["string", "null"]
+										},
+										"periodic_reset_days": {
+											"description": "Reset cadence in days",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"next_usage_reset_at": {
+											"description": "Next reset time, ISO 8601",
+											"type": ["string", "null"]
+										}
+									},
+									"additionalProperties": {}
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"global_rate_limits": {
+						"description": "Global rate limits as get_integration returns them",
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"type": {
+											"description": "What the limit counts",
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": ["requests", "tokens"]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"unit": {
+											"description": "Per day, hour, or minute",
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": ["rpd", "rph", "rpm"]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"value": {
+											"description": "Maximum in the window",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"additionalProperties": {}
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
 					"global_credit_limit": {
-						"description": "Global cost credit limit applied with global workspace access",
+						"description": "Stored global limit's amount; if none, sets a cost limit",
 						"type": "number",
 						"exclusiveMinimum": 0
 					},
 					"global_alert_threshold": {
-						"description": "Global cost alert threshold applied to workspace access",
+						"description": "Stored global limit's alert %; if none, sets a cost limit",
 						"type": "number",
 						"minimum": 0,
 						"maximum": 100

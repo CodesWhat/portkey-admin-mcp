@@ -10,9 +10,11 @@ import {
 // src/lib/credential-redaction.ts: findRedactedMarkers, which lists the path of
 // every string that carries the mask, and assertNoRedactedMarkers, which
 // refuses a write payload that holds one. A string carries it when it is
-// exactly `[REDACTED]`, when it holds `[REDACTED]@`, or when one
-// whitespace-free run of it holds both `://` and `[REDACTED]`. The last two
-// also count the percent-encoded `%5BREDACTED%5D`, hex digits in either case. The walk can't swap a too-deep
+// exactly `[REDACTED]`, when it holds `[REDACTED]@`, when it is the value of a
+// query parameter (after `?`, `&`, `#` or `;`), or when one whitespace-free run
+// of it holds both `://` and `[REDACTED]`. All but the first also count the
+// percent-encoded `%5BREDACTED%5D`, hex digits in either case. A parameter name
+// holds no white space, except in a member whose key names a URL. The walk can't swap a too-deep
 // subtree for the marker, so at 64 levels it throws a clear error instead, and
 // the refusal names at most 20 paths of at most 200 characters.
 //
@@ -65,6 +67,9 @@ const KEYS = [
 	"[REDACTED]",
 	"REDACTED",
 	"https://[REDACTED]@h",
+	"url",
+	"custom_host",
+	"callback.URL",
 ] as const;
 const LOOKALIKES = [
 	"[REDACTED] ",
@@ -81,6 +86,14 @@ const LOOKALIKES = [
 	"https://h/%5Bredacted%5D",
 	"https://[redacted]@h",
 	"[REDACTED]\thttps://h",
+	"h/v1?api-key=[REDACTED]",
+	"h#k=%5BREDACTED%5D",
+	"a=b?=[REDACTED]",
+	"why? answer=[REDACTED]",
+	"a;k=[REDACTED]",
+	"a; k=[REDACTED]",
+	"https://h?my key=[REDACTED]",
+	"R&D budget=[REDACTED]",
 ] as const;
 // Pieces glued into longer strings, some of which carry the mask and some not.
 const FRAGMENTS = [
@@ -98,6 +111,9 @@ const FRAGMENTS = [
 	"h.example",
 	"/",
 	"?k=",
+	";k=",
+	"?my k=",
+	";",
 	" ",
 	"\t",
 	"\n",
@@ -130,9 +146,43 @@ function runs(value: string): string[] {
 	return found;
 }
 
-function carriesMask(value: string): boolean {
+/** True for a key whose string is one URL from end to end. */
+function namesUrl(key: string): boolean {
+	const joined = [...key.toLowerCase()]
+		.filter((char) => char.trim() !== "" && !"_-.".includes(char))
+		.join("");
+	return (
+		joined === "host" ||
+		joined === "customhost" ||
+		["url", "uri", "endpoint"].some((end) => joined.endsWith(end))
+	);
+}
+
+/** `?name=` and its `&`, `#` and `;` forms before the marker, read backwards. */
+function isQueryValue(
+	value: string,
+	marker: string,
+	spacedNames: boolean,
+): boolean {
+	let at = value.indexOf(`=${marker}`);
+	while (at !== -1) {
+		for (let index = at - 1; index >= 0; index -= 1) {
+			const char = value.charAt(index);
+			if ("?&#;".includes(char)) return true;
+			if (char === "=" || (!spacedNames && char.trim() === "")) break;
+		}
+		at = value.indexOf(`=${marker}`, at + 1);
+	}
+	return false;
+}
+
+function carriesMask(value: string, key: string): boolean {
 	if (value === "[REDACTED]") return true;
 	if (SPELLINGS.some((marker) => value.includes(`${marker}@`))) return true;
+	const spaced = namesUrl(key);
+	if (SPELLINGS.some((marker) => isQueryValue(value, marker, spaced))) {
+		return true;
+	}
 	return runs(value).some(
 		(run) =>
 			run.includes("://") && SPELLINGS.some((marker) => run.includes(marker)),
@@ -163,12 +213,11 @@ function childPath(path: string, key: string): string {
 
 function referenceWalk(root: unknown): Walk {
 	const paths: string[] = [];
-	const stack: Array<{ value: unknown; path: string; depth: number }> = [
-		{ value: root, path: "", depth: 0 },
-	];
+	type Item = { value: unknown; path: string; depth: number; key?: string };
+	const stack: Item[] = [{ value: root, path: "", depth: 0 }];
 	for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
-		const { value, path, depth } = item;
-		if (typeof value === "string" && carriesMask(value)) {
+		const { value, path, depth, key = "" } = item;
+		if (typeof value === "string" && carriesMask(value, key)) {
 			paths.push(path);
 			continue;
 		}
@@ -189,6 +238,7 @@ function referenceWalk(root: unknown): Walk {
 				stack.push({
 					value: inner,
 					path: childPath(path, key),
+					key,
 					depth: depth + 1,
 				});
 			}

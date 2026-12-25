@@ -2,13 +2,16 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	assertNoRedactedMarkers,
+	REDACTED,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
 import {
+	assertOneRateLimitForm,
 	assertResetCadenceExclusive,
 	buildRateLimitsRpm,
 	buildUsageLimits,
 	buildUsageLimitsUpdate,
+	mergeRequestRateLimit,
 	mergeUsageLimitsUpdate,
 } from "../lib/limits.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
@@ -17,11 +20,18 @@ import type {
 	ApiKey,
 	ApiKeyRateLimit,
 	ApiKeyUsageLimits,
+	CreateVirtualKeyRequest,
+	UpdateApiKeyRequest,
 	VirtualKey,
 	VirtualKeyRateLimit,
 	VirtualKeyUsageLimits,
 } from "../services/keys.service.js";
-import { jsonResult } from "./utils.js";
+import { virtualKeySecrets } from "../services/keys.service.js";
+import {
+	assertNoRefusedArguments,
+	refusedArgumentShape,
+} from "./refused-arguments.js";
+import { jsonResult, scrubWriteErrors, withoutNullValues } from "./utils.js";
 
 const virtualKeySecretMappingSchema = z.object({
 	target_field: z
@@ -127,6 +137,32 @@ const usageLimitCadenceFields = {
 		),
 };
 
+// Provider credentials beyond `key`, sent under the camelCase names Portkey uses.
+const virtualKeyCredentialFields = {
+	aws_auth_type: z
+		.string()
+		.optional()
+		.describe("Bedrock auth: accessKey or assumedRole"),
+	aws_access_key_id: z.string().optional().describe("AWS access key ID"),
+	aws_secret_access_key: z
+		.string()
+		.optional()
+		.describe("AWS secret access key"),
+	aws_region: z.string().optional().describe("AWS region"),
+	aws_role_arn: z.string().optional().describe("AWS role ARN"),
+	aws_external_id: z.string().optional().describe("AWS external ID"),
+	vertex_project_id: z.string().optional().describe("Vertex AI project ID"),
+	vertex_region: z.string().optional().describe("Vertex AI region"),
+	vertex_service_account_json: z
+		.record(z.string(), z.unknown())
+		.optional()
+		.describe("Vertex AI service account JSON"),
+	workers_ai_account_id: z
+		.string()
+		.optional()
+		.describe("Workers AI account ID"),
+};
+
 const KEYS_TOOL_SCHEMAS = {
 	listVirtualKeys: {
 		current_page: CurrentPageSchema,
@@ -142,7 +178,9 @@ const KEYS_TOOL_SCHEMAS = {
 		key: z
 			.string()
 			.optional()
-			.describe("Provider API key; omit when secret_mappings supplies key"),
+			.describe(
+				"Provider API key; omit when secret_mappings or AWS or Vertex credentials supply it",
+			),
 		note: z
 			.string()
 			.optional()
@@ -196,6 +234,8 @@ const KEYS_TOOL_SCHEMAS = {
 			.positive()
 			.optional()
 			.describe("Requests per minute limit"),
+		...virtualKeyCredentialFields,
+		...refusedArgumentShape("create_virtual_key"),
 	},
 	getVirtualKey: {
 		slug: z
@@ -223,7 +263,11 @@ const KEYS_TOOL_SCHEMAS = {
 			.number()
 			.positive()
 			.optional()
-			.describe("New rate limit in requests per minute"),
+			.describe("Requests per minute; other stored rate limits are kept"),
+		rate_limits: z
+			.array(apiKeyRateLimitSchema)
+			.optional()
+			.describe("Replaces all rate limits; not with rate_limit_rpm"),
 		deployment_configurations: z
 			.array(virtualKeyDeploymentSchema)
 			.optional()
@@ -232,6 +276,7 @@ const KEYS_TOOL_SCHEMAS = {
 			.array(virtualKeySecretMappingSchema)
 			.optional()
 			.describe("Replacement Secret Reference mappings"),
+		...refusedArgumentShape("update_virtual_key"),
 	},
 	deleteVirtualKey: {
 		slug: z.string().describe("The slug of the virtual key to delete"),
@@ -321,6 +366,7 @@ const KEYS_TOOL_SCHEMAS = {
 			.nullable()
 			.optional()
 			.describe("Automatic API-key rotation policy, or null to disable it"),
+		...refusedArgumentShape("create_api_key"),
 	},
 	listApiKeys: {
 		page_size: PageSizeSchema.describe("Number of results per page (max 100)"),
@@ -361,12 +407,14 @@ const KEYS_TOOL_SCHEMAS = {
 			.number()
 			.positive()
 			.optional()
-			.describe("New rate limit in requests per minute"),
+			.describe("Requests per minute; other stored rate limits are kept"),
 		rate_limits: z
 			.array(apiKeyRateLimitSchema)
 			.nullable()
 			.optional()
-			.describe("Replacement request or token rate limits, or null to clear"),
+			.describe(
+				"Replaces all rate limits, or null to clear; not with rate_limit_rpm",
+			),
 		reset_usage: z
 			.boolean()
 			.optional()
@@ -409,6 +457,7 @@ const KEYS_TOOL_SCHEMAS = {
 			.nullable()
 			.optional()
 			.describe("Replacement rotation policy, or null to disable it"),
+		...refusedArgumentShape("update_api_key"),
 	},
 	rotateApiKey: {
 		id: z.string().uuid().describe("API key UUID obtained from list_api_keys"),
@@ -442,12 +491,16 @@ const createVirtualKeySchema = z
 		}
 		if (
 			value.key === undefined &&
+			value.aws_access_key_id === undefined &&
+			value.aws_role_arn === undefined &&
+			value.vertex_service_account_json === undefined &&
 			!value.secret_mappings?.some((mapping) => mapping.target_field === "key")
 		) {
 			context.addIssue({
 				code: "custom",
 				path: [],
-				message: "key or a secret_mappings entry targeting key is required",
+				message:
+					"key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id or aws_role_arn instead, Vertex AI vertex_service_account_json)",
 			});
 		}
 	});
@@ -519,6 +572,37 @@ function formatKeyRateLimits(
 	);
 }
 
+/** The credentials that were passed, under the names Portkey's API uses. */
+function providerCredentials(
+	params: z.infer<z.ZodObject<typeof virtualKeyCredentialFields>>,
+): Partial<CreateVirtualKeyRequest> {
+	const named = {
+		awsAuthType: params.aws_auth_type,
+		awsAccessKeyId: params.aws_access_key_id,
+		awsSecretAccessKey: params.aws_secret_access_key,
+		awsRegion: params.aws_region,
+		awsRoleArn: params.aws_role_arn,
+		awsExternalId: params.aws_external_id,
+		vertexProjectId: params.vertex_project_id,
+		vertexRegion: params.vertex_region,
+		vertexServiceAccountJson: params.vertex_service_account_json,
+		workersAiAccountId: params.workers_ai_account_id,
+	};
+	return Object.fromEntries(
+		Object.entries(named).filter(([, value]) => value !== undefined),
+	);
+}
+
+// Portkey treats the AWS external ID as a stored secret; its name doesn't say so.
+function formatModelConfig(
+	modelConfig: VirtualKey["model_config"],
+): Record<string, unknown> {
+	const masked = redactCredentials(modelConfig) as Record<string, unknown>;
+	return masked?.awsExternalId
+		? { ...masked, awsExternalId: REDACTED }
+		: masked;
+}
+
 function formatVirtualKey(key: VirtualKey): {
 	name: string;
 	slug: string;
@@ -541,13 +625,24 @@ function formatVirtualKey(key: VirtualKey): {
 		rate_limits: formatKeyRateLimits(key.rate_limits),
 		reset_usage: key.reset_usage,
 		created_at: key.created_at,
-		model_config: redactCredentials(key.model_config) as Record<
-			string,
-			unknown
-		>,
+		model_config: formatModelConfig(key.model_config),
 		expires_at: key.expires_at,
 		secret_mappings: key.secret_mappings,
 	};
+}
+
+/**
+ * A key's defaults with the config override flag it really has. The API returns
+ * the flag at the top level, as 0, 1 or null, and can hold a stale false under
+ * `defaults` for a key with nothing set, which sent back would lock the config.
+ * The nested value only counts when there's no top-level field.
+ */
+function defaultsWithOverride(apiKey: ApiKey): ApiKey["defaults"] {
+	const { allow_config_override: flag, defaults } = apiKey;
+	if (flag === undefined) return defaults;
+	const { allow_config_override: _nested, ...rest } = defaults ?? {};
+	if (flag === null) return defaults ? rest : null;
+	return { ...rest, allow_config_override: Boolean(flag) };
 }
 
 /**
@@ -589,7 +684,7 @@ function formatApiKeySummary(apiKey: ApiKey): {
 		scopes: apiKey.scopes,
 		usage_limits: formatKeyUsageLimits(apiKey.usage_limits),
 		rate_limits: formatKeyRateLimits(apiKey.rate_limits),
-		defaults: apiKey.defaults,
+		defaults: defaultsWithOverride(apiKey),
 		alert_emails: apiKey.alert_emails,
 		expires_at: apiKey.expires_at,
 		allowed_ips: apiKey.allowed_ips,
@@ -638,7 +733,7 @@ function formatApiKey(
 		scopes: apiKey.scopes,
 		usage_limits: formatKeyUsageLimits(apiKey.usage_limits),
 		rate_limits: formatKeyRateLimits(apiKey.rate_limits),
-		defaults: apiKey.defaults,
+		defaults: defaultsWithOverride(apiKey),
 		alert_emails: apiKey.alert_emails,
 		expires_at: apiKey.expires_at,
 		reset_usage: apiKey.reset_usage,
@@ -684,9 +779,10 @@ export function registerKeysTools(
 			inputSchema: KEYS_TOOL_SCHEMAS.createVirtualKey,
 		},
 		async (params) => {
+			assertNoRefusedArguments("create_virtual_key", params);
 			const validated = createVirtualKeySchema.parse(params);
 			assertNoRedactedMarkers(validated);
-			const result = await service.keys.createVirtualKey({
+			const body: CreateVirtualKeyRequest = {
 				name: validated.name,
 				provider: validated.provider,
 				key: validated.key,
@@ -717,7 +813,11 @@ export function registerKeysTools(
 				rate_limits: buildRateLimitsRpm(validated.rate_limit_rpm),
 				expires_at: validated.expires_at,
 				secret_mappings: validated.secret_mappings,
-			});
+				...providerCredentials(validated),
+			};
+			const result = await scrubWriteErrors(virtualKeySecrets(body), () =>
+				service.keys.createVirtualKey(body),
+			);
 
 			// Handle both response formats: { data: { slug } } or { slug }
 			const slug = result.data?.slug ?? (result as { slug?: string }).slug;
@@ -752,10 +852,25 @@ export function registerKeysTools(
 			inputSchema: KEYS_TOOL_SCHEMAS.updateVirtualKey,
 		},
 		async (params) => {
+			assertNoRefusedArguments("update_virtual_key", params);
 			// list_audit_logs masks the bare `key` on a virtual key write, so a
 			// replayed body would overwrite the stored provider key.
 			assertNoRedactedMarkers(params);
 			assertResetCadenceExclusive(params);
+			assertOneRateLimitForm(
+				params.rate_limits,
+				"rate_limit_rpm",
+				params.rate_limit_rpm,
+			);
+			// The usage and rate limit merges share one read, and a failed read
+			// throws before anything is written.
+			let pendingRead:
+				| ReturnType<typeof service.keys.getVirtualKey>
+				| undefined;
+			const readKey = () => {
+				pendingRead ??= service.keys.getVirtualKey(params.slug);
+				return pendingRead;
+			};
 			const usageLimits = await mergeUsageLimitsUpdate(
 				buildUsageLimitsUpdate({
 					credit_limit: params.credit_limit,
@@ -764,15 +879,22 @@ export function registerKeysTools(
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
 				}),
-				async () =>
-					(await service.keys.getVirtualKey(params.slug)).usage_limits,
+				async () => (await readKey()).usage_limits,
 			);
+			const rateLimits =
+				params.rate_limit_rpm === undefined
+					? params.rate_limits
+					: mergeRequestRateLimit((await readKey()).rate_limits, {
+							type: "requests",
+							unit: "rpm",
+							value: params.rate_limit_rpm,
+						});
 			const result = await service.keys.updateVirtualKey(params.slug, {
 				name: params.name,
 				key: params.key,
 				note: params.note,
 				usage_limits: usageLimits,
-				rate_limits: buildRateLimitsRpm(params.rate_limit_rpm),
+				rate_limits: rateLimits,
 				deploymentConfig: params.deployment_configurations?.map(
 					(configuration) => ({
 						apiVersion: configuration.api_version,
@@ -821,6 +943,7 @@ export function registerKeysTools(
 			inputSchema: KEYS_TOOL_SCHEMAS.createApiKey,
 		},
 		async (params) => {
+			assertNoRefusedArguments("create_api_key", params);
 			const validated = createApiKeySchema.parse(params);
 			const result = await service.keys.createApiKey(
 				validated.type,
@@ -914,11 +1037,41 @@ export function registerKeysTools(
 		"update_api_key",
 		{
 			description:
-				"Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them.",
+				"Update an API key's name, description, scopes, defaults, or limits, unlike delete_api_key which revokes it or create_api_key which issues a new one. Changes take effect immediately for downstream callers, type and sub-type stay fixed after creation, and the call returns success without rotating the secret. Limit updates read the current limits and write them back, and Portkey has no conditional writes, so concurrent limit updates to the same resource can overwrite each other. Serialize them. Passing any default_* argument also reads the key's defaults, overlays the passed fields and writes them back, so serialize those too.",
 			inputSchema: KEYS_TOOL_SCHEMAS.updateApiKey,
 		},
 		async (params) => {
+			assertNoRefusedArguments("update_api_key", params);
+			const suppliedDefaults = {
+				...(params.default_config_id !== undefined
+					? { config_id: params.default_config_id }
+					: {}),
+				...(params.default_metadata !== undefined
+					? { metadata: params.default_metadata }
+					: {}),
+				...(params.default_allow_config_override !== undefined
+					? { allow_config_override: params.default_allow_config_override }
+					: {}),
+			};
+			// Audit logs mask credential-named metadata keys, so a replayed body
+			// would overwrite the stored value.
+			assertNoRedactedMarkers(
+				{ default_metadata: params.default_metadata },
+				"default_metadata is sent whole, so leaving a key out removes it: send the real value, or leave default_metadata out altogether.",
+			);
 			assertResetCadenceExclusive(params);
+			assertOneRateLimitForm(
+				params.rate_limits,
+				"rate_limit_rpm",
+				params.rate_limit_rpm,
+			);
+			// The usage limit, rate limit and defaults merges share one read, and a
+			// failed read throws before anything is written.
+			let pendingRead: ReturnType<typeof service.keys.getApiKey> | undefined;
+			const readKey = () => {
+				pendingRead ??= service.keys.getApiKey(params.id);
+				return pendingRead;
+			};
 			const usageLimits = await mergeUsageLimitsUpdate(
 				buildUsageLimitsUpdate({
 					credit_limit: params.credit_limit,
@@ -927,35 +1080,33 @@ export function registerKeysTools(
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
 				}),
-				async () => (await service.keys.getApiKey(params.id)).usage_limits,
+				async () => (await readKey()).usage_limits,
 			);
-			const result = await service.keys.updateApiKey(params.id, {
+			const rateLimits =
+				params.rate_limit_rpm === undefined
+					? params.rate_limits
+					: mergeRequestRateLimit((await readKey()).rate_limits, {
+							type: "requests",
+							unit: "rpm",
+							value: params.rate_limit_rpm,
+						});
+			const defaults =
+				Object.keys(suppliedDefaults).length > 0
+					? {
+							...withoutNullValues(defaultsWithOverride(await readKey())),
+							...suppliedDefaults,
+						}
+					: undefined;
+			const body: UpdateApiKeyRequest = {
 				name: params.name,
 				description: params.description,
 				scopes: params.scopes,
 				usage_limits: usageLimits,
-				rate_limits:
-					params.rate_limits === undefined
-						? buildRateLimitsRpm(params.rate_limit_rpm)
-						: params.rate_limits,
+				rate_limits: rateLimits,
 				...(params.reset_usage !== undefined
 					? { reset_usage: params.reset_usage }
 					: {}),
-				defaults:
-					params.default_config_id !== undefined ||
-					params.default_metadata !== undefined ||
-					params.default_allow_config_override !== undefined
-						? {
-								config_id: params.default_config_id,
-								metadata: params.default_metadata,
-								...(params.default_allow_config_override !== undefined
-									? {
-											allow_config_override:
-												params.default_allow_config_override,
-										}
-									: {}),
-							}
-						: undefined,
+				defaults,
 				alert_emails: params.alert_emails,
 				expires_at: params.expires_at,
 				...(params.allowed_ips !== undefined
@@ -964,7 +1115,10 @@ export function registerKeysTools(
 				...(params.rotation_policy !== undefined
 					? { rotation_policy: params.rotation_policy }
 					: {}),
-			});
+			};
+			const result = await scrubWriteErrors(body, () =>
+				service.keys.updateApiKey(params.id, body, body),
+			);
 
 			return jsonResult({
 				message: `Successfully updated API key "${params.id}"`,

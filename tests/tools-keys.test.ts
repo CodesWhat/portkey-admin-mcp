@@ -1054,7 +1054,7 @@ describe("update_api_key", () => {
 				alert_threshold: 85,
 			},
 			rate_limits: [{ type: "requests", unit: "rpm", value: 45 }],
-			defaults: { config_id: "cfg_2", metadata: undefined },
+			defaults: { config_id: "cfg_2" },
 			alert_emails: undefined,
 			expires_at: null,
 		});
@@ -1123,7 +1123,7 @@ describe("update_api_key", () => {
 		);
 	});
 
-	it("preserves an explicit null rate-limit clear over the legacy RPM input", async () => {
+	it("refuses a null rate-limit clear beside the RPM input", async () => {
 		let capturedPayload: unknown;
 		const callbacks = registerToolCallbacks((server) => {
 			registerKeysTools(
@@ -1141,16 +1141,17 @@ describe("update_api_key", () => {
 
 		const cb = callbacks.get("update_api_key");
 		assert.ok(cb);
-		await cb({
-			id: "550e8400-e29b-41d4-a716-446655440000",
-			rate_limits: null,
-			rate_limit_rpm: 60,
-		});
-
-		assert.equal(
-			(capturedPayload as { rate_limits?: unknown }).rate_limits,
-			null,
+		await assert.rejects(
+			async () =>
+				cb({
+					id: "550e8400-e29b-41d4-a716-446655440000",
+					rate_limits: null,
+					rate_limit_rpm: 60,
+				}),
+			/not both/,
 		);
+
+		assert.equal(capturedPayload, undefined);
 	});
 });
 
@@ -1930,7 +1931,6 @@ describe("keys tools mutation-testing guards", () => {
 				default_metadata: { team: "a" },
 			});
 			assert.deepEqual(state.payload?.defaults, {
-				config_id: undefined,
 				metadata: { team: "a" },
 			});
 		});
@@ -1942,8 +1942,6 @@ describe("keys tools mutation-testing guards", () => {
 				default_allow_config_override: false,
 			});
 			assert.deepEqual(state.payload?.defaults, {
-				config_id: undefined,
-				metadata: undefined,
 				allow_config_override: false,
 			});
 		});
