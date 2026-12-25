@@ -10,6 +10,7 @@ const SITE = productId;
 const PROJECT_TOKEN_PATTERN = /^phc_[A-Za-z0-9_-]+$/u;
 const COOKIELESS_DISTINCT_ID = "$posthog_cookieless";
 const OTHER_PATH = "/_other";
+const TEST_UTM_SOURCE = "codeswhat-test";
 
 // The site's own route list, normalized to the no-trailing-slash form the
 // canonicalizer produces ("/docs/" -> "/docs").
@@ -189,12 +190,27 @@ function isAcceptableReferringDomain(value: unknown): value is string {
   );
 }
 
-// Referrer hostname only. Campaign parameters (UTM, click ids) are not
-// collected: save_campaign_params is off and nothing here copies them.
+// Set for our own checks of the live site, so they can be filtered out in
+// PostHog. Memory only: it lasts until the page is reloaded.
+let testVisit = false;
+
+// Call with the query string of the first load, before any in-site navigation
+// drops it. Every utm_source present has to be the test value.
+export function readTestVisit(search: string): void {
+  const sources = new URLSearchParams(search).getAll("utm_source");
+  testVisit = sources.length > 0 && sources.every((source) => source === TEST_UTM_SOURCE);
+}
+
+// Referrer hostname, plus our own test-visit mark. No campaign value or click
+// id is copied from the URL or the envelope: save_campaign_params is off, and
+// utm_source is only ever the constant above.
 function acquisitionProperties(properties: EventProperties): EventProperties {
-  return isAcceptableReferringDomain(properties.$referring_domain)
-    ? { $referring_domain: properties.$referring_domain }
-    : {};
+  return {
+    ...(isAcceptableReferringDomain(properties.$referring_domain)
+      ? { $referring_domain: properties.$referring_domain }
+      : {}),
+    ...(testVisit ? { utm_source: TEST_UTM_SOURCE } : {}),
+  };
 }
 
 function rawPathFromProperties(properties: EventProperties): string | undefined {

@@ -11,6 +11,7 @@ import {
   createPostHogOptions,
   hasPrivacySignal,
   isProductionHostname,
+  readTestVisit,
 } from "./contract";
 import { createWebVitalsReporter as createBufferedWebVitalsReporter } from "./web-vitals-buffer";
 
@@ -26,6 +27,9 @@ export function initializeAnalytics(
   if (!isProductionHostname(window.location.hostname)) return;
   const options = createPostHogOptions(projectToken, proxyHost, uiHost);
   if (!options || !projectToken) return;
+  // Runs from instrumentation-client, so the address is still the one the
+  // visit started with.
+  readTestVisit(window.location.search);
   posthog.init(projectToken, options);
   initialized = true;
 }
