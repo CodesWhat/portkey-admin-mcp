@@ -8,8 +8,11 @@ import { assertNoSecretWindows } from "./lib/secret-windows.js";
 // 20 to 40 alphanumeric characters, after a random credential name
 // (api_key, apiKey, password, secret, x-api-key, Authorization with an
 // optional Basic, Bearer or Digest scheme) in one of four forms: `name=value`,
-// `name: value`, a JSON pair, or the password of URL userinfo. The planted
-// text sits inside random surrounding text.
+// `name: value`, a JSON pair, or the password of URL userinfo. It can also sit
+// where the first pass skips over it: after a harmless name such as `detail:`,
+// in the query of an `https:` URL, inside a quoted message, or after `%3D` in a
+// URL percent-encoded inside another. The planted text sits inside random
+// surrounding text.
 //
 // Invariants:
 //   - No planted secret survives, in any form, and no 8-character window of
@@ -19,6 +22,7 @@ import { assertNoSecretWindows } from "./lib/secret-windows.js";
 //     a match that holds or follows one of those, and adds at most the marker's
 //     length.
 //   - It never throws, on a planted text or on arbitrary text.
+//   - A second pass over a planted text changes nothing.
 //   - Text from an alphabet with no `=`, `:` or `@` and no `bearer` comes back
 //     unchanged.
 //
@@ -44,6 +48,17 @@ const NAMES = [
 ];
 const SCHEMES = ["", "Basic ", "Bearer ", "Digest "];
 const HOSTS = ["host.example", "10.0.0.1", "example.com:8080", "h"];
+const HARMLESS_NAMES = ["detail", "note", "error", "url", "https", "message"];
+const QUERY_NAMES = [
+	"api_key",
+	"apiKey",
+	"password",
+	"secret",
+	"x-api-key",
+	"access_token",
+	"sig",
+	"code",
+];
 const MARKER_LENGTH = "[REDACTED]".length;
 
 function pick<T>(input: FuzzedDataProvider, items: readonly T[]): T {
@@ -86,7 +101,7 @@ function spelled(input: FuzzedDataProvider, name: string): string {
 }
 
 function planted(input: FuzzedDataProvider, value: string): string {
-	const form = input.consumeIntegralInRange(0, 4);
+	const form = input.consumeIntegralInRange(0, 8);
 	const scheme = pick(input, SCHEMES);
 	const name = spelled(input, pick(input, NAMES));
 	switch (form) {
@@ -99,6 +114,29 @@ function planted(input: FuzzedDataProvider, value: string): string {
 		case 3: {
 			const quote = input.consumeBoolean() ? '"' : "'";
 			return `${quote}${name}${quote}:${input.consumeBoolean() ? " " : ""}${quote}${scheme}${value}${quote}`;
+		}
+		case 4: {
+			const harmless = pick(input, HARMLESS_NAMES);
+			const separator = pick(input, [": ", "=", ":"]);
+			return `${harmless}${separator}${name}=${scheme}${value}`;
+		}
+		case 5: {
+			const query = pick(input, QUERY_NAMES);
+			const first = input.consumeBoolean() ? "page=2&" : "";
+			return `https://${pick(input, HOSTS)}/x?${first}${query}=${value}`;
+		}
+		case 6: {
+			const harmless = pick(input, HARMLESS_NAMES);
+			const quote = input.consumeBoolean() ? '"' : "'";
+			const separator = input.consumeBoolean() ? "=" : ": ";
+			return `${harmless}=${quote}bad ${name}${separator}${scheme}${value}${quote}`;
+		}
+		case 7: {
+			const query = pick(input, QUERY_NAMES);
+			const host = pick(input, HOSTS);
+			const first = input.consumeBoolean() ? "page%3D2%26" : "";
+			const rest = input.consumeBoolean() ? "%26page%3D2" : "";
+			return `next=https%3A%2F%2F${host}%2Fx%3F${first}${query}%3D${value}${rest}`;
 		}
 		default: {
 			const user = text(input, ALNUM, 8) || "u";
@@ -162,4 +200,5 @@ export function fuzz(data: Buffer): void {
 		"error text",
 	);
 	assertBounded(source, out);
+	assert.equal(redactErrorText(out), out, "a second pass changed the text");
 }

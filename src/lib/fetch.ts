@@ -212,6 +212,8 @@ export async function parseErrorResponse(
 		const errorCode = asString(err.errorCode);
 		const code = errorCode ?? asString(err.code);
 		const statusCode = body.status_code;
+		const scrubField = (text: string | undefined) =>
+			text === undefined ? undefined : scrubExact(text);
 		return {
 			status_code:
 				typeof statusCode === "number" && Number.isFinite(statusCode)
@@ -227,9 +229,9 @@ export async function parseErrorResponse(
 					`HTTP error! status: ${response.status}${code ? ` (${code})` : ""}`,
 				scrubExact,
 			),
-			slug: asString(err.slug),
-			code,
-			type: asString(err.type),
+			slug: scrubField(asString(err.slug)),
+			code: scrubField(code),
+			type: scrubField(asString(err.type)),
 		};
 	} catch (error) {
 		return {
