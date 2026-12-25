@@ -636,11 +636,12 @@ function encodedUserinfo(
 function credentialQueryValues(
 	value: string,
 	{ name, value: rest }: QueryPatterns,
+	isSecretName = isCredentialQueryName,
 ): Array<[start: number, secret: string]> {
 	const found: Array<[number, string]> = [];
 	name.lastIndex = 0;
 	for (let match = name.exec(value); match; match = name.exec(value)) {
-		if (!isCredentialQueryName(match[1] ?? "")) continue;
+		if (!isSecretName(match[1] ?? "")) continue;
 		const start = name.lastIndex;
 		rest.lastIndex = start;
 		const secret = rest.exec(value)?.[0] ?? "";
@@ -674,17 +675,22 @@ export function maskSpans(value: string, spans: Span[]): string {
 export function urlCredentialSpans(
 	value: string,
 	param: UrlPatterns = EMBEDDED_QUERY_PARAM,
+	isSecretName = isCredentialQueryName,
 ): Span[] {
 	return [
-		...credentialQueryValues(value, param),
-		...credentialQueryValues(value, param.encoded),
+		...credentialQueryValues(value, param, isSecretName),
+		...credentialQueryValues(value, param.encoded, isSecretName),
 		...encodedUserinfo(value),
 	].map(([start, secret]): Span => [start, start + secret.length]);
 }
 
 /** Masks each credential `urlCredentialSpans` finds and nothing else. */
-function maskQueryCredentials(value: string, param: UrlPatterns): string {
-	return maskSpans(value, urlCredentialSpans(value, param));
+function maskQueryCredentials(
+	value: string,
+	param: UrlPatterns,
+	isSecretName = isCredentialQueryName,
+): string {
+	return maskSpans(value, urlCredentialSpans(value, param, isSecretName));
 }
 
 /**
@@ -776,6 +782,12 @@ function maskCustomHostUserinfo(value: string): string {
 		CUSTOM_HOST_USERINFO,
 		(_match, prefix: string | undefined) => `${prefix ?? ""}${REDACTED}@`,
 	);
+}
+
+/** A custom host with its userinfo and credential query values masked. */
+function redactCustomHost(value: string): string {
+	const masked = maskCustomHostUserinfo(value);
+	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM);
 }
 
 /**
@@ -1138,10 +1150,10 @@ const LOG_HEADER_MAP_KEYS = new Set([
 	"responseheaders",
 ]);
 
-// Keys of a gateway log that hold a URL or a path, or a list of them.
-const LOG_URL_KEY = /(?:url|uri|endpoint|path|href)s?$/;
+// Keys that hold a URL or a path, or a list of them, in a log or audit record.
+const URL_OR_PATH_KEY = /(?:url|uri|endpoint|path|href)s?$/;
 
-/** The value under a `LOG_URL_KEY`: a string, or lists of them. */
+/** The value under a `URL_OR_PATH_KEY`: a string, or lists of them. */
 function redactLogUrls(value: unknown, depth: number): unknown {
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
@@ -1169,7 +1181,8 @@ function isLogHeaderMapKey(key: string): boolean {
  * there is replaced by `[REDACTED]`. A string, or a list of strings, under a
  * URL-named key (`url`, `request_url`, `endpoint`, `path`, `href`, `urls`) loses
  * the `user:pass@` of any URL in it and the value of each credential query
- * parameter. A header value does too, with or without a scheme.
+ * parameter. A header value does too, with or without a scheme. So does a
+ * `host` or `custom_host`, which also loses userinfo written with no scheme.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	return redactLogNode(log, 0);
@@ -1193,7 +1206,11 @@ function redactLogNode(node: unknown, depth: number): unknown {
 					return [key, redactCredentialHeadersAt(value, depth + 1)];
 				}
 			}
-			if (LOG_URL_KEY.test(normalizeKey(key))) {
+			const normalized = normalizeKey(key);
+			if (typeof value === "string" && isCustomHostNormalized(normalized)) {
+				return [key, redactCustomHost(value)];
+			}
+			if (URL_OR_PATH_KEY.test(normalized)) {
 				return [key, redactLogUrls(value, depth + 1)];
 			}
 			return [key, redactLogNode(value, depth + 1)];
@@ -1249,6 +1266,110 @@ function maskBareKeyMembers(value: unknown, depth = 0): unknown {
 	return value;
 }
 
+// IDs that a query filters on. The general rules read `api_key` in their names.
+const AUDIT_ID_NAMES: ReadonlySet<string> = new Set(["apikeyid", "apikeyids"]);
+
+function isAuditQueryName(name: string): boolean {
+	return (
+		!AUDIT_ID_NAMES.has(normalizeKey(decodePercent(name))) &&
+		isCredentialQueryName(name)
+	);
+}
+
+/**
+ * A URL or path from an audit record, such as `uri`, with the `user:pass@` of
+ * any URL in it and the value of each credential query parameter masked.
+ * Anything that isn't a string comes back as it was.
+ */
+export function redactAuditUri<T>(value: T): T {
+	if (typeof value !== "string") return value;
+	const masked = maskUrlUserinfo(value);
+	return maskQueryCredentials(
+		masked,
+		URL_FIELD_QUERY_PARAM,
+		isAuditQueryName,
+	) as T;
+}
+
+/** Parsed query parameters. `name` is the member `value` sits under. */
+function redactQueryMember(
+	name: string,
+	value: unknown,
+	depth: number,
+): unknown {
+	if (isAuditQueryName(name)) return isUnset(value) ? value : REDACTED;
+	if (typeof value === "string") {
+		return isCustomHostNormalized(normalizeKey(name))
+			? redactCustomHost(value)
+			: redactAuditUri(value);
+	}
+	if (!value || typeof value !== "object") return value;
+	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+	if (Array.isArray(value)) {
+		return value.map((item) => redactQueryMember(name, item, depth + 1));
+	}
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => [
+			key,
+			redactQueryMember(key, inner, depth + 1),
+		]),
+	);
+}
+
+/**
+ * Masks credentials in an audit record's `query_params`: a query string, with or
+ * without its `?`, a JSON string of an object, or the object itself. A value
+ * with nothing to mask comes back exactly as it was. A string that opens like
+ * JSON but doesn't parse can't be searched, so it comes back as `[REDACTED]`.
+ */
+export function redactAuditQueryParams(raw: unknown): unknown {
+	if (typeof raw !== "string") return redactQueryMember("", raw, 0);
+	if (!INLINE_CONFIG_START.test(raw)) {
+		// The `?` lets the first name of a bare query be read like the rest.
+		const query = raw.startsWith("?") ? raw : `?${raw}`;
+		const masked = redactAuditUri(query);
+		return masked === query ? raw : masked.slice(query.length - raw.length);
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return REDACTED;
+	}
+	const redacted = safeStringify(redactQueryMember("", parsed, 0));
+	if (redacted === undefined) return REDACTED;
+	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(raw)
+		? raw
+		: redacted;
+}
+
+/**
+ * Masks the paths and hrefs of an audit body. `redactCredentials` reads a URL
+ * under a url-named key but not a path, and config reads share it, so this is
+ * for audit bodies alone. `underUrl` is true under a `URL_OR_PATH_KEY`.
+ */
+function maskAuditPaths(
+	value: unknown,
+	underUrl: boolean,
+	depth: number,
+): unknown {
+	if (typeof value === "string") {
+		return underUrl ? redactAuditUri(value) : value;
+	}
+	if (!value || typeof value !== "object" || depth >= MAX_REDACTION_DEPTH) {
+		return value;
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => maskAuditPaths(item, underUrl, depth + 1));
+	}
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => [
+			key,
+			maskAuditPaths(inner, URL_OR_PATH_KEY.test(normalizeKey(key)), depth + 1),
+		]),
+	);
+}
+
 /**
  * Masks credentials in an audit record's `request_body`, which Portkey returns
  * as a JSON string. A valid JSON body goes through `redactCredentials`, and on
@@ -1265,8 +1386,10 @@ export function redactAuditRequestBody(
 	resourceType: unknown,
 ): unknown {
 	const providerWrite = isProviderKeyWrite(uri, resourceType);
-	const scrub = (value: unknown): unknown =>
-		redactCredentials(providerWrite ? maskBareKeyMembers(value) : value);
+	const scrub = (value: unknown): unknown => {
+		const members = providerWrite ? maskBareKeyMembers(value) : value;
+		return maskAuditPaths(redactCredentials(members), false, 0);
+	};
 	if (typeof raw !== "string") return scrub(raw);
 	if (raw === "") return raw;
 	let parsed: unknown;
@@ -1558,8 +1681,7 @@ function redactCredentialsAt(value: unknown, depth: number): unknown {
 					return [key, isUnset(inner) ? inner : REDACTED];
 				}
 				if (isCustomHostNormalized(normalized) && typeof inner === "string") {
-					const masked = maskCustomHostUserinfo(inner);
-					return [key, maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM)];
+					return [key, redactCustomHost(inner)];
 				}
 				if (isUrlFieldNormalized(normalized) && typeof inner === "string") {
 					const masked = maskUrlUserinfo(inner);

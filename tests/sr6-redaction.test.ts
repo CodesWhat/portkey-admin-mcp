@@ -1538,3 +1538,159 @@ describe("a sent secret the first pattern pass cuts", () => {
 		}
 	});
 });
+
+describe("URLs and queries in an audit record", () => {
+	const listAudit = tool("list_audit_logs", (server) =>
+		registerAuditTools(server, {
+			audit: new AuditService("test-key-sr6", BASE_URL),
+		} as never),
+	);
+	async function read(record: Record<string, unknown>) {
+		upstream = { total: 1, records: [record] };
+		const out = JSON.parse(
+			await listAudit({
+				start_time: "2026-01-01T00:00:00Z",
+				end_time: "2026-01-02T00:00:00Z",
+				organisation_id: "org-1",
+			}),
+		);
+		return out.audit_logs[0] as Record<string, unknown>;
+	}
+
+	const masked: Array<[field: string, sent: unknown, shown: unknown]> = [
+		[
+			"uri",
+			"/v1/integrations?api_key=kkkk&page=2",
+			`/v1/integrations?api_key=${MASK}&page=2`,
+		],
+		[
+			"uri",
+			"https://u:p4ss@api.example.com/v1/x?sig=ssss",
+			`https://${MASK}@api.example.com/v1/x?sig=${MASK}`,
+		],
+		["query_params", "api_key=kkkk&page=2", `api_key=${MASK}&page=2`],
+		["query_params", "?api_key=kkkk&page=2", `?api_key=${MASK}&page=2`],
+		["query_params", "page=2&api%5Fkey=kkkk", `page=2&api%5Fkey=${MASK}`],
+		[
+			"query_params",
+			"callback=https://u:p4ss@h.example/x",
+			`callback=https://${MASK}@h.example/x`,
+		],
+		[
+			"query_params",
+			'{"api_key":"kkkk","page":"2","callback":"https://u:p4ss@h.example/?sig=ssss","to":["/v1?code=cccc"]}',
+			`{"api_key":"${MASK}","page":"2","callback":"https://${MASK}@h.example/?sig=${MASK}","to":["/v1?code=${MASK}"]}`,
+		],
+		[
+			"query_params",
+			'[{"x-api-key":["kkkk"],"host":"u:p4ss@h"}]',
+			`[{"x-api-key":"${MASK}","host":"${MASK}@h"}]`,
+		],
+		["query_params", '{"api_key":"kkkk","api_key":""}', '{"api_key":""}'],
+		["query_params", '{"api_key":"kkkk', MASK],
+		[
+			"query_params",
+			{ api_key: "kkkk", page: 2, filter: { url: "/cb?token=tttt" } },
+			{ api_key: MASK, page: 2, filter: { url: `/cb?token=${MASK}` } },
+		],
+	];
+	for (const [field, sent, shown] of masked) {
+		it(`masks ${field} ${JSON.stringify(sent)}`, async () => {
+			assert.deepEqual((await read({ [field]: sent }))[field], shown);
+		});
+	}
+
+	const harmless: Array<[field: string, value: unknown]> = [
+		["uri", "/v1/integrations/int-1?workspace_id=ws-1&current_page=2"],
+		["uri", "/v1/x/0b6f3a52-9a42-4c1e-8f3d-2c5b7d1e9a10?page_size=50"],
+		["uri", "/v1/x?api_key_id=0b6f3a52&api_key_ids=a,b&filter=a%20b+c;d"],
+		["uri", ""],
+		["query_params", ""],
+		["query_params", "page=2&workspace_id=ws-1&q=a=b;c"],
+		["query_params", "?api_key_id=0b6f3a52&secret_reference_id=sr-1"],
+		["query_params", '{ "page": 2,  "workspace_id":"ws-1", "api_key": null }'],
+		["query_params", '{"api_key_id":"0b6f3a52","idempotency_key":"i-1"}'],
+		["query_params", { page: 2, workspace_id: "ws-1", to: ["a@b.com"] }],
+	];
+	for (const [field, value] of harmless) {
+		it(`reads back ${field} ${JSON.stringify(value)} unchanged`, async () => {
+			assert.deepEqual((await read({ [field]: value }))[field], value);
+		});
+	}
+
+	it("leaves out the fields a record doesn't have", async () => {
+		const out = await read({ method: "DELETE" });
+		assert.ok(!("uri" in out) && !("query_params" in out));
+	});
+
+	it("still picks the body's rules from the uri as it came", async () => {
+		const out = await read({
+			uri: "/v1/x?code=virtualkey",
+			resource_type: "x",
+			request_body: '{"key":"kkkk"}',
+		});
+		assert.equal(out.request_body, `{"key":"${MASK}"}`);
+	});
+
+	it("masks a path with no scheme in the request body", async () => {
+		const out = await read({
+			request_body:
+				'{"path":"/v1?api_key=kkkk&page=2","a":{"hrefs":["a.com/x?sig=ssss"]},"urls":["/v1?token=tttt"]}',
+		});
+		assert.equal(
+			out.request_body,
+			`{"path":"/v1?api_key=${MASK}&page=2","a":{"hrefs":["a.com/x?sig=${MASK}"]},"urls":["/v1?token=${MASK}"]}`,
+		);
+	});
+
+	it("leaves an ordinary path in the request body byte for byte", async () => {
+		const request_body =
+			'{ "path": "/v1/x?page=2",  "href":"https://a.com/a@b", "paths": ["/a;v=1"] }';
+		assert.equal((await read({ request_body })).request_body, request_body);
+	});
+
+	it("doesn't change what other reads do with a path", () => {
+		const record = { path: "/v1?api_key=kkkk", href: "a.com/x?sig=ssss" };
+		assert.deepEqual(redactCredentials(record), record);
+	});
+
+	it("reads hostile queries quickly", async () => {
+		for (const query of [
+			"api_key=;a".repeat(20_000),
+			"a=".repeat(100_000),
+			`{"a":${"[".repeat(5000)}"x"${"]".repeat(5000)}}`,
+			`[${'"/x?a=1",'.repeat(20_000)}""]`,
+		]) {
+			const started = performance.now();
+			await read({ uri: query, query_params: query });
+			assert.ok(performance.now() - started < 2000, query.slice(0, 40));
+		}
+	});
+});
+
+describe("custom_host and host in a gateway log", () => {
+	it("masks userinfo and query credentials in them", () => {
+		assert.deepEqual(
+			redactLogHeaders({
+				custom_host: "https://u:p4ss@h.example/v1?api_key=kkkk&page=2",
+				request: { host: "u:p4ss@h.example:8080", customHost: "//u:p4ss@h" },
+				hosts: { "custom-host": "u:p4ss@h" },
+			}),
+			{
+				custom_host: `https://${MASK}@h.example/v1?api_key=${MASK}&page=2`,
+				request: { host: `${MASK}@h.example:8080`, customHost: `//${MASK}@h` },
+				hosts: { "custom-host": `${MASK}@h` },
+			},
+		);
+	});
+
+	it("leaves a plain host as it was", () => {
+		const log = {
+			host: "h.example",
+			custom_host: "h.example:8080",
+			customHost: "https://h.example/v1?page=2",
+			request: { host: "[::1]:443", body: { host: "u:p@h" } },
+		};
+		assert.deepEqual(redactLogHeaders(log), log);
+	});
+});
