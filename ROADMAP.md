@@ -52,6 +52,18 @@ pages and more credential masking. See the
 Clerk auth mode still works in 0.17.0 and is deprecated. Its removal is planned
 for 0.18.0, on or after January 31, 2027.
 
+## Completed 2026-12-24 (0.17.0)
+
+- Published 0.17.0: tag `v0.17.0` at
+  `dfe6c2f6beccf010b64f531b911dcad97e7ff9ed`, GitHub Latest, npm dist-tag
+  `latest` with SLSA provenance, and the MCP Registry entry at 0.17.0. Release
+  workflow [51675684804](https://github.com/CodesWhat/portkey-admin-mcp/actions/runs/51675684804)
+  succeeded.
+- LobeHub was updated to 0.17.0, Glama published 0.17.0 (226 tools) and the
+  site manual is live on 0.17.0.
+- Docker catalog #5026 is closed out because Docker archived its repositories.
+  See `docs/DISTRIBUTION.md`.
+
 ## Completed 2026-12-14 (0.16.18)
 
 - Published 0.16.18 with pagination input fixes, server-side read-only mode,
@@ -570,18 +582,16 @@ for the side-by-side model).
 Catalog follow-ups that depend on an external maintainer or a supported update
 path can be checked during the next maintenance pass.
 
-- Docker MCP Catalog: submitted as
-  [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026),
-  refreshed to the 0.16.17 release commit `7e102633` (fork commit `ec46b762`,
-  2026-12-14). Upstream maintainer review and catalog publication remain
-  pending.
+- Docker MCP Catalog: closed out 2026-12-24.
+  [docker/mcp-registry #5026](https://github.com/docker/mcp-registry/pull/5026)
+  can't merge because `docker/mcp-registry` and `docker/mcp-gateway` are
+  archived. The fork branch was last pinned to v0.17.0.
 - Awesome MCP Servers: [#13074](https://github.com/punkpeye/awesome-mcp-servers/pull/13074)
   merged on 2026-09-13.
-- Glama: stays at 0.16.9 (published 2026-11-27 after a passing build test, plus
-  a stray 1.0.13 from Build & Release's default version). It is synced only on
-  the last release of a run, next at 0.17.0 (maintainer decision 2026-11-27).
-  Generated descriptions and quality-score evaluation can lag the inventory. See
-  the dated publication record in `docs/DISTRIBUTION.md`.
+- Glama: synced to `d38866b` and published 0.17.0 on 2026-12-24 with 226 tools.
+  It is synced only on the last release of a run (maintainer decision
+  2026-11-27). Generated descriptions and quality-score evaluation can lag the
+  inventory. See the dated publication record in `docs/DISTRIBUTION.md`.
 - Recheck PulseMCP after listing changes reopen. Its legacy record still uses the
   pre-organization namespace and is not currently editable.
 - Claim or refresh the stale mcp.so record when its owner workflow is available.

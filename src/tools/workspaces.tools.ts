@@ -427,7 +427,7 @@ export function registerWorkspacesTools(
 		"list_scim_workspace_mappings",
 		{
 			description:
-				"List identity-provider SCIM group mappings that automatically grant Portkey workspace roles. Use it to audit provisioned access or obtain mapping_id before delete_scim_workspace_mapping; filter by workspace, group, or role and page through large directories. This reads mappings only and does not query individual workspace members. This is the older /scim/workspaces route. With an organisation API key that has the organisation_auth.read scope, list_scim_group_mappings reads the organisation auth settings API instead, with page/page_size paging and ids that update_scim_group_mapping accepts.",
+				"List SCIM group to workspace role mappings through the older /scim/workspaces route, which needs an organisation API key. With organisation_auth.read, prefer list_scim_group_mappings (organisation auth settings API), whose roles can be updated; a mapping id from one set doesn't work in the other. Use this to audit access or get mapping_id for delete_scim_workspace_mapping; filter by workspace, group or role. It doesn't list workspace members.",
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.listScimWorkspaceMappings,
 			annotations: {
 				title: "List SCIM Workspace Mappings",
@@ -445,7 +445,7 @@ export function registerWorkspacesTools(
 		"create_scim_workspace_mapping",
 		{
 			description:
-				"Map one identity-provider SCIM group to a Portkey workspace role so current and future group members receive access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the Portkey SCIM group before the IdP provisions it. Use list_scim_groups to discover existing groups and list_workspaces for the workspace ID. This changes access provisioning and is distinct from add_workspace_member, which grants one user directly. This is the older /scim/workspaces route and its mappings cannot be updated, only deleted; create_scim_group_mapping is the organisation auth settings equivalent, usable with an organisation API key that has the organisation_auth.update scope, and its mappings can be changed with update_scim_group_mapping.",
+				"Map a SCIM group to a workspace role through the older /scim/workspaces route, which needs an organisation API key. With organisation_auth.update, prefer create_scim_group_mapping (organisation auth settings API), since mappings made here can't be updated; a mapping id from one set doesn't work in the other. Current and future group members get access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the group before the IdP provisions it. Find groups with list_scim_groups and workspaces with list_workspaces. To grant one user, use add_workspace_member.",
 			inputSchema: createScimWorkspaceMappingShape,
 			annotations: {
 				title: "Create SCIM Workspace Mapping",
@@ -485,7 +485,7 @@ export function registerWorkspacesTools(
 		"delete_scim_workspace_mapping",
 		{
 			description:
-				"Delete a SCIM group-to-workspace mapping by mapping_id and stop future group updates from affecting that workspace. Existing provisioned members remain in the workspace and must be managed separately. Inspect list_scim_workspace_mappings first; this does not delete the identity-provider group or the Portkey workspace. Use it with a mapping_id from list_scim_workspace_mappings; ids from list_scim_group_mappings belong to delete_scim_group_mapping.",
+				"Delete a SCIM group to workspace mapping through the older /scim/workspaces route, which needs an organisation API key. Use it for a mapping_id from list_scim_workspace_mappings; a mapping id from the organisation auth settings set doesn't work here (use delete_scim_group_mapping). Later group updates stop affecting the workspace; provisioned members remain. The IdP group and workspace are not deleted.",
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.deleteScimWorkspaceMapping,
 			annotations: {
 				title: "Delete SCIM Workspace Mapping",
