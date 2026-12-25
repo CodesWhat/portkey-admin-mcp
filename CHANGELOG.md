@@ -34,9 +34,12 @@ release until that reference and the release notes say so.
 - When a failed write's error text was withheld because there was too much to scrub, either a text that's too large or a request that's too costly to search it for, the HTTP status went with it. It's kept now.
 - A prompt tool's schema showed `[REDACTED]` for references under `discriminator.mapping` keys such as `auth`, and refused them on write. A local `#/` pointer or a `.json`, `.yaml` or `.yml` schema path is readable and writable now. Other strings under those keys are still masked.
 - Error text from Portkey could show a credential written after a harmless name, such as `https://a.com/x?api_key=...`, `detail: token=...` or a quoted message. It's masked now. Some harmless words that follow a name like `key:` or `code=` there are masked too.
-- `get_log` masked the user and password in a URL but not credential query values, in URL fields and header values. It masks both now. So does `list_audit_logs` for header values.
-- A credential in a percent-encoded URL nested inside another, such as `next=https%3A%2F%2F...%3Fapi_key%3D...`, is now masked on reads and in error text. It's read one level deep.
-- A failed write's error could keep the last word of a key you sent if a header's value ended in the same word, or if `%20` came right before it. Both are removed now.
+- `get_log` masked the user and password in a URL but not credential query values, in URL fields and header values. It masks both now, also in a header value with no scheme, such as `/v1?api_key=...`. So does `list_audit_logs` for header values.
+- `get_log` didn't mask `path` and `href` fields, or strings listed under keys such as `urls`. It masks the user, password and credential query values there now.
+- A credential in a percent-encoded URL nested inside another, such as `next=https%3A%2F%2F...%3Fapi_key%3D...`, is now masked on reads and in error text. It's read one level deep. Harmless ones, such as `ssh%3A%2F%2Fgit%40github.com` or a `mailto:` body with a link and then an address, are left as they are.
+- A failed write's error could keep the last word of a key you sent if a header's value ended in the same word, or if `%20` came right before it. It could also keep the end of a secret you sent that holds a character such as `&`, `;` or a space, when Portkey repeated it after a name like `client_secret=`. All of these are removed now.
+- A failed write's error could keep a secret you sent in its `code`, `slug` or `type`. They're scrubbed like the message now.
+- Error text that already had `[REDACTED]` after a credential name came back with an extra `]`. It doesn't now.
 
 ## [0.17.1] - 2026-12-24
 

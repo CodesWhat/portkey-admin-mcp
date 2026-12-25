@@ -33,6 +33,8 @@ const MASKED_HERE = new RegExp(
 	String.raw`(?:${SCHEME}\s+)?\[REDACTED\](?![^${DELIMITER}])`,
 	"iy",
 );
+// An earlier marker as the first pass reads it, without its `]`.
+const CUT_MARKER = new RegExp(String.raw`^(?:${SCHEME}\s+)?\[REDACTED$`, "i");
 const MASKED_AND_PUNCTUATION = /^\[REDACTED\][)\]}.,:]*$/;
 const SCHEME_ALONE = new RegExp(`^${SCHEME}$`, "i");
 // The port of `//secrets.internal:8200` or `user@auth.internal:443`.
@@ -115,9 +117,19 @@ export function redactNamedCredentials(text: string): string {
 				name: string,
 				separator: string,
 				value: string,
+				offset: number,
+				source: string,
 			) => {
 				if (!isCredentialName(name)) {
 					return match;
+				}
+				// An earlier pass's marker. A bare value stops at its `]`, so
+				// masking it again would add another.
+				if (
+					CUT_MARKER.test(value) &&
+					source.startsWith("]", offset + match.length)
+				) {
+					return `${quote}${name}${quote}${separator}${REDACTED.slice(0, -1)}`;
 				}
 				const masked =
 					value.startsWith('"') || value.startsWith("'")
@@ -136,21 +148,85 @@ export function redactNamedCredentials(text: string): string {
 	return result;
 }
 
+// Where the first pass can cut a sent secret, and how much of its end to look
+// for: `scrubExact` already knows a rest of 8 characters or more.
+const CUT_POINT = /[^A-Za-z0-9._~+/=-]/g;
+const LONGEST_LEFTOVER = 64;
+
+/** The runs of `text` that `scrubbed` has the marker in place of. */
+function removedRuns(text: string, scrubbed: string): Set<string> {
+	const [head = "", ...kept] = scrubbed.split(REDACTED);
+	const runs = new Set<string>();
+	if (!text.startsWith(head)) return runs;
+	let from = head.length;
+	for (const [index, part] of kept.entries()) {
+		const last = index === kept.length - 1;
+		if (part === "" && !last) continue;
+		const to = last ? text.length - part.length : text.indexOf(part, from + 1);
+		if (to <= from || !text.startsWith(part, to)) break;
+		const run = text.slice(from, to);
+		// A marker the text came with stands on both sides. It isn't a secret.
+		if (run !== REDACTED) runs.add(run);
+		from = to + part.length;
+	}
+	return runs;
+}
+
+/**
+ * The first pass masks `client_secret=ab&cd` up to the `&`, and `scrubExact`
+ * then no longer knows the `&cd` left over. This removes such a rest of each
+ * secret where it follows a marker. It has to run last: it only takes text away,
+ * but a name taken away before a pass would leave that name's value showing.
+ * Running `scrubExact` first instead isn't safe either: a sent value can be a
+ * credential's name, or the start of a longer key.
+ */
+function removeLeftovers(masked: string, secrets: Set<string>): string {
+	const leftovers = new Set<string>();
+	for (const secret of secrets) {
+		const end = secret.slice(-LONGEST_LEFTOVER);
+		for (const { index } of end.matchAll(CUT_POINT)) {
+			const rest = end.slice(index);
+			leftovers.add(rest).add(redactNamedCredentials(rest));
+		}
+	}
+	if (leftovers.size === 0) return masked;
+	const lengths = [...new Set([...leftovers].map((rest) => rest.length))];
+	lengths.sort((a, b) => b - a);
+	let out = "";
+	let copied = 0;
+	let at = masked.indexOf(REDACTED);
+	while (at !== -1) {
+		const after = at + REDACTED.length;
+		const found = lengths.find((length) =>
+			leftovers.has(masked.slice(after, after + length)),
+		);
+		if (found !== undefined) {
+			out += masked.slice(copied, after);
+			copied = after + found;
+		}
+		at = masked.indexOf(REDACTED, Math.max(after, copied));
+	}
+	return out + masked.slice(copied);
+}
+
 /**
  * Mask credential values in free text. Text with none comes back unchanged.
  *
  * `scrubExact` removes known secrets between the two passes. It has to see a
  * secret before the second pass can mask part of it, or the rest would no longer
- * match.
+ * match. When the first pass changed the text, `scrubExact` also reads it as it
+ * came, to find what that pass cut. See `removeLeftovers`.
  */
 export function redactErrorText(
 	text: string,
 	scrubExact: (text: string) => string = (same) => same,
 ): string {
-	const named = scrubExact(redactNamedCredentials(text));
-	if (!/[:=%]/.test(named)) return named;
-	return maskSpans(named, [
-		...namedValueSpans(named),
-		...unmaskedUrlSpans(named),
-	]);
+	const first = redactNamedCredentials(text);
+	const named = scrubExact(first);
+	const masked = /[:=%]/.test(named)
+		? maskSpans(named, [...namedValueSpans(named), ...unmaskedUrlSpans(named)])
+		: named;
+	return first === text
+		? masked
+		: removeLeftovers(masked, removedRuns(text, scrubExact(text)));
 }

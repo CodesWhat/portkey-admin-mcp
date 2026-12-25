@@ -18,8 +18,12 @@ import {
 import { redactErrorText } from "../src/lib/error-text-redaction.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
 import { redactStringValues } from "../src/lib/redact-values.js";
+import { scrubSentCredentials } from "../src/lib/sent-credentials.js";
 import { AuditService } from "../src/services/audit.service.js";
-import { resolveRedactValues } from "../src/services/base.service.js";
+import {
+	BaseService,
+	resolveRedactValues,
+} from "../src/services/base.service.js";
 import { LoggingService } from "../src/services/logging.service.js";
 import { McpIntegrationsService } from "../src/services/mcp-integrations.service.js";
 import { McpServersService } from "../src/services/mcp-servers.service.js";
@@ -1149,5 +1153,388 @@ describe("percent-encoded nested URLs on reads", () => {
 			note: "https://a.com/?u=https%3A%2F%2Fb.com%2Fa%40b",
 		};
 		assert.deepEqual(redactCredentials(value), value);
+	});
+});
+
+// The follow-ups from the review of PR 447.
+describe("query credentials in a header value with no scheme", () => {
+	const masked: Array<[name: string, sent: string, shown: string]> = [
+		["x-forwarded-uri", "/v1?api_key=kkkk", `/v1?api_key=${MASK}`],
+		["referer", "a.com/x?api_key=kkkk", `a.com/x?api_key=${MASK}`],
+		[
+			"x-original-url",
+			"/cb?page=2&sig=ssss&model=x",
+			`/cb?page=2&sig=${MASK}&model=x`,
+		],
+		["referer", "a.com/cb#access_token=aaaa", `a.com/cb#access_token=${MASK}`],
+		[
+			"x-forwarded-uri",
+			"%2Fv1%3Fapi_key%3Dkkkk%26page%3D2",
+			`%2Fv1%3Fapi_key%3D${MASK}%26page%3D2`,
+		],
+	];
+	for (const [name, sent, shown] of masked) {
+		it(`masks ${name}: ${sent}`, () => {
+			assert.deepEqual(redactLogHeaders({ headers: { [name]: sent } }), {
+				headers: { [name]: shown },
+			});
+			assert.deepEqual(redactLogHeaders({ headers: { [name]: [sent] } }), {
+				headers: { [name]: [shown] },
+			});
+			assert.equal(
+				redactAuditRequestHeaders(JSON.stringify({ [name]: sent })),
+				JSON.stringify({ [name]: shown }),
+			);
+		});
+	}
+
+	it("leaves ordinary header values as they were", () => {
+		const headers = {
+			accept: "text/html,application/xml;q=0.9,*/*;q=0.8",
+			"accept-language": "en-US,en;q=0.5",
+			"cache-control": "no-cache, max-age=0",
+			"content-type": "multipart/form-data; boundary=----x1; charset=utf-8",
+			traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+			tracestate: "vendor=t61rcWkgMzE,other=00f067aa0ba902b7",
+			"user-agent": "Mozilla/5.0 (X11; Linux x86_64) Bot/1.0; code=7",
+			"x-forwarded-uri": "/v1/x?page=2&model=x&q=a;b",
+			referer: "a.com/search?q=what?&max_tokens=100#top",
+			"x-note": "why? retry; code=429",
+			"x-portkey-metadata": '{"_user":"a?b","env":"c#"}',
+		};
+		assert.deepEqual(redactLogHeaders({ headers }), { headers });
+		const raw = JSON.stringify(headers);
+		assert.equal(redactAuditRequestHeaders(raw), raw);
+	});
+});
+
+describe("path, href and URL lists in a log read", () => {
+	const url = "https://u:p4ss@h.example/v1?api_key=kkkk&page=2";
+	const shown = `https://${MASK}@h.example/v1?api_key=${MASK}&page=2`;
+
+	it("masks them and leaves bodies alone", async () => {
+		upstream = {
+			request: {
+				path: "/v1/x?api_key=kkkk&page=2&model=x",
+				href: url,
+				urls: [url, [url], { url }],
+				redirect_uris: [url],
+				body: { path: url, urls: [url] },
+			},
+			request_path: "/v1;key=kkkk",
+			hrefs: [url],
+			endpoints: url,
+		};
+		const getLog = tool("get_log", (server) =>
+			registerLoggingTools(server, {
+				logging: new LoggingService("test-key-sr6", BASE_URL),
+			} as never),
+		);
+		const out = JSON.parse(
+			await getLog({ log_id: "log-1", include_bodies: true }),
+		);
+
+		assert.deepEqual(out, {
+			request: {
+				path: `/v1/x?api_key=${MASK}&page=2&model=x`,
+				href: shown,
+				urls: [shown, [shown], { url: shown }],
+				redirect_uris: [shown],
+				body: { path: url, urls: [url] },
+			},
+			request_path: `/v1;key=${MASK}`,
+			hrefs: [shown],
+			endpoints: shown,
+		});
+	});
+
+	it("leaves ordinary paths and lists as they were", () => {
+		const log = {
+			path: "/v1/chat/completions",
+			request_path: "/v1/x?page=2&model=x",
+			path_format: "v2",
+			href: "https://a.com/a@b?page=2#top",
+			urls: ["https://a.com/x?page=2", "not a url", 3, null],
+			paths: ["C:\\users\\a@b", "/a;v=1/b"],
+		};
+		assert.deepEqual(redactLogHeaders(log), log);
+	});
+
+	it("bounds a deeply nested URL list", () => {
+		let urls: unknown = url;
+		for (let i = 0; i < 20_000; i++) urls = [urls];
+		assert.ok(!JSON.stringify(redactLogHeaders({ urls })).includes("p4ss"));
+	});
+});
+
+describe("harmless percent-encoded URLs", () => {
+	const harmless = [
+		"https://ci.example/build?repo=ssh%3A%2F%2Fgit%40github.com%2Facme%2Fapp.git",
+		"mailto:?body=See%20https%3A%2F%2Fa.com%20or%20email%20ops%40a.com",
+		"/x?u=https%3A%2F%2Fa.com%2Cops%40a.com",
+		"/x?u=https%3A%2F%2Fa.com%2C%20ops%40a.com",
+		"/x?u=%5Bhttps%3A%2F%2Fa.com%5D%28mailto%3Aops%40a.com%29",
+		"/x?u=https%3A%2F%2Fapi.a.com%20or%20email%20ops%40a.com",
+	];
+	for (const value of harmless) {
+		it(`reads back ${value} unchanged`, () => {
+			const record = { note: value, url: value };
+			assert.deepEqual(redactCredentials(record), record);
+			assert.equal(redactUrlUserinfo(value), value);
+			assert.equal(redactErrorText(`failed ${value}`), `failed ${value}`);
+			assert.doesNotThrow(() => assertNoRedactedMarkers(record));
+		});
+	}
+
+	it("doesn't cut git out of a failed write's error", () => {
+		assert.equal(
+			scrubSentCredentials("git fetch failed", { url: harmless[0] }),
+			"git fetch failed",
+		);
+	});
+
+	const secret = [
+		"https%3A%2F%2Fuser%3Apa%20ss%40host",
+		"https%3A%2F%2Fuser%3Apa%2Css%40host",
+		"https%3A%2F%2Fuser%20name%3Apass%40host",
+		"https%3A%2F%2Fa.com%20x%3Apass%40a.com",
+		"https%3A%2F%2Fpa%20ss%40host",
+		"https%3A%2F%2Fpa%2Css%40host",
+		"https%3A%2F%2Fa.com%20or%20email%20ops%40b.org",
+		"https%3A%2F%2Fa.com%20pa55%40a.com",
+		"https%3A%2F%2Fa.com%20or%20email%20ops%40a.com%3A8080",
+		"ssh%3A%2F%2Fgit%3As3cr3t%40host",
+		"ssh%3A%2F%2Fs3cr3t%40host",
+		"https%3A%2F%2Fgit%40host",
+		"xssh%3A%2F%2Fgit%40host",
+	];
+	for (const value of secret) {
+		it(`still masks all of ${value}`, () => {
+			const userinfo = value.slice(
+				value.indexOf("%3A%2F%2F") + 9,
+				value.lastIndexOf("%40"),
+			);
+			assert.deepEqual(redactCredentials({ url: `/x?u=${value}` }), {
+				url: `/x?u=${value.replace(userinfo, MASK)}`,
+			});
+		});
+	}
+
+	it("reads ssh after an encoded = as ssh", () => {
+		const url = "/x?u=%3Frepo%3Dssh%3A%2F%2Fgit%40host";
+		assert.deepEqual(redactCredentials({ url }), { url });
+	});
+
+	it("checks them in linear time", () => {
+		for (const value of [
+			`%3A%2F%2F${"a.".repeat(100_000)}%40a.com`,
+			`%3A%2F%2Fa.com${"%20a".repeat(50_000)}%40a.com`,
+			`%3A%2F%2F${"a".repeat(200_000)}%40`,
+			"%3A%2F%2Fgit%40".repeat(14_000),
+			`${"a".repeat(200_000)}%3A%2F%2Fgit%40h`,
+			`%3A%2F%2Fa.com%2Cops%40${"a.".repeat(100_000)}`,
+		]) {
+			const started = performance.now();
+			redactCredentials({ url: value });
+			assert.ok(performance.now() - started < 1000, value.slice(0, 40));
+		}
+	});
+});
+
+describe("running the error text scrubber twice", () => {
+	for (const value of [
+		"api_key=kkkk",
+		"Authorization: Bearer abcdefgh1234",
+		"note: password=[REDACTED], retry",
+		"got api_key=[REDACTED]. Retry",
+		"<token=[REDACTED]<br>",
+		"(api_key=[REDACTED])",
+		"see https://a.com/?sig=ssss&page=2",
+		"go https%3A%2F%2Fuser%3Ap4ss%40b.com%2Fx",
+	]) {
+		it(`changes nothing the second time for ${value}`, () => {
+			const once = redactErrorText(value);
+			assert.equal(redactErrorText(once), once);
+		});
+	}
+
+	it("doesn't bring back a scheme before a marker already there", () => {
+		for (const sent of [
+			"api_key=Bearer [REDACTED]",
+			"api_key=Basic  [REDACTED]",
+		]) {
+			assert.equal(redactErrorText(sent), `api_key=${MASK}`);
+		}
+	});
+
+	it("adds no bracket to a marker with text right after it", () => {
+		assert.equal(
+			redactErrorText("got api_key=[REDACTED]. Retry"),
+			`got api_key=${MASK}. Retry`,
+		);
+	});
+
+	it("still masks what is written around a marker", () => {
+		assert.equal(
+			redactErrorText("api_key=ssss[REDACTED] end"),
+			`api_key=${MASK}] end`,
+		);
+	});
+});
+
+describe("sent secrets in an error's code, slug and type", () => {
+	class Writer extends BaseService {
+		send(body: unknown): Promise<unknown> {
+			return this.post("/probe", body, body);
+		}
+	}
+
+	async function failWith(
+		error: Record<string, string>,
+		body: unknown,
+	): Promise<Record<string, unknown>> {
+		globalThis.fetch = (async () =>
+			Response.json({ error }, { status: 422 })) as typeof globalThis.fetch;
+		mock.method(process.stderr, "write", () => true);
+		try {
+			await new Writer("test-key-sr6", BASE_URL).send(body);
+		} catch (caught) {
+			return (caught as { response: Record<string, unknown> }).response;
+		}
+		assert.fail("the request did not fail");
+	}
+
+	const body = {
+		api_key: "made-up-provider-secret",
+		custom_headers: { "x-mode": "api" },
+	};
+
+	for (const field of ["code", "slug", "type"]) {
+		it(`removes one from ${field}`, async () => {
+			const response = await failWith(
+				{ message: "no", [field]: `bad_made-up-provider-secret` },
+				body,
+			);
+			assert.equal(response[field], `bad_${MASK}`);
+		});
+
+		for (const ordinary of ["invalid_api_key", "AB01", "4001"]) {
+			it(`leaves ${field} ${ordinary} as it was`, async () => {
+				const response = await failWith(
+					{ message: "no", [field]: ordinary },
+					body,
+				);
+				assert.equal(response[field], ordinary);
+			});
+		}
+	}
+});
+
+describe("a sent secret the first pattern pass cuts", () => {
+	const exact = (sent: unknown) => (text: string) =>
+		scrubSentCredentials(text, sent);
+	const cut: Array<[secret: string, text: string, shown: string]> = [
+		["made-up-cut&q7;zx9", "bad client_secret=$ here", `client_secret=${MASK}`],
+		["made-up-cut,q7", "bad password: $ here", `password: ${MASK}`],
+		["made-up pass w9", "bad password=$ here", `password=${MASK}`],
+		["made-up-cut&&&&&&&&&&q7", "bad api_key=$ here", `api_key=${MASK}`],
+		["made-up&key=zz&w1", "bad client_secret=$ here", `client_secret=${MASK}`],
+		["made-up-cut'q7", "bad api_key=$ here", `api_key=${MASK}`],
+		['made-up"q7', 'bad password="$ here', `password=`],
+		["made-up-cut!q7", "bad Bearer $ here", `Bearer ${MASK}`],
+	];
+	for (const [secret, text, shown] of cut) {
+		it(`leaves none of ${secret} in ${text}`, () => {
+			const sent = { client_secret: secret };
+			const out = redactErrorText(
+				`${text.replace("$", secret)}, then ${text.replace("$", secret)}`,
+				exact(sent),
+			);
+			assert.ok(out.includes(shown), out);
+			for (const part of ["q7", "zx9", "w9", "zz", "w1"]) {
+				assert.ok(!out.includes(part), out);
+			}
+		});
+	}
+
+	it("still masks whole a longer secret that starts with a sent one", () => {
+		for (const secret of ["made-up-longer", "made-up&longer"]) {
+			const out = redactErrorText(
+				`bad api_key=made-up-longerSUFFIX77 and ${secret}`,
+				exact({ api_key: secret }),
+			);
+			assert.ok(!out.includes("SUFFIX77"), out);
+		}
+	});
+
+	it("still masks the value after a name that was also sent as a secret", () => {
+		const out = redactErrorText(
+			"bad password=provider-own-9999",
+			exact({ api_key: "password" }),
+		);
+		assert.ok(!out.includes("provider-own-9999"), out);
+	});
+
+	it("keeps masking a value whose name sat in the rest", () => {
+		const out = redactErrorText(
+			"bad api_key=Bearer made-up-a zz=key=provider-tail-77",
+			exact({ api_key: "made-up-a zz=key=" }),
+		);
+		assert.ok(!out.includes("provider-tail-77"), out);
+	});
+
+	it("leaves the words around it", () => {
+		assert.equal(
+			redactErrorText(
+				"client_secret=made-up-cut&q7;zx9 was rejected (code 7).",
+				exact({ client_secret: "made-up-cut&q7;zx9" }),
+			),
+			`client_secret=${MASK} was rejected (code 7).`,
+		);
+	});
+
+	it("removes it from a failed write's error and log line", async () => {
+		const secret = "made-up-cut&q7;zx9";
+		globalThis.fetch = (async () =>
+			Response.json(
+				{ error: { message: `bad client_secret=${secret} here` } },
+				{ status: 422 },
+			)) as typeof globalThis.fetch;
+		let logged = "";
+		mock.method(process.stderr, "write", (chunk: string | Uint8Array) => {
+			logged += String(chunk);
+			return true;
+		});
+		class Writer extends BaseService {
+			send(body: unknown): Promise<unknown> {
+				return this.put("/probe", body, undefined, body);
+			}
+		}
+		const failed = new Writer("test-key-sr6", BASE_URL).send({
+			client_secret: secret,
+		});
+
+		await assert.rejects(failed, {
+			message: `bad client_secret=${MASK} here`,
+		});
+		assert.ok(logged.includes(`client_secret=${MASK} here`), logged);
+		assert.ok(!logged.includes("zx9"), logged);
+	});
+
+	it("handles many echoes of many secrets quickly", () => {
+		const secrets = Array.from(
+			{ length: 400 },
+			(_, i) => `made-up-${i}&q${i % 10}`,
+		);
+		const sent = { credentials: secrets };
+		for (const text of [
+			secrets.map((s) => `api_key=${s}`).join(" "),
+			`api_key=made-up-1&q1 `.repeat(3000),
+			`${MASK}&`.repeat(5000) + secrets[0],
+		]) {
+			const started = performance.now();
+			redactErrorText(text.slice(0, 60_000), exact(sent));
+			assert.ok(performance.now() - started < 3000);
+		}
 	});
 });
