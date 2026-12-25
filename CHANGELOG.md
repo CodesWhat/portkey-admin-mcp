@@ -13,8 +13,8 @@ release until that reference and the release notes say so.
 
 ### Fixed
 
-- `create_virtual_key` refused `aws_auth_type: "serviceRole"` on its own, and AWS credentials passed only through `secret_mappings`. Both work now.
-- `create_virtual_key` accepted an incomplete AWS credential, such as an access key ID with no secret. It now refuses it before sending anything and names what's missing.
+- `create_virtual_key` refused `aws_auth_type: "serviceRole"` on its own, and AWS, Vertex service account or Azure Entra credentials passed only through `secret_mappings`. They work now.
+- `create_virtual_key` accepted an incomplete AWS credential, such as an access key ID with no secret. It now refuses it before sending anything and names what's missing. A blank value counts as missing for AWS auth. If an `aws_auth_type` in the wrong case gets refused, the error gives the right spelling.
 
 ## [0.17.1] - 2026-12-24
 

@@ -483,17 +483,21 @@ function credentialProblem(
 	const mapped = new Set(
 		value.secret_mappings?.map((mapping) => mapping.target_field),
 	);
-	const hasKey = value.key !== undefined || mapped.has("key");
-	const hasAccessKeyId =
-		value.aws_access_key_id !== undefined ||
-		mapped.has("model_config.awsAccessKeyId");
-	const hasSecretKey =
-		value.aws_secret_access_key !== undefined ||
-		mapped.has("model_config.awsSecretAccessKey");
-	const hasRoleArn =
-		value.aws_role_arn !== undefined || mapped.has("model_config.awsRoleArn");
+	// Inside the AWS auth types a blank value is a missing one.
+	const has = (inline: string | undefined, field: string) =>
+		Boolean(inline?.trim()) || mapped.has(field);
+	const hasKey = has(value.key, "key");
+	const hasAccessKeyId = has(
+		value.aws_access_key_id,
+		"model_config.awsAccessKeyId",
+	);
+	const hasSecretKey = has(
+		value.aws_secret_access_key,
+		"model_config.awsSecretAccessKey",
+	);
+	const hasRoleArn = has(value.aws_role_arn, "model_config.awsRoleArn");
 	const authType =
-		value.aws_auth_type ??
+		(value.aws_auth_type?.trim() ? value.aws_auth_type : undefined) ??
 		(!hasRoleArn && (hasAccessKeyId || hasSecretKey) ? "accessKey" : undefined);
 
 	const missing: string[] = [];
@@ -504,7 +508,8 @@ function credentialProblem(
 			if (!hasAccessKeyId) {
 				missing.push("aws_access_key_id");
 			}
-			// Portkey also takes the secret access key in `key`.
+			// The Terraform provider's integration example (README, "AWS Bedrock
+			// with Access Keys") passes the secret access key in `key`.
 			if (!hasSecretKey && !hasKey) {
 				missing.push("aws_secret_access_key (or key)");
 			}
@@ -519,13 +524,30 @@ function credentialProblem(
 				missing.push("key");
 			}
 			break;
-		default:
-			return hasKey ||
+		default: {
+			// Outside AWS auth an empty `key` counts: a self-hosted provider
+			// may need none.
+			if (
+				value.key !== undefined ||
+				hasKey ||
 				hasAccessKeyId ||
 				hasRoleArn ||
-				value.vertex_service_account_json !== undefined
-				? undefined
+				value.vertex_service_account_json !== undefined ||
+				mapped.has("model_config.vertexServiceAccountJson") ||
+				mapped.has("model_config.azureEntraClientSecret")
+			) {
+				return undefined;
+			}
+			const spelling = [
+				"accessKey",
+				"assumedRole",
+				"serviceRole",
+				"apiKey",
+			].find((type) => type.toLowerCase() === authType?.toLowerCase());
+			return spelling
+				? `aws_auth_type is case-sensitive, use ${spelling}`
 				: "key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id with aws_secret_access_key, aws_role_arn or aws_auth_type serviceRole instead, Vertex AI vertex_service_account_json)";
+		}
 	}
 	return missing.length === 0
 		? undefined

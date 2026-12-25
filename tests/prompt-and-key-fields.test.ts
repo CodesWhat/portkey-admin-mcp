@@ -831,6 +831,38 @@ const COMPLETE_AWS: Array<[string, Json, Json]> = [
 		{ aws_auth_type: "other", aws_access_key_id: "id" },
 		{ awsAuthType: "other", awsAccessKeyId: "id" },
 	],
+	[
+		"a blank auth type beside both access keys",
+		{
+			aws_auth_type: " ",
+			aws_access_key_id: "id",
+			aws_secret_access_key: "s",
+		},
+		{ awsAuthType: " ", awsAccessKeyId: "id", awsSecretAccessKey: "s" },
+	],
+	[
+		"a mapping behind a blank inline secret",
+		{
+			aws_access_key_id: "id",
+			aws_secret_access_key: "",
+			secret_mappings: [SECRET_MAPPING],
+		},
+		{
+			awsAccessKeyId: "id",
+			awsSecretAccessKey: "",
+			secret_mappings: [SECRET_MAPPING],
+		},
+	],
+	[
+		"a wrong-case accessKey that was already sent",
+		{ aws_auth_type: "AccessKey", aws_access_key_id: "id" },
+		{ awsAuthType: "AccessKey", awsAccessKeyId: "id" },
+	],
+	[
+		"a wrong-case assumedRole that was already sent",
+		{ aws_auth_type: "assumedrole", aws_role_arn: ROLE_ARN },
+		{ awsAuthType: "assumedrole", awsRoleArn: ROLE_ARN },
+	],
 ];
 
 /** [case, arguments, what the refusal has to name] */
@@ -875,6 +907,70 @@ const INCOMPLETE_AWS: Array<[string, Json, RegExp]> = [
 		{ aws_region: "us-east-1" },
 		/key or a secret_mappings entry targeting key is required/,
 	],
+	[
+		"an empty secret beside an ID",
+		{ aws_access_key_id: "id", aws_secret_access_key: "" },
+		/missing aws_secret_access_key/,
+	],
+	[
+		"a blank secret beside an ID",
+		{
+			aws_auth_type: "accessKey",
+			aws_access_key_id: "id",
+			aws_secret_access_key: "  ",
+		},
+		/missing aws_secret_access_key/,
+	],
+	[
+		"an empty key standing in for the secret",
+		{ aws_auth_type: "accessKey", aws_access_key_id: "id", key: "" },
+		/missing aws_secret_access_key/,
+	],
+	[
+		"an empty ID beside a secret",
+		{ aws_access_key_id: "", aws_secret_access_key: "s" },
+		/missing aws_access_key_id/,
+	],
+	[
+		"an empty role ARN for assumedRole",
+		{ aws_auth_type: "assumedRole", aws_role_arn: "" },
+		/missing aws_role_arn/,
+	],
+	[
+		"an empty role ARN on its own",
+		{ aws_role_arn: "" },
+		/key or a secret_mappings entry targeting key is required/,
+	],
+	[
+		"an empty key for apiKey",
+		{ aws_auth_type: "apiKey", key: "" },
+		/missing key/,
+	],
+	[
+		"a blank auth type beside a lone ID",
+		{ aws_auth_type: "", aws_access_key_id: "id" },
+		/AWS accessKey auth is missing aws_secret_access_key/,
+	],
+	[
+		"a wrong-case serviceRole",
+		{ aws_auth_type: "servicerole" },
+		/aws_auth_type is case-sensitive, use serviceRole/,
+	],
+	[
+		"a wrong-case accessKey",
+		{ aws_auth_type: "AccessKey", aws_secret_access_key: "s" },
+		/aws_auth_type is case-sensitive, use accessKey/,
+	],
+	[
+		"a wrong-case assumedRole",
+		{ aws_auth_type: "ASSUMEDROLE" },
+		/aws_auth_type is case-sensitive, use assumedRole/,
+	],
+	[
+		"a wrong-case apiKey",
+		{ aws_auth_type: "apikey" },
+		/aws_auth_type is case-sensitive, use apiKey/,
+	],
 ];
 
 describe("create_virtual_key AWS auth combinations", () => {
@@ -896,6 +992,46 @@ describe("create_virtual_key AWS auth combinations", () => {
 			});
 		}
 	}
+});
+
+describe("create_virtual_key credentials outside AWS auth", () => {
+	it("still sends an empty key for a provider that needs none", async () => {
+		await ok("create_virtual_key", { name: "v", provider: "ollama", key: "" });
+
+		assert.deepEqual(sentBody(), { name: "v", provider: "ollama", key: "" });
+	});
+
+	for (const [provider, field] of [
+		["vertex-ai", "model_config.vertexServiceAccountJson"],
+		["azure-openai", "model_config.azureEntraClientSecret"],
+	] as const) {
+		it(`sends a mapped ${field} on its own`, async () => {
+			const secret_mappings = [mapping(field)];
+			await ok("create_virtual_key", {
+				name: "v",
+				provider,
+				secret_mappings,
+			});
+
+			assert.deepEqual(sentBody(), {
+				name: "v",
+				provider,
+				secret_mappings,
+			});
+		});
+	}
+
+	it("refuses a mapping that targets no credential", async () => {
+		await refusedUnsent(
+			"create_virtual_key",
+			{
+				name: "v",
+				provider: "azure-openai",
+				secret_mappings: [mapping("model_config.azureEntraTenantId")],
+			},
+			/key or a secret_mappings entry targeting key is required/,
+		);
+	});
 });
 
 // ===== 6: rate limits on update =====
