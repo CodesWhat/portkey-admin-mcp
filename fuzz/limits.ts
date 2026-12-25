@@ -28,9 +28,13 @@ import {
 //     day count is given).
 //   - mergeUsageLimitsUpdate reads the existing limits once, and only when
 //     the update supplies something. Supplied fields win, the rest carry
-//     over, next_usage_reset_at is never carried, a supplied cadence replaces
-//     the other cadence field, and inherited days drop an inherited
-//     periodic_reset. A failing read rejects with that same error.
+//     over, a supplied cadence replaces the other cadence field, and inherited
+//     days drop an inherited periodic_reset. A failing read rejects with that
+//     same error.
+//   - next_usage_reset_at is carried, as the same string, only when every
+//     supplied cadence field is undefined or === the stored one and the stored
+//     date parses to a time in the future. Otherwise it is absent. The builders
+//     never produce it.
 //   - buildRateLimits and buildRateLimitsRpm wrap the value and unit as is.
 
 const KEYS = [
@@ -55,6 +59,18 @@ const NUMBERS = [
 ];
 const RESETS = ["monthly", "weekly", "daily", "", "__proto__", "constructor"];
 const TYPES = ["cost", "tokens", "other", "__proto__"];
+// Stored reset dates: far ahead, long past, unparseable and null.
+const RESET_DATES = [
+	"2999-01-01T00:00:00.000Z",
+	"9999-12-31",
+	"2000-01-01T00:00:00.000Z",
+	"1970-01-01",
+	"",
+	"soon",
+	"2999-13-45",
+	null,
+];
+const DAY_MS = 86_400_000;
 const POLLUTED_EXISTING =
 	'{"__proto__":{"polluted":1},"constructor":{"prototype":{"polluted":1}}}';
 
@@ -73,6 +89,25 @@ function pickFrom(input: FuzzedDataProvider, pool: string[]): string {
 	return input.consumeBoolean()
 		? (pool[input.consumeIntegralInRange(0, pool.length - 1)] ?? "")
 		: input.consumeString(6);
+}
+
+// A random string can parse as a date. One close to now is replaced, so the
+// time a run takes can't change which side of now it falls on.
+function randomDate(input: FuzzedDataProvider): string {
+	const random = input.consumeString(12);
+	return Math.abs(Date.parse(random) - Date.now()) < DAY_MS ? "soon" : random;
+}
+
+// Swaps the stored random string for a fixed date in most runs. It draws after
+// everything else, so the committed seeds keep their meaning.
+function fixResetDate(
+	input: FuzzedDataProvider,
+	existing: ExistingUsageLimits | null | undefined,
+): void {
+	const pick = input.consumeIntegralInRange(0, RESET_DATES.length);
+	if (pick > 0 && existing && "next_usage_reset_at" in existing) {
+		existing.next_usage_reset_at = RESET_DATES[pick - 1];
+	}
 }
 
 function params(input: FuzzedDataProvider): UsageLimitsParams {
@@ -118,7 +153,7 @@ function existingLimits(
 	if (days === 2) out.periodic_reset_days = null;
 	if (days === 3) out.periodic_reset_days = undefined;
 	if (input.consumeBoolean()) {
-		out.next_usage_reset_at = input.consumeString(12);
+		out.next_usage_reset_at = randomDate(input);
 	}
 	return out as ExistingUsageLimits;
 }
@@ -197,6 +232,7 @@ async function checkMerge(input: FuzzedDataProvider): Promise<void> {
 		: buildUsageLimits(params(input));
 	const existing = existingLimits(input, polluted);
 	const failRead = input.consumeIntegralInRange(0, 9) === 0;
+	fixResetDate(input, existing);
 	const suppliedBefore = snapshot(rawSupplied);
 	const existingBefore = snapshot(existing);
 	let reads = 0;
@@ -231,7 +267,11 @@ async function checkMerge(input: FuzzedDataProvider): Promise<void> {
 		assert.equal(Object.hasOwn(result, key), false, `copied own ${key}`);
 	}
 	for (const key of Object.keys(result)) {
-		assert.ok((KEYS as readonly string[]).includes(key), `carried ${key} over`);
+		assert.ok(
+			key === "next_usage_reset_at" ||
+				(KEYS as readonly string[]).includes(key),
+			`carried ${key} over`,
+		);
 	}
 
 	const supplied = rawSupplied as Record<string, unknown>;
@@ -268,6 +308,24 @@ async function checkMerge(input: FuzzedDataProvider): Promise<void> {
 		expected.periodic_reset = undefined;
 	} else {
 		expected.periodic_reset = old.periodic_reset;
+	}
+
+	const sameCadence = ["periodic_reset", "periodic_reset_days"].every(
+		(key) => supplied[key] === undefined || supplied[key] === old?.[key],
+	);
+	const nextReset = old?.next_usage_reset_at;
+	if (
+		sameCadence &&
+		typeof nextReset === "string" &&
+		Date.parse(nextReset) > Date.now()
+	) {
+		assert.equal(result.next_usage_reset_at, nextReset, "lost the reset date");
+	} else {
+		assert.equal(
+			Object.hasOwn(result, "next_usage_reset_at"),
+			false,
+			"carried next_usage_reset_at over",
+		);
 	}
 
 	for (const key of KEYS) {

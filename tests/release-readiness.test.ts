@@ -837,7 +837,7 @@ test("the fuzz workflow derives its matrix from fuzz/*.ts and takes a targets in
 	assert.equal(runLines.length, 1, "inputs.targets is read only through env");
 });
 
-test("the mutation workflow takes a validated mutate input and the config covers the MT33 files", () => {
+test("the mutation workflow takes a validated mutate input and the config covers the MT33 files", async () => {
 	const workflow = readFileSync(
 		`${root}.github/workflows/mutation.yml`,
 		"utf8",
@@ -862,10 +862,20 @@ test("the mutation workflow takes a validated mutate input and the config covers
 	assert.match(workflow, /npm run test:mutation -- --mutate "\$FILES"/);
 	assert.match(workflow, /fromJSON\(needs\.plan\.outputs\.shards\)/);
 	assert.match(workflow, /max-parallel: 2/);
-	assert.match(workflow, /timeout-minutes: 150/);
+	assert.match(workflow, /timeout-minutes: 240/);
 
 	const config = readFileSync(`${root}stryker.config.mjs`, "utf8");
 	assert.match(config, /export const mutationShards/);
+	const { mutationShards } = await import(`${root}stryker.config.mjs`);
+	const sharded = Object.values<string[]>(mutationShards).flat();
+	assert.equal(
+		new Set(sharded).size,
+		sharded.length,
+		"a file is in two shards",
+	);
+	assert.ok(
+		mutationShards.redaction.includes("src/lib/credential-redaction.ts"),
+	);
 	for (const file of [
 		"src/lib/redact-values.ts",
 		"src/lib/caller-key.ts",

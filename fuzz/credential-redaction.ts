@@ -374,7 +374,9 @@ class Planter {
 	private benign(): Json {
 		switch (this.input.consumeIntegralInRange(0, 3)) {
 			case 0:
-				return this.input.consumeString(6);
+				// It can land under a `uri` or `host` key from name(). Without `=`
+				// and `@` it can't read as a query parameter or userinfo there.
+				return this.input.consumeString(6).replace(/[=@]/g, "_");
 			case 1:
 				return this.input.consumeIntegralInRange(-1000, 1000);
 			case 2:

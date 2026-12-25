@@ -14,7 +14,8 @@ import {
 // query parameter (after `?`, `&`, `#` or `;`), or when one whitespace-free run
 // of it holds both `://` and `[REDACTED]`. All but the first also count the
 // percent-encoded `%5BREDACTED%5D`, hex digits in either case. A parameter name
-// holds no white space, except in a member whose key names a URL. The walk can't swap a too-deep
+// holds no white space, except in a member whose key names a URL. A list's
+// items, through nested lists too, count as sitting under the list's key. The walk can't swap a too-deep
 // subtree for the marker, so at 64 levels it throws a clear error instead, and
 // the refusal names at most 20 paths of at most 200 characters.
 //
@@ -228,6 +229,8 @@ function referenceWalk(root: unknown): Walk {
 				stack.push({
 					value: value[index],
 					path: `${path}[${index}]`,
+					// A list's items keep its name.
+					key,
 					depth: depth + 1,
 				});
 			}
