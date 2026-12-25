@@ -14978,7 +14978,8 @@
 																	}
 																]
 															}
-														}
+														},
+														"additionalProperties": false
 													},
 													{
 														"type": "null"
@@ -15010,9 +15011,11 @@
 													}
 												]
 											}
-										}
+										},
+										"additionalProperties": false
 									}
-								}
+								},
+								"additionalProperties": false
 							},
 							{
 								"type": "null"
@@ -15050,7 +15053,7 @@
 		},
 		{
 			"name": "get_integration",
-			"description": "Fetch one integration by slug, including masked key, workspace access, allowed models, and configuration metadata. Use this before editing provider-specific settings or auditing access. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Fetch one integration by slug, including masked key, workspace access, allowed models, configuration metadata, and tags. Use this before editing provider-specific settings or auditing access. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -15425,7 +15428,8 @@
 																	}
 																]
 															}
-														}
+														},
+														"additionalProperties": false
 													},
 													{
 														"type": "null"
@@ -15457,9 +15461,11 @@
 													}
 												]
 											}
-										}
+										},
+										"additionalProperties": false
 									}
-								}
+								},
+								"additionalProperties": false
 							},
 							{
 								"type": "null"
@@ -15518,7 +15524,7 @@
 		},
 		{
 			"name": "list_integration_models",
-			"description": "List models enabled on an integration. Use this to verify model availability before creating prompts or configs. Returns total plus model ids, display names, enabled state, and custom-model markers. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List models enabled on an integration. Use this to verify model availability before creating prompts or configs. Returns total plus model ids, display names, enabled state, custom-model markers, pricing, and pricing adjustments. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -15551,7 +15557,7 @@
 		},
 		{
 			"name": "update_integration_models",
-			"description": "Bulk enable or disable integration models, register custom or fine-tuned models, set per-model hosts and headers, and attach static token pricing. allow_all_models controls whether future provider models start enabled. These changes affect every workspace using the integration; inspect list_integration_models first and use get_model_pricing when deriving custom rates. Returns success and the number of models updated.",
+			"description": "Bulk enable or disable integration models, register custom or fine-tuned models, set per-model hosts and headers, and attach static token pricing. allow_all_models controls whether future provider models start enabled. These changes affect every workspace using the integration; inspect list_integration_models first and use get_model_pricing when deriving custom rates. A list_integration_models entry can be sent back: name is used as model_name, read-only fields are dropped, and masked values need the real ones. Returns success and the number of models updated.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -15574,7 +15580,7 @@
 								},
 								"model_name": {
 									"description": "Display name for the model (required for custom models)",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"enabled": {
 									"type": "boolean",
@@ -15582,81 +15588,232 @@
 								},
 								"is_custom": {
 									"description": "Whether this is a custom model (default: false)",
-									"type": "boolean"
+									"type": ["boolean", "null"]
 								},
 								"is_finetune": {
 									"description": "Whether this entry is a fine-tuned model",
-									"type": "boolean"
+									"type": ["boolean", "null"]
 								},
 								"base_model_slug": {
 									"description": "Base model slug for a fine-tuned model",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"configurations": {
 									"description": "Per-model custom upstream host and headers",
-									"type": "object",
-									"properties": {
-										"custom_host": {
-											"description": "Custom upstream URL used only for this model",
-											"type": "string",
-											"format": "uri"
-										},
-										"custom_headers": {
-											"description": "Headers sent only for this model; values may contain secrets",
+									"anyOf": [
+										{
 											"type": "object",
-											"propertyNames": {
-												"type": "string"
+											"properties": {
+												"custom_host": {
+													"description": "Custom upstream URL used only for this model",
+													"anyOf": [
+														{
+															"type": "string",
+															"format": "uri"
+														},
+														{
+															"type": "null"
+														}
+													]
+												},
+												"custom_headers": {
+													"description": "Headers sent only for this model; values may contain secrets",
+													"anyOf": [
+														{
+															"type": "object",
+															"propertyNames": {
+																"type": "string"
+															},
+															"additionalProperties": {
+																"type": "string"
+															}
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
 											},
-											"additionalProperties": {
-												"type": "string"
-											}
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
 										}
-									}
+									]
 								},
 								"pricing_config": {
 									"description": "Static custom pricing for this integration model",
-									"type": "object",
-									"properties": {
-										"type": {
-											"type": "string",
-											"const": "static",
-											"description": "Static per-token pricing configuration"
-										},
-										"pay_as_you_go": {
-											"description": "Pay-as-you-go rates for this integration model",
+									"anyOf": [
+										{
 											"type": "object",
 											"properties": {
-												"request_token": {
-													"description": "Input token pricing",
-													"type": "object",
-													"properties": {
-														"price": {
-															"type": "number",
-															"minimum": 0,
-															"description": "Static price per token in the integration pricing unit"
-														}
-													},
-													"required": ["price"]
+												"type": {
+													"type": "string",
+													"description": "Pricing type: static for per-token prices, or as read"
 												},
-												"response_token": {
-													"description": "Output token pricing",
+												"pay_as_you_go": {
+													"description": "Pay-as-you-go rates for this integration model",
+													"anyOf": [
+														{
+															"type": "object",
+															"properties": {
+																"request_token": {
+																	"description": "Input token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"response_token": {
+																	"description": "Output token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"cache_read_input_token": {
+																	"description": "Cache-read input token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																},
+																"cache_write_input_token": {
+																	"description": "Cache-write input token pricing",
+																	"anyOf": [
+																		{
+																			"type": "object",
+																			"properties": {
+																				"price": {
+																					"anyOf": [
+																						{
+																							"type": "number",
+																							"minimum": 0
+																						},
+																						{
+																							"type": "null"
+																						}
+																					],
+																					"description": "Static price per token in the integration pricing unit"
+																				}
+																			},
+																			"required": ["price"]
+																		},
+																		{
+																			"type": "null"
+																		}
+																	]
+																}
+															},
+															"additionalProperties": {}
+														},
+														{
+															"type": "null"
+														}
+													]
+												}
+											},
+											"required": ["type"],
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"pricing_adjustments": {
+									"description": "Cost multipliers replacing the integration's",
+									"anyOf": [
+										{
+											"type": "object",
+											"properties": {
+												"multiplier": {
+													"description": "Keys as on update_integration, for this model only",
 													"type": "object",
 													"properties": {
-														"price": {
-															"type": "number",
-															"minimum": 0,
-															"description": "Static price per token in the integration pricing unit"
+														"default": {
+															"description": "Fallback multiplier for pricing units; 1 is unchanged, 0.8 is a 20% discount",
+															"anyOf": [
+																{
+																	"type": "number",
+																	"minimum": 0
+																},
+																{
+																	"type": "null"
+																}
+															]
 														}
 													},
-													"required": ["price"]
+													"additionalProperties": {}
 												}
-											}
+											},
+											"additionalProperties": false
+										},
+										{
+											"type": "null"
 										}
-									},
-									"required": ["type"]
+									]
 								}
 							},
-							"required": ["slug", "enabled"]
+							"required": ["slug", "enabled"],
+							"additionalProperties": {}
 						},
 						"description": "Array of model configurations to update"
 					}
@@ -15732,7 +15889,7 @@
 		},
 		{
 			"name": "update_integration_workspaces",
-			"description": "Control per-workspace and global access to an integration, including cost/rate limits, usage resets, and automatic default-provider creation. global_workspace_access_enabled affects current and future workspaces; override_existing_workspace_access determines whether it replaces explicit workspace settings. Per-workspace default-provider fields override top-level values. Review list_integration_workspaces first because access and limits change downstream usage immediately.",
+			"description": "Control per-workspace and global access to an integration, including cost/rate limits, usage resets, and automatic default-provider creation. global_workspace_access_enabled affects current and future workspaces; override_existing_workspace_access determines whether it replaces explicit workspace settings. Per-workspace default-provider fields override top-level values. usage_limits and rate_limits take the arrays reads return. credit_limit, alert_threshold and rate_limit_rpm, global ones included, change only that value on the stored limit, and are refused when it's unclear which limit they mean. Review list_integration_workspaces first because access and limits change downstream usage immediately.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -15746,20 +15903,150 @@
 							"type": "object",
 							"properties": {
 								"id": {
-									"type": "string",
-									"description": "The workspace ID"
+									"description": "The workspace ID",
+									"type": "string"
+								},
+								"workspace_id": {
+									"description": "Same as id, the name a read also uses",
+									"type": "string"
 								},
 								"enabled": {
 									"type": "boolean",
 									"description": "Whether the workspace has access to this integration"
 								},
+								"usage_limits": {
+									"description": "Usage limits as a read returns them",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"type": {
+														"description": "What the limit measures",
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": ["cost", "tokens"]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"credit_limit": {
+														"description": "Maximum cost or tokens",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"alert_threshold": {
+														"description": "Usage that triggers an alert",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"periodic_reset": {
+														"description": "Reset cadence: monthly or weekly",
+														"type": ["string", "null"]
+													},
+													"periodic_reset_days": {
+														"description": "Reset cadence in days",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"next_usage_reset_at": {
+														"description": "Next reset time, ISO 8601",
+														"type": ["string", "null"]
+													}
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"rate_limits": {
+									"description": "Rate limits as a read returns them",
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"type": {
+														"description": "What the limit counts",
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": ["requests", "tokens"]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"unit": {
+														"description": "Per day, hour, or minute",
+														"anyOf": [
+															{
+																"type": "string",
+																"enum": ["rpd", "rph", "rpm"]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"value": {
+														"description": "Maximum in the window",
+														"anyOf": [
+															{
+																"type": "number",
+																"minimum": 0
+															},
+															{
+																"type": "null"
+															}
+														]
+													}
+												},
+												"additionalProperties": {}
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
 								"credit_limit": {
-									"description": "Credit limit for this workspace",
+									"description": "Stored limit's amount; if none, sets monthly cost",
 									"type": "number",
 									"exclusiveMinimum": 0
 								},
 								"alert_threshold": {
-									"description": "Alert threshold percentage (0-100)",
+									"description": "Stored limit's alert % (0-100); if none, sets monthly cost",
 									"type": "number",
 									"minimum": 0,
 									"maximum": 100
@@ -15782,7 +16069,8 @@
 									"type": "string"
 								}
 							},
-							"required": ["id", "enabled"]
+							"required": ["enabled"],
+							"additionalProperties": {}
 						},
 						"description": "Array of workspace configurations to update"
 					},
@@ -15790,13 +16078,139 @@
 						"description": "Enable or disable access for all current and future workspaces",
 						"type": "boolean"
 					},
+					"global_usage_limits": {
+						"description": "Global usage limits as get_integration returns them",
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"type": {
+											"description": "What the limit measures",
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": ["cost", "tokens"]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"credit_limit": {
+											"description": "Maximum cost or tokens",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"alert_threshold": {
+											"description": "Usage that triggers an alert",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"periodic_reset": {
+											"description": "Reset cadence: monthly or weekly",
+											"type": ["string", "null"]
+										},
+										"periodic_reset_days": {
+											"description": "Reset cadence in days",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"next_usage_reset_at": {
+											"description": "Next reset time, ISO 8601",
+											"type": ["string", "null"]
+										}
+									},
+									"additionalProperties": {}
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"global_rate_limits": {
+						"description": "Global rate limits as get_integration returns them",
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"type": {
+											"description": "What the limit counts",
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": ["requests", "tokens"]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"unit": {
+											"description": "Per day, hour, or minute",
+											"anyOf": [
+												{
+													"type": "string",
+													"enum": ["rpd", "rph", "rpm"]
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"value": {
+											"description": "Maximum in the window",
+											"anyOf": [
+												{
+													"type": "number",
+													"minimum": 0
+												},
+												{
+													"type": "null"
+												}
+											]
+										}
+									},
+									"additionalProperties": {}
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
 					"global_credit_limit": {
-						"description": "Global cost credit limit applied with global workspace access",
+						"description": "Stored global limit's amount; if none, sets a cost limit",
 						"type": "number",
 						"exclusiveMinimum": 0
 					},
 					"global_alert_threshold": {
-						"description": "Global cost alert threshold applied to workspace access",
+						"description": "Stored global limit's alert %; if none, sets a cost limit",
 						"type": "number",
 						"minimum": 0,
 						"maximum": 100

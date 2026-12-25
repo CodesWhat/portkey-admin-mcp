@@ -4,9 +4,20 @@ import {
 	assertNoRedactedMarkers,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
-import { buildRateLimitsRpm, buildUsageLimits } from "../lib/limits.js";
+import {
+	buildRateLimitsRpm,
+	buildUsageLimits,
+	buildUsageLimitsUpdate,
+	type ExistingUsageLimits,
+	mergeUsageLimitsUpdate,
+} from "../lib/limits.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
+import type {
+	IntegrationRateLimits,
+	IntegrationUsageLimits,
+	IntegrationWorkspace,
+} from "../services/integrations.service.js";
 import {
 	createSecretMappingSchema,
 	uniqueSecretMappingsSchema,
@@ -31,7 +42,7 @@ const integrationSecretMappingsSchema = uniqueSecretMappingsSchema(
 const nullableMultiplier = (description: string) =>
 	z.coerce.number().nonnegative().nullable().optional().describe(description);
 
-const pricingMultiplierSchema = z.object({
+const pricingMultiplierSchema = z.strictObject({
 	default: nullableMultiplier(
 		"Fallback multiplier for pricing units; 1 is unchanged, 0.8 is a 20% discount",
 	),
@@ -76,7 +87,7 @@ const pricingMultiplierSchema = z.object({
 		"Cache-write image input token price multiplier",
 	),
 	image: z
-		.object({
+		.strictObject({
 			default: nullableMultiplier("Default image-generation price multiplier"),
 		})
 		.nullable()
@@ -92,46 +103,128 @@ const pricingMultiplierSchema = z.object({
 });
 
 const pricingAdjustmentsSchema = z
-	.object({
+	.strictObject({
 		multiplier: pricingMultiplierSchema
 			.optional()
 			.describe("Per-unit multipliers applied over Portkey catalog pricing"),
 	})
 	.nullable();
 
-const modelConfigurationsSchema = z.object({
+// A model entry lists only `default`, to keep tools/list small. The value is
+// still checked against the full schema, which the integration tools list.
+const listedModelAdjustmentsSchema = z
+	.strictObject({
+		multiplier: z
+			.looseObject({ default: pricingMultiplierSchema.shape.default })
+			.optional()
+			.describe("Keys as on update_integration, for this model only"),
+	})
+	.nullable();
+
+// The cast is for the types only: coerced numbers take `unknown`, which pipe
+// won't accept after a stage that has already typed `default`.
+const modelPricingAdjustmentsSchema = listedModelAdjustmentsSchema.pipe(
+	pricingAdjustmentsSchema as z.ZodType<
+		z.output<typeof pricingAdjustmentsSchema>,
+		z.output<typeof listedModelAdjustmentsSchema>
+	>,
+);
+
+// Loose, so a model entry read back keeps the settings this server doesn't list.
+const modelConfigurationsSchema = z.looseObject({
 	custom_host: z
 		.string()
 		.url()
+		.nullable()
 		.optional()
 		.describe("Custom upstream URL used only for this model"),
 	custom_headers: z
 		.record(z.string(), z.string())
+		.nullable()
 		.optional()
 		.describe("Headers sent only for this model; values may contain secrets"),
 });
 
-const tokenPricingSchema = z.object({
-	price: z.coerce
-		.number()
-		.nonnegative()
-		.describe("Static price per token in the integration pricing unit"),
-});
+const tokenPricingSchema = z
+	.object({
+		price: z.coerce
+			.number()
+			.nonnegative()
+			.nullable()
+			.describe("Static price per token in the integration pricing unit"),
+	})
+	.nullable()
+	.optional();
 
-const integrationModelPricingSchema = z.object({
-	type: z.literal("static").describe("Static per-token pricing configuration"),
+const integrationModelPricingSchema = z.looseObject({
+	type: z
+		.string()
+		.describe("Pricing type: static for per-token prices, or as read"),
 	pay_as_you_go: z
-		.object({
-			request_token: tokenPricingSchema
-				.optional()
-				.describe("Input token pricing"),
-			response_token: tokenPricingSchema
-				.optional()
-				.describe("Output token pricing"),
+		.looseObject({
+			request_token: tokenPricingSchema.describe("Input token pricing"),
+			response_token: tokenPricingSchema.describe("Output token pricing"),
+			cache_read_input_token: tokenPricingSchema.describe(
+				"Cache-read input token pricing",
+			),
+			cache_write_input_token: tokenPricingSchema.describe(
+				"Cache-write input token pricing",
+			),
 		})
+		.nullable()
 		.optional()
 		.describe("Pay-as-you-go rates for this integration model"),
 });
+
+// The limit objects are loose and nullable so the arrays a read returns can be
+// sent back as they are.
+const limitNumber = (description: string) =>
+	z.coerce.number().nonnegative().nullable().optional().describe(description);
+
+const integrationUsageLimitsSchema = z
+	.array(
+		z.looseObject({
+			type: z
+				.enum(["cost", "tokens"])
+				.nullable()
+				.optional()
+				.describe("What the limit measures"),
+			credit_limit: limitNumber("Maximum cost or tokens"),
+			alert_threshold: limitNumber("Usage that triggers an alert"),
+			periodic_reset: z
+				.string()
+				.nullable()
+				.optional()
+				.describe("Reset cadence: monthly or weekly"),
+			periodic_reset_days: limitNumber("Reset cadence in days"),
+			next_usage_reset_at: z
+				.string()
+				.nullable()
+				.optional()
+				.describe("Next reset time, ISO 8601"),
+		}),
+	)
+	.nullable()
+	.optional();
+
+const integrationRateLimitsSchema = z
+	.array(
+		z.looseObject({
+			type: z
+				.enum(["requests", "tokens"])
+				.nullable()
+				.optional()
+				.describe("What the limit counts"),
+			unit: z
+				.enum(["rpd", "rph", "rpm"])
+				.nullable()
+				.optional()
+				.describe("Per day, hour, or minute"),
+			value: limitNumber("Maximum in the window"),
+		}),
+	)
+	.nullable()
+	.optional();
 
 const integrationConfigurationsSchema = z.record(z.string(), z.unknown());
 
@@ -341,10 +434,11 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 			),
 		models: z
 			.array(
-				z.object({
+				z.looseObject({
 					slug: z.string().describe("The model slug identifier"),
 					model_name: z
 						.string()
+						.nullable()
 						.optional()
 						.describe(
 							"Display name for the model (required for custom models)",
@@ -352,22 +446,30 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 					enabled: z.boolean().describe("Whether the model is enabled"),
 					is_custom: z
 						.boolean()
+						.nullable()
 						.optional()
 						.describe("Whether this is a custom model (default: false)"),
 					is_finetune: z
 						.boolean()
+						.nullable()
 						.optional()
 						.describe("Whether this entry is a fine-tuned model"),
 					base_model_slug: z
 						.string()
+						.nullable()
 						.optional()
 						.describe("Base model slug for a fine-tuned model"),
 					configurations: modelConfigurationsSchema
+						.nullable()
 						.optional()
 						.describe("Per-model custom upstream host and headers"),
 					pricing_config: integrationModelPricingSchema
+						.nullable()
 						.optional()
 						.describe("Static custom pricing for this integration model"),
+					pricing_adjustments: modelPricingAdjustmentsSchema
+						.optional()
+						.describe("Cost multipliers replacing the integration's"),
 				}),
 			)
 			.describe("Array of model configurations to update"),
@@ -385,22 +487,35 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 		slug: z.string().describe("The slug of the integration"),
 		workspaces: z
 			.array(
-				z.object({
-					id: z.string().describe("The workspace ID"),
+				// Loose so the handler can drop read-only fields and name the rest.
+				z.looseObject({
+					id: z.string().optional().describe("The workspace ID"),
+					workspace_id: z
+						.string()
+						.optional()
+						.describe("Same as id, the name a read also uses"),
 					enabled: z
 						.boolean()
 						.describe("Whether the workspace has access to this integration"),
+					usage_limits: integrationUsageLimitsSchema.describe(
+						"Usage limits as a read returns them",
+					),
+					rate_limits: integrationRateLimitsSchema.describe(
+						"Rate limits as a read returns them",
+					),
 					credit_limit: z.coerce
 						.number()
 						.positive()
 						.optional()
-						.describe("Credit limit for this workspace"),
+						.describe("Stored limit's amount; if none, sets monthly cost"),
 					alert_threshold: z.coerce
 						.number()
 						.min(0)
 						.max(100)
 						.optional()
-						.describe("Alert threshold percentage (0-100)"),
+						.describe(
+							"Stored limit's alert % (0-100); if none, sets monthly cost",
+						),
 					rate_limit_rpm: z.coerce
 						.number()
 						.positive()
@@ -431,19 +546,23 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 			.describe(
 				"Enable or disable access for all current and future workspaces",
 			),
+		global_usage_limits: integrationUsageLimitsSchema.describe(
+			"Global usage limits as get_integration returns them",
+		),
+		global_rate_limits: integrationRateLimitsSchema.describe(
+			"Global rate limits as get_integration returns them",
+		),
 		global_credit_limit: z.coerce
 			.number()
 			.positive()
 			.optional()
-			.describe(
-				"Global cost credit limit applied with global workspace access",
-			),
+			.describe("Stored global limit's amount; if none, sets a cost limit"),
 		global_alert_threshold: z.coerce
 			.number()
 			.nonnegative()
 			.max(100)
 			.optional()
-			.describe("Global cost alert threshold applied to workspace access"),
+			.describe("Stored global limit's alert %; if none, sets a cost limit"),
 		global_rate_limit_rpm: z.coerce
 			.number()
 			.positive()
@@ -464,25 +583,239 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 	},
 } as const;
 
+const WORKSPACE_ENTRY_FIELDS: ReadonlySet<string> = new Set(
+	Object.keys(
+		INTEGRATIONS_TOOL_SCHEMAS.updateIntegrationWorkspaces.workspaces.element
+			.shape,
+	),
+);
+
+/** Fields list_integration_workspaces shows that the write doesn't take. */
+const WORKSPACE_READ_ONLY_FIELDS: ReadonlySet<string> = new Set([
+	"workspace_name",
+	"created_at",
+	"last_updated_at",
+]);
+
 const updateIntegrationWorkspacesSchema = z
 	.object(INTEGRATIONS_TOOL_SCHEMAS.updateIntegrationWorkspaces)
 	.superRefine((value, ctx) => {
-		const hasGlobalLimits =
+		const issue = (path: Array<string | number>, message: string) => {
+			ctx.addIssue({ code: "custom", path, message });
+		};
+
+		value.workspaces.forEach((ws, index) => {
+			const path = ["workspaces", index];
+			if (ws.id === undefined && ws.workspace_id === undefined) {
+				issue(path, "id or workspace_id is required.");
+			}
+			if (
+				ws.id !== undefined &&
+				ws.workspace_id !== undefined &&
+				ws.id !== ws.workspace_id
+			) {
+				issue(path, "id and workspace_id differ; send one.");
+			}
+			for (const key of Object.keys(ws)) {
+				if (
+					!WORKSPACE_ENTRY_FIELDS.has(key) &&
+					!WORKSPACE_READ_ONLY_FIELDS.has(key)
+				) {
+					issue(path, `Unrecognized workspace field: ${key}`);
+				}
+			}
+			if (
+				ws.usage_limits !== undefined &&
+				(ws.credit_limit !== undefined || ws.alert_threshold !== undefined)
+			) {
+				issue(
+					path,
+					"Send either usage_limits or credit_limit and alert_threshold.",
+				);
+			}
+			if (ws.rate_limits !== undefined && ws.rate_limit_rpm !== undefined) {
+				issue(path, "Send either rate_limits or rate_limit_rpm.");
+			}
+		});
+
+		const hasFlatUsage =
 			value.global_credit_limit !== undefined ||
-			value.global_alert_threshold !== undefined ||
-			value.global_rate_limit_rpm !== undefined;
+			value.global_alert_threshold !== undefined;
+		if (value.global_usage_limits !== undefined && hasFlatUsage) {
+			issue(
+				["global_usage_limits"],
+				"Send either global_usage_limits or global_credit_limit and global_alert_threshold.",
+			);
+		}
+		if (
+			value.global_rate_limits !== undefined &&
+			value.global_rate_limit_rpm !== undefined
+		) {
+			issue(
+				["global_rate_limits"],
+				"Send either global_rate_limits or global_rate_limit_rpm.",
+			);
+		}
+
+		const hasGlobalLimits =
+			hasFlatUsage ||
+			value.global_rate_limit_rpm !== undefined ||
+			value.global_usage_limits !== undefined ||
+			value.global_rate_limits !== undefined;
 		if (
 			hasGlobalLimits &&
 			value.global_workspace_access_enabled === undefined
 		) {
-			ctx.addIssue({
-				code: z.ZodIssueCode.custom,
-				path: ["global_workspace_access_enabled"],
-				message:
-					"global_workspace_access_enabled is required when setting global limits.",
-			});
+			issue(
+				["global_workspace_access_enabled"],
+				"global_workspace_access_enabled is required when setting global limits.",
+			);
 		}
 	});
+
+const WORKSPACE_READ_PAGE_SIZE = 100;
+const WORKSPACE_READ_MAX_PAGES = 100;
+
+/**
+ * The integration's workspace entries, under each id they carry. Throws unless
+ * every wanted id was found or the whole list was read, so an unread limit is
+ * never taken for no limit.
+ */
+async function readStoredWorkspaces(
+	service: PortkeyService,
+	slug: string,
+	ids: ReadonlySet<string>,
+): Promise<Map<string, IntegrationWorkspace>> {
+	const listed = new Map<string, IntegrationWorkspace>();
+	const seen = new Set<string>();
+	const allFound = () => [...ids].every((id) => listed.has(id));
+	let total = 0;
+	let untotalled = false;
+	let complete = false;
+	for (let page = 0; page < WORKSPACE_READ_MAX_PAGES; page += 1) {
+		const response = await service.integrations.listIntegrationWorkspaces(
+			slug,
+			{ current_page: page, page_size: WORKSPACE_READ_PAGE_SIZE },
+		);
+		const seenBefore = seen.size;
+		if (response.total_missing) untotalled = true;
+		else total = Math.max(total, response.total);
+		for (const stored of response.data) {
+			seen.add(stored.workspace_id ?? stored.id);
+			listed.set(stored.id, stored);
+			if (stored.workspace_id) listed.set(stored.workspace_id, stored);
+		}
+		// With a total, a short or empty page ends the list once the total is
+		// accounted for. Without one, only a page that adds nothing new does.
+		complete = untotalled
+			? seen.size === seenBefore
+			: response.data.length < WORKSPACE_READ_PAGE_SIZE && seen.size >= total;
+		if (allFound() || complete || seen.size === seenBefore) break;
+	}
+	if (!complete && !allFound()) {
+		throw new Error(
+			"Could not read every workspace on this integration, so nothing was written. Send usage_limits and rate_limits arrays instead.",
+		);
+	}
+	return listed;
+}
+
+interface WorkspaceMatch {
+	stored?: IntegrationWorkspace;
+	/** Every id and slug seen for the workspace. */
+	names: ReadonlySet<string>;
+}
+
+/**
+ * The list shows one form of a workspace's id, often the slug, and the caller
+ * may hold the other. An id the list doesn't have is looked up.
+ */
+async function matchWorkspace(
+	service: PortkeyService,
+	listed: ReadonlyMap<string, IntegrationWorkspace>,
+	id: string,
+): Promise<WorkspaceMatch> {
+	const names = [id];
+	let stored = listed.get(id);
+	if (!stored) {
+		try {
+			const workspace = await service.workspaces.getWorkspace(id);
+			stored = listed.get(workspace.id) ?? listed.get(workspace.slug);
+			names.push(workspace.id, workspace.slug);
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			throw new Error(
+				`Could not look up workspace ${id}, so nothing was written. Send usage_limits and rate_limits arrays, or the id list_integration_workspaces shows. ${reason}`,
+				{ cause: error },
+			);
+		}
+	}
+	if (stored) names.push(stored.id, stored.workspace_id ?? stored.id);
+	return { stored, names: new Set(names) };
+}
+
+/**
+ * Applies the flat credit_limit and alert_threshold to the stored usage limit,
+ * keeping its type, cadence and next reset date. `fresh` is sent when nothing
+ * is stored.
+ */
+async function changeUsageLimit(
+	changes: { credit_limit?: number; alert_threshold?: number },
+	stored: IntegrationUsageLimits[] | null | undefined,
+	fresh: IntegrationUsageLimits,
+	where: string,
+	arrayField: string,
+): Promise<IntegrationUsageLimits[]> {
+	const [current, ...more] = stored ?? [];
+	if (!current) return [fresh];
+	if (more.length > 0) {
+		throw new Error(
+			`${where} has ${more.length + 1} stored usage limits, so a flat value could mean any of them. Send ${arrayField} instead.`,
+		);
+	}
+	const merged = await mergeUsageLimitsUpdate(
+		buildUsageLimitsUpdate(changes),
+		async () => current as ExistingUsageLimits,
+	);
+	// Neither flat field changes the cadence, so the reset date still applies.
+	// Portkey computes a new one when it isn't sent.
+	const { next_usage_reset_at } = current;
+	return [
+		{
+			...(merged as IntegrationUsageLimits),
+			...(next_usage_reset_at ? { next_usage_reset_at } : {}),
+		},
+	];
+}
+
+/**
+ * The stored limits a flat change doesn't touch, sent back because Portkey
+ * doesn't say whether it keeps what a write leaves out.
+ */
+function unchangedLimits<T>(stored: T[] | null | undefined): T[] | undefined {
+	return stored?.length ? stored : undefined;
+}
+
+/** Applies rate_limit_rpm to the stored requests-per-minute limit only. */
+function changeRpm(
+	rpm: number,
+	stored: IntegrationRateLimits[] | null | undefined,
+	where: string,
+	arrayField: string,
+): IntegrationRateLimits[] | undefined {
+	if (!stored?.length) return buildRateLimitsRpm(rpm);
+	const perMinute = stored.filter(
+		(limit) => limit.type === "requests" && limit.unit === "rpm",
+	);
+	if (perMinute.length !== 1) {
+		throw new Error(
+			`${where} has no single stored limit in requests per minute, so rate_limit_rpm would replace or guess at another. Send ${arrayField} instead.`,
+		);
+	}
+	return stored.map((limit) =>
+		limit === perMinute[0] ? { ...limit, value: rpm } : limit,
+	);
+}
 
 /**
  * Masks credential-like values in an integration's provider configuration
@@ -647,7 +980,7 @@ export function registerIntegrationsTools(
 		"get_integration",
 		{
 			description:
-				"Fetch one integration by slug, including masked key, workspace access, allowed models, and configuration metadata. Use this before editing provider-specific settings or auditing access.",
+				"Fetch one integration by slug, including masked key, workspace access, allowed models, configuration metadata, and tags. Use this before editing provider-specific settings or auditing access.",
 			inputSchema: INTEGRATIONS_TOOL_SCHEMAS.getIntegration,
 		},
 		async (params) => {
@@ -673,6 +1006,8 @@ export function registerIntegrationsTools(
 				workspace_count: integration.workspace_count,
 				secret_mappings: integration.secret_mappings,
 				pricing_adjustments: integration.pricing_adjustments,
+				// Labels that list_integrations filters on, so shown as stored.
+				tags: integration.tags,
 				created_at: integration.created_at,
 				last_updated_at: integration.last_updated_at,
 			});
@@ -738,7 +1073,7 @@ export function registerIntegrationsTools(
 		"list_integration_models",
 		{
 			description:
-				"List models enabled on an integration. Use this to verify model availability before creating prompts or configs. Returns total plus model ids, display names, enabled state, and custom-model markers.",
+				"List models enabled on an integration. Use this to verify model availability before creating prompts or configs. Returns total plus model ids, display names, enabled state, custom-model markers, pricing, and pricing adjustments.",
 			inputSchema: INTEGRATIONS_TOOL_SCHEMAS.listIntegrationModels,
 		},
 		async (params) => {
@@ -763,7 +1098,9 @@ export function registerIntegrationsTools(
 					is_finetune: model.is_finetune,
 					base_model_slug: model.base_model_slug,
 					configurations: redactCredentials(model.configurations),
+					// Not redacted: request_token and the like are prices.
 					pricing_config: model.pricing_config,
+					pricing_adjustments: model.pricing_adjustments,
 					created_at: model.created_at,
 					last_updated_at: model.last_updated_at,
 				})),
@@ -776,7 +1113,7 @@ export function registerIntegrationsTools(
 		"update_integration_models",
 		{
 			description:
-				"Bulk enable or disable integration models, register custom or fine-tuned models, set per-model hosts and headers, and attach static token pricing. allow_all_models controls whether future provider models start enabled. These changes affect every workspace using the integration; inspect list_integration_models first and use get_model_pricing when deriving custom rates. Returns success and the number of models updated.",
+				"Bulk enable or disable integration models, register custom or fine-tuned models, set per-model hosts and headers, and attach static token pricing. allow_all_models controls whether future provider models start enabled. These changes affect every workspace using the integration; inspect list_integration_models first and use get_model_pricing when deriving custom rates. A list_integration_models entry can be sent back: name is used as model_name, read-only fields are dropped, and masked values need the real ones. Returns success and the number of models updated.",
 			inputSchema: INTEGRATIONS_TOOL_SCHEMAS.updateIntegrationModels,
 			annotations: {
 				title: "Update Integration Models",
@@ -787,11 +1124,20 @@ export function registerIntegrationsTools(
 			},
 		},
 		async (params) => {
-			assertNoRedactedMarkers(params);
+			assertNoRedactedMarkers(
+				params,
+				"Send the real value. Leaving it out may remove the stored one.",
+			);
 			const result = await service.integrations.updateIntegrationModels(
 				params.slug,
 				{
-					models: params.models,
+					// A read calls model_name `name`; the other three are read-only.
+					models: params.models.map(
+						({ id, name, created_at, last_updated_at, ...model }) =>
+							model.model_name === undefined && typeof name === "string"
+								? { ...model, model_name: name }
+								: model,
+					),
 					allow_all_models: params.allow_all_models,
 				},
 			);
@@ -864,7 +1210,7 @@ export function registerIntegrationsTools(
 		"update_integration_workspaces",
 		{
 			description:
-				"Control per-workspace and global access to an integration, including cost/rate limits, usage resets, and automatic default-provider creation. global_workspace_access_enabled affects current and future workspaces; override_existing_workspace_access determines whether it replaces explicit workspace settings. Per-workspace default-provider fields override top-level values. Review list_integration_workspaces first because access and limits change downstream usage immediately.",
+				"Control per-workspace and global access to an integration, including cost/rate limits, usage resets, and automatic default-provider creation. global_workspace_access_enabled affects current and future workspaces; override_existing_workspace_access determines whether it replaces explicit workspace settings. Per-workspace default-provider fields override top-level values. usage_limits and rate_limits take the arrays reads return. credit_limit, alert_threshold and rate_limit_rpm, global ones included, change only that value on the stored limit, and are refused when it's unclear which limit they mean. Review list_integration_workspaces first because access and limits change downstream usage immediately.",
 			inputSchema: INTEGRATIONS_TOOL_SCHEMAS.updateIntegrationWorkspaces,
 			annotations: {
 				title: "Update Integration Workspace Access",
@@ -876,19 +1222,80 @@ export function registerIntegrationsTools(
 		},
 		async (rawParams) => {
 			const params = updateIntegrationWorkspacesSchema.parse(rawParams);
+			const entries = params.workspaces.map((ws) => ({
+				...ws,
+				id: (ws.id ?? ws.workspace_id) as string,
+			}));
 
-			const globalUsageLimits =
+			// Every read happens before the write, so a failed one writes nothing.
+			const flatIds = new Set(
+				entries
+					.filter(
+						(ws) =>
+							ws.credit_limit !== undefined ||
+							ws.alert_threshold !== undefined ||
+							ws.rate_limit_rpm !== undefined,
+					)
+					.map((ws) => ws.id),
+			);
+			const listed =
+				flatIds.size > 0
+					? await readStoredWorkspaces(service, params.slug, flatIds)
+					: new Map<string, IntegrationWorkspace>();
+			const matches = new Map<string, WorkspaceMatch>();
+			for (const id of flatIds) {
+				matches.set(id, await matchWorkspace(service, listed, id));
+			}
+			for (const [index, ws] of entries.entries()) {
+				const names = matches.get(ws.id)?.names;
+				const other = entries.find(
+					(entry, at) => at !== index && names?.has(entry.id),
+				);
+				if (other) {
+					throw new Error(
+						`${ws.id} and ${other.id} name the same workspace, so nothing was written. List it once.`,
+					);
+				}
+			}
+
+			const hasFlatGlobalUsage =
 				params.global_credit_limit !== undefined ||
-				params.global_alert_threshold !== undefined
-					? [
-							{
-								type: "cost" as const,
-								credit_limit: params.global_credit_limit,
-								alert_threshold: params.global_alert_threshold,
-							},
-						]
+				params.global_alert_threshold !== undefined;
+			const storedGlobal =
+				hasFlatGlobalUsage || params.global_rate_limit_rpm !== undefined
+					? (await service.integrations.getIntegration(params.slug))
+							.global_workspace_access_settings
 					: undefined;
-			const globalRateLimits = buildRateLimitsRpm(params.global_rate_limit_rpm);
+
+			const globalUsageLimits = hasFlatGlobalUsage
+				? await changeUsageLimit(
+						{
+							credit_limit: params.global_credit_limit,
+							alert_threshold: params.global_alert_threshold,
+						},
+						storedGlobal?.usage_limits,
+						{
+							type: "cost",
+							credit_limit: params.global_credit_limit,
+							alert_threshold: params.global_alert_threshold,
+						},
+						"Global workspace access",
+						"global_usage_limits",
+					)
+				: params.global_usage_limits !== undefined
+					? params.global_usage_limits
+					: unchangedLimits(storedGlobal?.usage_limits);
+			const globalRateLimits =
+				params.global_rate_limit_rpm !== undefined
+					? changeRpm(
+							params.global_rate_limit_rpm,
+							storedGlobal?.rate_limits,
+							"Global workspace access",
+							"global_rate_limits",
+						)
+					: params.global_rate_limits !== undefined
+						? params.global_rate_limits
+						: unchangedLimits(storedGlobal?.rate_limits);
 			const globalWorkspaceAccess =
 				params.global_workspace_access_enabled !== undefined
 					? {
@@ -898,24 +1305,53 @@ export function registerIntegrationsTools(
 						}
 					: undefined;
 
+			const workspaces = await Promise.all(
+				entries.map(async (ws) => {
+					const where = `Workspace ${ws.id}`;
+					const current = matches.get(ws.id)?.stored;
+					const fresh = buildUsageLimits({
+						credit_limit: ws.credit_limit,
+						alert_threshold: ws.alert_threshold,
+					});
+					return {
+						id: ws.id,
+						enabled: ws.enabled,
+						usage_limits: fresh
+							? await changeUsageLimit(
+									{
+										credit_limit: ws.credit_limit,
+										alert_threshold: ws.alert_threshold,
+									},
+									current?.usage_limits,
+									fresh,
+									where,
+									"usage_limits",
+								)
+							: ws.usage_limits !== undefined
+								? ws.usage_limits
+								: unchangedLimits(current?.usage_limits),
+						rate_limits:
+							ws.rate_limit_rpm !== undefined
+								? changeRpm(
+										ws.rate_limit_rpm,
+										current?.rate_limits,
+										where,
+										"rate_limits",
+									)
+								: ws.rate_limits !== undefined
+									? ws.rate_limits
+									: unchangedLimits(current?.rate_limits),
+						reset_usage: ws.reset_usage,
+						create_default_provider: ws.create_default_provider,
+						default_provider_slug: ws.default_provider_slug,
+					};
+				}),
+			);
+
 			const result = await service.integrations.updateIntegrationWorkspaces(
 				params.slug,
 				{
-					workspaces: params.workspaces.map((ws) => {
-						const usageLimits = buildUsageLimits({
-							credit_limit: ws.credit_limit,
-							alert_threshold: ws.alert_threshold,
-						});
-						return {
-							id: ws.id,
-							enabled: ws.enabled,
-							usage_limits: usageLimits ? [usageLimits] : undefined,
-							rate_limits: buildRateLimitsRpm(ws.rate_limit_rpm),
-							reset_usage: ws.reset_usage,
-							create_default_provider: ws.create_default_provider,
-							default_provider_slug: ws.default_provider_slug,
-						};
-					}),
+					workspaces,
 					global_workspace_access: globalWorkspaceAccess,
 					override_existing_workspace_access:
 						params.override_existing_workspace_access,
