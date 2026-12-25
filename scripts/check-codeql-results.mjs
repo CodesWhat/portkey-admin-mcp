@@ -81,7 +81,6 @@ function readResult(run, result) {
 	const uri = artifact?.uri ?? run.artifacts?.[artifact?.index]?.location?.uri;
 	const security = rule.properties?.["security-severity"];
 	const level = result.level ?? rule.defaultConfiguration?.level ?? "warning";
-	const suppressions = result.suppressions ?? [];
 	return {
 		rule: rule.id,
 		path: uri ? decodeURIComponent(uri) : "",
@@ -91,10 +90,8 @@ function readResult(run, result) {
 		// A severity that isn't a number can't be shown to be below the bar.
 		blocking:
 			level === "error" ||
-			(security !== undefined && !(Number(security) < HIGH_SECURITY_SEVERITY)),
-		suppressed:
-			suppressions.some((item) => item.kind === "inSource") &&
-			suppressions.every((item) => (item.status ?? "accepted") === "accepted"),
+			(security !== undefined &&
+				!(Number.parseFloat(security) < HIGH_SECURITY_SEVERITY)),
 	};
 }
 
@@ -151,8 +148,6 @@ function main([target, reviewedPath = DEFAULT_REVIEWED]) {
 		if (entry) {
 			used.add(entry);
 			console.log(`reviewed, skipped: ${text} (${oneLine(entry.reason)})`);
-		} else if (result.suppressed) {
-			console.log(`suppressed in source: ${text}`);
 		} else if (result.blocking) {
 			blocking++;
 			console.log(

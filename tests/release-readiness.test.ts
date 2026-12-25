@@ -347,7 +347,14 @@ test("the dev PR CodeQL scan never uploads and only reads", () => {
 	assert.match(workflow, /^permissions: \{\}$/m);
 	assert.match(workflow, /^ {4}permissions:\n {6}contents: read\n(?! {6})/m);
 	assert.doesNotMatch(workflow, /:\s*write\b/);
-	assert.match(workflow, /upload: never/);
+	// Anchored, so the header comment can't satisfy it.
+	assert.match(workflow, /^ {10}upload: never$/m);
+	assert.match(
+		workflow,
+		/^ {6}CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"$/m,
+		"the gate has to see the whole tree, not only the PR's lines",
+	);
+	assert.doesNotMatch(workflow, /continue-on-error/);
 	assert.doesNotMatch(workflow, /upload: (always|failure-only)|upload-sarif/);
 	assert.match(workflow, /upload-database: false/);
 	assert.match(workflow, /persist-credentials: false/);

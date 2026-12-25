@@ -183,18 +183,21 @@ test("line numbers count U+2028 as a line break, as CodeQL does", (t) => {
 	assert.equal(status, 0);
 });
 
-test("only an accepted in-source suppression stops a result blocking", (t) => {
-	for (const [suppressions, expected] of [
-		[[{ kind: "inSource" }], 0],
-		[[{ kind: "inSource", status: "accepted" }], 0],
-		[[{ kind: "inSource", status: "rejected" }], 1],
-		[[{ kind: "external" }], 1],
-		[[], 1],
-	] as const) {
-		const { status } = check(t, {
-			"js.sarif": sarif([result({ suppressions })]),
-		});
-		assert.equal(status, expected, JSON.stringify(suppressions));
+test("a suppression in the SARIF does not exempt a result", (t) => {
+	const { status } = check(t, {
+		"js.sarif": sarif([result({ suppressions: [{ kind: "inSource" }] })]),
+	});
+	assert.equal(status, 1);
+});
+
+test("a severity that isn't a number blocks", (t) => {
+	for (const severity of ["", null, "n/a"]) {
+		const rule = {
+			...highRule,
+			properties: { "security-severity": severity },
+		} as unknown as Rule;
+		const { status } = check(t, { "js.sarif": sarif([result()], [rule]) });
+		assert.equal(status, 1, JSON.stringify(severity));
 	}
 });
 

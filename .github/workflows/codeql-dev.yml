@@ -29,7 +29,7 @@ jobs:
         language: [javascript-typescript, actions]
     env:
       # Report the whole tree, not only lines in the PR diff, so the gate sees
-      # what the promotion PR will.
+      # close to what the promotion PR will.
       CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
     steps:
       - name: Checkout

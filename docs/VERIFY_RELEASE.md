@@ -66,7 +66,9 @@ the extension, named after the file it covers:
 `portkey-admin-mcp-<version>.tgz.intoto.jsonl` and
 `portkey-admin-mcp-<version>.mcpb.intoto.jsonl`. The download command above
 already fetches them. Pass one with `--bundle` to verify against the file
-instead of looking the attestation up through GitHub's attestation API:
+instead of looking the attestation up through GitHub's attestation API. With
+`--bundle`, `gh` checks the repository by the name recorded in the signing
+certificate:
 
 ```bash
 gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp \
