@@ -25,7 +25,7 @@ interface GuardrailFeedbackValues {
 
 /** Feedback configuration for guardrail actions */
 export interface GuardrailFeedback extends GuardrailFeedbackValues {
-	feedback?: GuardrailFeedbackValues;
+	feedback?: GuardrailFeedbackValues | null;
 }
 
 /** Actions to take when guardrail checks pass or fail */
@@ -33,8 +33,8 @@ export interface GuardrailAction {
 	deny?: boolean;
 	async?: boolean;
 	sequential?: boolean;
-	on_success?: GuardrailFeedback;
-	on_fail?: GuardrailFeedback;
+	on_success?: GuardrailFeedback | null;
+	on_fail?: GuardrailFeedback | null;
 	on_fail_action?: string;
 	message?: string;
 }

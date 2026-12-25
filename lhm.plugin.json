@@ -11114,12 +11114,54 @@
 							},
 							"on_success": {
 								"description": "Feedback configuration for successful checks",
-								"type": "object",
-								"properties": {
-									"feedback": {
-										"description": "Feedback to record for this outcome",
+								"anyOf": [
+									{
 										"type": "object",
 										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
 											"value": {
 												"description": "Feedback value",
 												"type": ["number", "null"]
@@ -11153,47 +11195,61 @@
 										},
 										"additionalProperties": {}
 									},
-									"value": {
-										"description": "Feedback value",
-										"type": ["number", "null"]
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": ["number", "null"]
-									},
-									"metadata": {
-										"description": "Additional metadata",
-										"anyOf": [
-											{
-												"anyOf": [
-													{
-														"type": "string"
-													},
-													{
-														"type": "object",
-														"propertyNames": {
-															"type": "string"
-														},
-														"additionalProperties": {}
-													}
-												]
-											},
-											{
-												"type": "null"
-											}
-										]
+									{
+										"type": "null"
 									}
-								},
-								"additionalProperties": {}
+								]
 							},
 							"on_fail": {
 								"description": "Feedback configuration for failed checks",
-								"type": "object",
-								"properties": {
-									"feedback": {
-										"description": "Feedback to record for this outcome",
+								"anyOf": [
+									{
 										"type": "object",
 										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
 											"value": {
 												"description": "Feedback value",
 												"type": ["number", "null"]
@@ -11227,38 +11283,10 @@
 										},
 										"additionalProperties": {}
 									},
-									"value": {
-										"description": "Feedback value",
-										"type": ["number", "null"]
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": ["number", "null"]
-									},
-									"metadata": {
-										"description": "Additional metadata",
-										"anyOf": [
-											{
-												"anyOf": [
-													{
-														"type": "string"
-													},
-													{
-														"type": "object",
-														"propertyNames": {
-															"type": "string"
-														},
-														"additionalProperties": {}
-													}
-												]
-											},
-											{
-												"type": "null"
-											}
-										]
+									{
+										"type": "null"
 									}
-								},
-								"additionalProperties": {}
+								]
 							},
 							"on_fail_action": {
 								"description": "Simple action on failure (e.g., 'block')",
@@ -11346,21 +11374,35 @@
 								},
 								"mcp_integration_capability_ids": {
 									"description": "MCP integration capability UUIDs covered by this mapping",
-									"type": "array",
-									"items": {
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-									}
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								},
 								"capability_ids": {
 									"description": "Alias for mcp_integration_capability_ids, the name reads return",
-									"type": "array",
-									"items": {
-										"type": "string",
-										"format": "uuid",
-										"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-									}
+									"anyOf": [
+										{
+											"type": "array",
+											"items": {
+												"type": "string",
+												"format": "uuid",
+												"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+											}
+										},
+										{
+											"type": "null"
+										}
+									]
 								}
 							},
 							"additionalProperties": {}
@@ -11408,21 +11450,35 @@
 					},
 					"mcp_integration_capability_ids": {
 						"description": "MCP integration capability UUIDs covered by this mapping",
-						"type": "array",
-						"items": {
-							"type": "string",
-							"format": "uuid",
-							"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-						}
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"format": "uuid",
+									"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"capability_ids": {
 						"description": "Alias for mcp_integration_capability_ids, the name reads return",
-						"type": "array",
-						"items": {
-							"type": "string",
-							"format": "uuid",
-							"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-						}
+						"anyOf": [
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"format": "uuid",
+									"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+								}
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"required": ["guardrail_id", "mcp_server_id"],
@@ -11502,12 +11558,54 @@
 							},
 							"on_success": {
 								"description": "Feedback configuration for successful checks",
-								"type": "object",
-								"properties": {
-									"feedback": {
-										"description": "Feedback to record for this outcome",
+								"anyOf": [
+									{
 										"type": "object",
 										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
 											"value": {
 												"description": "Feedback value",
 												"type": ["number", "null"]
@@ -11541,47 +11639,61 @@
 										},
 										"additionalProperties": {}
 									},
-									"value": {
-										"description": "Feedback value",
-										"type": ["number", "null"]
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": ["number", "null"]
-									},
-									"metadata": {
-										"description": "Additional metadata",
-										"anyOf": [
-											{
-												"anyOf": [
-													{
-														"type": "string"
-													},
-													{
-														"type": "object",
-														"propertyNames": {
-															"type": "string"
-														},
-														"additionalProperties": {}
-													}
-												]
-											},
-											{
-												"type": "null"
-											}
-										]
+									{
+										"type": "null"
 									}
-								},
-								"additionalProperties": {}
+								]
 							},
 							"on_fail": {
 								"description": "Feedback configuration for failed checks",
-								"type": "object",
-								"properties": {
-									"feedback": {
-										"description": "Feedback to record for this outcome",
+								"anyOf": [
+									{
 										"type": "object",
 										"properties": {
+											"feedback": {
+												"description": "Feedback to record for this outcome",
+												"anyOf": [
+													{
+														"type": "object",
+														"properties": {
+															"value": {
+																"description": "Feedback value",
+																"type": ["number", "null"]
+															},
+															"weight": {
+																"description": "Feedback weight",
+																"type": ["number", "null"]
+															},
+															"metadata": {
+																"description": "Additional metadata",
+																"anyOf": [
+																	{
+																		"anyOf": [
+																			{
+																				"type": "string"
+																			},
+																			{
+																				"type": "object",
+																				"propertyNames": {
+																					"type": "string"
+																				},
+																				"additionalProperties": {}
+																			}
+																		]
+																	},
+																	{
+																		"type": "null"
+																	}
+																]
+															}
+														},
+														"additionalProperties": {}
+													},
+													{
+														"type": "null"
+													}
+												]
+											},
 											"value": {
 												"description": "Feedback value",
 												"type": ["number", "null"]
@@ -11615,38 +11727,10 @@
 										},
 										"additionalProperties": {}
 									},
-									"value": {
-										"description": "Feedback value",
-										"type": ["number", "null"]
-									},
-									"weight": {
-										"description": "Feedback weight",
-										"type": ["number", "null"]
-									},
-									"metadata": {
-										"description": "Additional metadata",
-										"anyOf": [
-											{
-												"anyOf": [
-													{
-														"type": "string"
-													},
-													{
-														"type": "object",
-														"propertyNames": {
-															"type": "string"
-														},
-														"additionalProperties": {}
-													}
-												]
-											},
-											{
-												"type": "null"
-											}
-										]
+									{
+										"type": "null"
 									}
-								},
-								"additionalProperties": {}
+								]
 							},
 							"on_fail_action": {
 								"description": "Simple action on failure (e.g., 'block')",

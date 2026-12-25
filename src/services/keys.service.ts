@@ -126,6 +126,8 @@ export interface ApiKey {
 	reset_usage: number | null;
 	scopes: string[];
 	defaults: ApiKeyDefaults | null;
+	/** The config override flag, returned here as 0, 1 or null. */
+	allow_config_override?: number | boolean | null;
 	alert_emails: string[];
 	expires_at: string | null;
 	allowed_ips?: string[] | null;
