@@ -4,7 +4,11 @@ import {
 	redactAuditRequestBody,
 	redactAuditRequestHeaders,
 } from "../lib/credential-redaction.js";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	optionalNumberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
@@ -48,11 +52,9 @@ const AUDIT_TOOL_SCHEMAS = {
 			.string()
 			.optional()
 			.describe("Filter by country derived from the client IP"),
-		response_status_code: z.coerce
-			.number()
-			.int()
-			.optional()
-			.describe("Filter by HTTP response status code (e.g., 200, 403)"),
+		response_status_code: optionalNumberInput(
+			z.number().int().optional(),
+		).describe("Filter by HTTP response status code (e.g., 200, 403)"),
 		action: z
 			.string()
 			.optional()

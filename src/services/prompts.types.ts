@@ -20,7 +20,7 @@ export interface PromptFunctionDefinition {
 export interface PromptToolDefinition {
 	type: string;
 	/** Present on a function tool; other tool types carry their own keys. */
-	function?: PromptFunctionDefinition;
+	function?: PromptFunctionDefinition | null;
 	[key: string]: unknown;
 }
 

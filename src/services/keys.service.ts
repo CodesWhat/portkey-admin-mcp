@@ -77,9 +77,12 @@ export interface CreateVirtualKeyRequest {
  * external ID are listed under `secret` because their names don't say they are
  * one. secret_mappings only names references, and its name would mask them.
  */
-export function virtualKeySecrets(data: CreateVirtualKeyRequest): unknown {
+export function virtualKeySecrets(
+	data: CreateVirtualKeyRequest | UpdateVirtualKeyRequest,
+): unknown {
 	const { secret_mappings: _references, ...sent } = data;
-	return { sent, secret: [data.key, data.awsExternalId] };
+	const externalId = "awsExternalId" in data ? data.awsExternalId : undefined;
+	return { sent, secret: [data.key, externalId] };
 }
 
 export interface CreateVirtualKeyResponse {
@@ -252,6 +255,8 @@ export class KeysService extends BaseService {
 		await this.put<Record<string, never>>(
 			`/virtual-keys/${this.encodePathSegment(slug)}`,
 			data,
+			undefined,
+			virtualKeySecrets(data),
 		);
 		return { success: true };
 	}

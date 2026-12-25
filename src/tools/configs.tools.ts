@@ -5,7 +5,11 @@ import {
 	diffRedactedForResult,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	numberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { ConfigDetails } from "../services/configs.service.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult, scrubWriteErrors } from "./utils.js";
@@ -109,19 +113,14 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.enum(["simple", "semantic"])
 			.optional()
 			.describe("Cache mode: 'simple' or 'semantic'"),
-		cache_max_age: z.coerce
-			.number()
-			.positive()
+		cache_max_age: numberInput(z.number().positive())
 			.optional()
 			.describe("Cache max age in seconds"),
-		retry_attempts: z.coerce
-			.number()
-			.positive()
-			.max(5)
+		retry_attempts: numberInput(z.number().positive().max(5))
 			.optional()
 			.describe("Number of retry attempts (1-5)"),
 		retry_on_status_codes: z
-			.array(z.coerce.number())
+			.array(numberInput(z.number()))
 			.optional()
 			.describe("HTTP status codes to retry on (e.g., [429, 500, 502, 503])"),
 		strategy_mode: z
@@ -152,19 +151,14 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.enum(["simple", "semantic"])
 			.optional()
 			.describe("Cache mode: 'simple' or 'semantic'"),
-		cache_max_age: z.coerce
-			.number()
-			.positive()
+		cache_max_age: numberInput(z.number().positive())
 			.optional()
 			.describe("Cache max age in seconds"),
-		retry_attempts: z.coerce
-			.number()
-			.positive()
-			.max(5)
+		retry_attempts: numberInput(z.number().positive().max(5))
 			.optional()
 			.describe("Number of retry attempts (1-5)"),
 		retry_on_status_codes: z
-			.array(z.coerce.number())
+			.array(numberInput(z.number()))
 			.optional()
 			.describe("HTTP status codes to retry on"),
 		strategy_mode: z
@@ -195,9 +189,9 @@ const CONFIGS_TOOL_SCHEMAS = {
 const configPayloadSchema = z.object({
 	auto_caching: z.boolean().optional(),
 	cache_mode: z.enum(["simple", "semantic"]).optional(),
-	cache_max_age: z.coerce.number().positive().optional(),
-	retry_attempts: z.coerce.number().positive().max(5).optional(),
-	retry_on_status_codes: z.array(z.coerce.number()).optional(),
+	cache_max_age: numberInput(z.number().positive()).optional(),
+	retry_attempts: numberInput(z.number().positive().max(5)).optional(),
+	retry_on_status_codes: z.array(numberInput(z.number())).optional(),
 	strategy_mode: z.enum(["loadbalance", "fallback"]).optional(),
 	targets: z.array(configTargetSchema).optional(),
 });

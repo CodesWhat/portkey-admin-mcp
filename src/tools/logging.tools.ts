@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { redactLogHeaders } from "../lib/credential-redaction.js";
 import { omitLogBodies } from "../lib/log-bodies.js";
+import { numberInput, optionalNumberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type { LogExportField } from "../services/logging.service.js";
 import { jsonResult } from "./utils.js";
@@ -68,42 +69,34 @@ const getLogSchema = z.object(getLogShape).superRefine((input, context) => {
 });
 
 const logExportFilterShape = {
-	total_units_min: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Minimum total units (tokens) filter"),
-	total_units_max: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Maximum total units (tokens) filter"),
-	cost_min: z.coerce.number().optional().describe("Minimum cost filter"),
-	cost_max: z.coerce.number().optional().describe("Maximum cost filter"),
+	total_units_min: optionalNumberInput(z.number().int().optional()).describe(
+		"Minimum total units (tokens) filter",
+	),
+	total_units_max: optionalNumberInput(z.number().int().optional()).describe(
+		"Maximum total units (tokens) filter",
+	),
+	cost_min: optionalNumberInput(z.number().optional()).describe(
+		"Minimum cost filter",
+	),
+	cost_max: optionalNumberInput(z.number().optional()).describe(
+		"Maximum cost filter",
+	),
 	ai_model: z
 		.union([z.string(), z.array(z.string())])
 		.optional()
 		.describe("Filter by AI model name"),
-	prompt_token_min: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Minimum prompt token count"),
-	prompt_token_max: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Maximum prompt token count"),
-	completion_token_min: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Minimum completion token count"),
-	completion_token_max: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Maximum completion token count"),
+	prompt_token_min: optionalNumberInput(z.number().int().optional()).describe(
+		"Minimum prompt token count",
+	),
+	prompt_token_max: optionalNumberInput(z.number().int().optional()).describe(
+		"Maximum prompt token count",
+	),
+	completion_token_min: optionalNumberInput(
+		z.number().int().optional(),
+	).describe("Minimum completion token count"),
+	completion_token_max: optionalNumberInput(
+		z.number().int().optional(),
+	).describe("Maximum completion token count"),
 	status_code: z
 		.string()
 		.optional()
@@ -118,29 +111,23 @@ const logExportFilterShape = {
 		.describe(
 			"Filter by provider and model, e.g. 'openai__gpt-3.5-turbo, anthropic__claude-2.1'",
 		),
-	weighted_feedback_min: z.coerce
-		.number()
-		.optional()
-		.describe("Minimum weighted feedback score"),
-	weighted_feedback_max: z.coerce
-		.number()
-		.optional()
-		.describe("Maximum weighted feedback score"),
+	weighted_feedback_min: optionalNumberInput(z.number().optional()).describe(
+		"Minimum weighted feedback score",
+	),
+	weighted_feedback_max: optionalNumberInput(z.number().optional()).describe(
+		"Maximum weighted feedback score",
+	),
 	virtual_keys: z.string().optional().describe("Filter by virtual key(s)"),
 	trace_id: z.string().optional().describe("Filter by trace ID"),
 	configs: z.string().optional().describe("Filter by config(s)"),
 	workspace_slug: z.string().optional().describe("Filter by workspace slug"),
 	prompt_slug: z.string().optional().describe("Filter by prompt slug"),
-	page_size: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Page size for the export (max: 50000, default: 50000)"),
-	current_page: z.coerce
-		.number()
-		.int()
-		.optional()
-		.describe("Page of results to export (starts at 0)"),
+	page_size: optionalNumberInput(z.number().int().optional()).describe(
+		"Page size for the export (max: 50000, default: 50000)",
+	),
+	current_page: optionalNumberInput(z.number().int().optional()).describe(
+		"Page of results to export (starts at 0)",
+	),
 } as const;
 
 const LOG_EXPORT_FILTER_KEYS = Object.keys(logExportFilterShape);
@@ -191,11 +178,10 @@ export const LOGGING_TOOL_SCHEMAS = {
 			.record(z.string(), z.unknown())
 			.optional()
 			.describe("Request payload/body"),
-		response_status: z.coerce
-			.number()
-			.optional()
-			.default(200)
-			.describe("HTTP response status code (defaults to 200)"),
+		// The default sits inside: tools/list drops one outside a preprocess.
+		response_status: numberInput(z.number().optional().default(200)).describe(
+			"HTTP response status code (defaults to 200)",
+		),
 		response_headers: z
 			.record(z.string(), z.string())
 			.optional()
@@ -204,8 +190,7 @@ export const LOGGING_TOOL_SCHEMAS = {
 			.record(z.string(), z.unknown())
 			.optional()
 			.describe("Response payload/body"),
-		response_time: z.coerce
-			.number()
+		response_time: numberInput(z.number())
 			.optional()
 			.describe("Response latency in milliseconds"),
 		streaming_mode: z
@@ -572,6 +557,12 @@ export function registerLoggingTools(
 
 			if (params.requested_fields) {
 				updateData.requested_data = params.requested_fields;
+			}
+
+			if (Object.keys(updateData).length === 0) {
+				throw new Error(
+					"Provide at least one field to update: workspace_id, requested_fields or a filter. A blank number filter counts as not set",
+				);
 			}
 
 			const result = await service.logging.updateLogExport(

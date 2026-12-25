@@ -280,6 +280,11 @@ describe("prompt tools and functions are sent whole", () => {
 			{ ...CREATE_ARGS, tools: [{ type: "function" }] },
 			/function is required/,
 		);
+		await refusedUnsent(
+			"create_prompt",
+			{ ...CREATE_ARGS, tools: [{ type: "function", function: null }] },
+			/function is required/,
+		);
 	});
 
 	it("migrate_prompt is unchanged when the stored tools match", async () => {
@@ -1330,6 +1335,19 @@ describe("failed prompt writes scrub the definitions' credentials", () => {
 	}
 });
 
+describe("update_virtual_key secret_mappings", () => {
+	it("says the list replaces the stored one", async () => {
+		const { tools } = await withClient((client) => client.listTools());
+		const properties = tools.find((tool) => tool.name === "update_virtual_key")
+			?.inputSchema.properties as Record<string, { description: string }>;
+
+		assert.match(
+			properties.secret_mappings?.description ?? "",
+			/replaces the stored list.*include the existing mappings/i,
+		);
+	});
+});
+
 // ===== 7: workspace leftovers =====
 
 function workspaceRecord(): Json {
@@ -1420,6 +1438,13 @@ MORE_NESTED.push([
 	{ id: KEY_ID, name: "k" },
 	"defaults",
 	/default_config_id, default_metadata or default_allow_config_override/,
+	/Nothing was changed/,
+]);
+MORE_NESTED.push([
+	"update_workspace",
+	{ workspace_id: "w1", name: "k" },
+	"defaults",
+	/metadata, input_guardrails, output_guardrails, user_api_key_config or is_default/,
 	/Nothing was changed/,
 ]);
 for (const [name, use] of [
@@ -1548,6 +1573,7 @@ const FAILING_WRITES: Array<
 		"update_api_key",
 		{ id: KEY_ID, default_metadata: { api_key: LOGGED } },
 	],
+	["update_virtual_key", "update_virtual_key", { slug: "v", key: LOGGED }],
 ];
 
 describe("a failed write keeps credentials out of the log", () => {
@@ -1565,6 +1591,34 @@ describe("a failed write keeps credentials out of the log", () => {
 
 			assert.match(logged, /HTTP request failed/);
 			assert.match(logged, /upstream rejected/);
+			assert.ok(!logged.includes(LOGGED), logged);
+			assert.ok(!text.includes(LOGGED), text);
+		});
+	}
+});
+
+describe("a write that fails on the network keeps credentials out of the log", () => {
+	const WRITES: Array<[tool: string, args: Json]> = [
+		["create_config", { name: "c", targets: [{ api_key: LOGGED }] }],
+		["create_virtual_key", { name: "v", provider: "openai", key: LOGGED }],
+		["update_virtual_key", { slug: "v", key: LOGGED }],
+	];
+
+	for (const [tool, args] of WRITES) {
+		it(tool, async () => {
+			globalThis.fetch = (async () => {
+				throw new TypeError(`socket closed after ${LOGGED} here`);
+			}) as typeof globalThis.fetch;
+			let text = "";
+
+			const logged = await capturingLogs(async () => {
+				const result = await callTool(tool, args);
+				assert.equal(result.isError, true, result.text);
+				text = result.text;
+			});
+
+			assert.match(logged, /HTTP request error/);
+			assert.match(logged, /socket closed/);
 			assert.ok(!logged.includes(LOGGED), logged);
 			assert.ok(!text.includes(LOGGED), text);
 		});
@@ -1636,6 +1690,110 @@ describe("definitions mask credentials under auth", () => {
 	});
 });
 
+const SCHEMA_SECRET = "s3cretKEY-998877";
+
+/** A schema holding the secret under `auth`, given the value to hold. */
+const AUTH_IN_SCHEMA: Array<[label: string, schema: (auth: string) => Json]> = [
+	["inside examples", (auth) => ({ type: "object", examples: [{ auth }] })],
+	[
+		"inside a default",
+		(auth) => ({
+			type: "object",
+			properties: {
+				conf: { type: "object", default: { auth: { value: auth } } },
+			},
+		}),
+	],
+	["as a string member", (auth) => ({ auth })],
+	["as an object member", (auth) => ({ auth: { value: auth } })],
+	[
+		"in a list given as a property",
+		(auth) => ({ type: "object", properties: { conf: [{ auth }] } }),
+	],
+];
+
+for (const key of ["parameters", "output_schema"]) {
+	describe(`${key} mask credentials under auth`, () => {
+		const tools = (schema: Json): Json[] => [
+			{ type: "function", function: { name: "f", [key]: schema } },
+		];
+
+		for (const [label, schema] of AUTH_IN_SCHEMA) {
+			it(`on a read, ${label}`, async () => {
+				storePrompt({ tools: tools(schema(SCHEMA_SECRET)) });
+				const data = await ok("get_prompt", { prompt_id: "p1" });
+
+				assert.deepEqual(
+					(data.current_version as { tools: Json[] }).tools,
+					tools(schema(MARKER)),
+				);
+			});
+
+			it(`on a failed write's error and log, ${label}`, async () => {
+				writeFailure = `rejected ${SCHEMA_SECRET} here`;
+				let text = "";
+
+				const logged = await capturingLogs(async () => {
+					const result = await callTool("update_prompt", {
+						prompt_id: "p1",
+						tools: tools(schema(SCHEMA_SECRET)),
+					});
+					assert.equal(result.isError, true, result.text);
+					text = result.text;
+				});
+
+				assert.match(text, /rejected/);
+				assert.match(logged, /HTTP request failed/);
+				assert.ok(!text.includes(SCHEMA_SECRET), text);
+				assert.ok(!logged.includes(SCHEMA_SECRET), logged);
+			});
+		}
+	});
+}
+
+// ===== A body that isn't JSON =====
+
+describe("a response that is not valid JSON", () => {
+	const CALLS: Array<[tool: string, args: Json, sent: string]> = [
+		[
+			"create_virtual_key",
+			{ name: "v", provider: "openai", key: LOGGED },
+			LOGGED,
+		],
+		["update_virtual_key", { slug: "v", key: LOGGED }, LOGGED],
+		[
+			"update_virtual_key",
+			{ slug: "v", name: "n" },
+			"test-key-prompt-and-key-fields",
+		],
+		["list_virtual_keys", {}, "test-key-prompt-and-key-fields"],
+	];
+
+	for (const [tool, args, sent] of CALLS) {
+		const which = sent === LOGGED ? "the sent key" : "the API key";
+		it(`${tool} quotes none of ${which}`, async () => {
+			globalThis.fetch = (async () =>
+				new Response(`${sent} was not accepted`, {
+					status: 200,
+				})) as typeof globalThis.fetch;
+			let text = "";
+
+			const logged = await capturingLogs(async () => {
+				const result = await callTool(tool, args);
+				assert.equal(result.isError, true, result.text);
+				text = result.text;
+			});
+
+			assert.match(text, /not valid JSON \(HTTP 200\)/);
+			assert.match(logged, /not valid JSON \(HTTP 200\)/);
+			// The parse error quotes the first few characters, so check a prefix.
+			const prefix = sent.slice(0, 6);
+			assert.ok(!text.includes(prefix), text);
+			assert.ok(!logged.includes(prefix), logged);
+		});
+	}
+});
+
 // ===== Definitions that read back and write back =====
 
 const withProperties = (properties: Json): Json => ({
@@ -1657,6 +1815,15 @@ const WRITE_BACK: Array<[label: string, tool: Json]> = [
 		{ type: "function", name: "f", parameters: { type: "object" } },
 	],
 	[
+		"the flat function form with a null function",
+		{
+			type: "function",
+			name: "f",
+			function: null,
+			parameters: { type: "object" },
+		},
+	],
+	[
 		"an enum under a credential name",
 		withProperties({
 			credential_type: { type: "string", enum: ["oauth", "api_key"] },
@@ -1672,6 +1839,20 @@ const WRITE_BACK: Array<[label: string, tool: Json]> = [
 			},
 		}),
 	],
+	...["output_schema", "outputSchema"].map((key): [string, Json] => [
+		`a password property under ${key}`,
+		{
+			type: "custom",
+			name: "x",
+			[key]: {
+				type: "object",
+				properties: {
+					password: { type: "string" },
+					auth: { type: "string", description: "Which login" },
+				},
+			},
+		},
+	]),
 	[
 		"a password property under inputSchema",
 		{
@@ -1706,6 +1887,25 @@ describe("a read definition writes back", () => {
 		assert.deepEqual(sentBody().functions, functions);
 	});
 
+	for (const key of ["output_schema", "outputSchema"]) {
+		it(`still masks a default under ${key}`, async () => {
+			const tool = (value: string): Json => ({
+				type: "custom",
+				name: "x",
+				[key]: {
+					type: "object",
+					properties: { auth: { type: "string", default: value } },
+				},
+			});
+			storePrompt({ tools: [tool("s3cret")] });
+			const data = await ok("get_prompt", { prompt_id: "p1" });
+
+			assert.deepEqual((data.current_version as { tools: Json[] }).tools, [
+				tool(MARKER),
+			]);
+		});
+	}
+
 	it("lists the flat form's name", async () => {
 		storePrompt({ tools: [{ type: "function", name: "flat_one" }] });
 		const data = await ok("get_prompt_version", {
@@ -1716,7 +1916,7 @@ describe("a read definition writes back", () => {
 		assert.deepEqual((data.version as Json).tool_names, ["flat_one"]);
 	});
 
-	for (const name of ["password", "headers"]) {
+	for (const name of ["password", "headers", "auth"]) {
 		it(`still masks default, const and examples under ${name}`, async () => {
 			const schema = (value: string) => ({
 				type: "string",

@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { redactActiveValues } from "../lib/redact-values.js";
+import { numberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult } from "./utils.js";
 
@@ -56,10 +57,9 @@ const PARTIALS_TOOL_SCHEMAS = {
 	},
 	publishPartial: {
 		prompt_partial_id: z.string().describe("Prompt partial ID or slug"),
-		version: z.coerce
-			.number()
-			.positive()
-			.describe("Version number to publish as default"),
+		version: numberInput(z.number().positive()).describe(
+			"Version number to publish as default",
+		),
 	},
 } as const;
 

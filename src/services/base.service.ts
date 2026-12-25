@@ -513,6 +513,13 @@ export class BaseService {
 						`Portkey ${method} ${loggedPath} returned a response larger than ${maxBodyBytes} bytes (${MAX_UPSTREAM_BODY_BYTES_ENV}). Narrow the request with filters or a smaller page_size, or raise the limit.`,
 					);
 				}
+				// A parse error quotes the start of the body, and a body that
+				// echoes a key would leave part of it, which no scrub matches.
+				if (error instanceof SyntaxError) {
+					throw new Error(
+						`Portkey ${method} ${loggedPath} returned a response that is not valid JSON (HTTP ${response.status})`,
+					);
+				}
 				throw error;
 			}
 		} catch (error) {
@@ -520,14 +527,18 @@ export class BaseService {
 			// Only log network/system errors (TypeError, AbortError, etc.)
 			// FetchError from HTTP failures is already logged above
 			if (!(error instanceof FetchError)) {
+				let message = this.redactApiKey(
+					error instanceof Error ? error.message : String(error),
+				);
+				if (options.sentSecrets !== undefined) {
+					message = scrubSentCredentials(message, options.sentSecrets);
+				}
 				Logger.error("HTTP request error", {
 					requestId,
 					method,
 					path: loggedPath,
 					duration_ms,
-					error: this.redactApiKey(
-						error instanceof Error ? error.message : String(error),
-					),
+					error: message,
 				});
 			}
 			throw error;

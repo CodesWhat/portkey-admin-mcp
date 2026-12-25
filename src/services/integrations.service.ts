@@ -204,7 +204,7 @@ export interface TokenPricing {
 }
 
 export interface IntegrationModelPricingConfig {
-	type?: string;
+	type?: string | null;
 	pay_as_you_go?: {
 		request_token?: TokenPricing | null;
 		response_token?: TokenPricing | null;

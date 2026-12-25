@@ -64,6 +64,10 @@ export const REFUSED_ARGUMENTS = {
 		defaults:
 			"metadata and is_default; update_workspace sets default guardrails and the config",
 	},
+	update_workspace: {
+		defaults:
+			"metadata, input_guardrails, output_guardrails, user_api_key_config or is_default",
+	},
 	create_virtual_key: {
 		usage_limits: USAGE_LIMIT_FIELDS,
 		rate_limits: "rate_limit_rpm",

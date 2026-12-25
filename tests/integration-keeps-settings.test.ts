@@ -260,6 +260,18 @@ describe("integration models keep their pricing", () => {
 		assert.equal(reads().length, 0);
 	});
 
+	it("takes back a null pricing type", async () => {
+		const pricing = { type: null, pay_as_you_go: PRICES };
+		storedModels = [{ slug: "m", enabled: true, pricing_config: pricing }];
+		const shown = (await ok("list_integration_models", { slug: "i" }))
+			.models as Json[];
+		calls = [];
+
+		await ok("update_integration_models", { slug: "i", models: shown });
+
+		assert.deepEqual((sentBody().models as Json[])[0]?.pricing_config, pricing);
+	});
+
 	const FLAGS: Array<[unknown, boolean]> = [
 		[1, true],
 		[0, false],
@@ -458,8 +470,14 @@ const WEEKLY_TOKENS = {
 	credit_limit: 500,
 	alert_threshold: 80,
 	periodic_reset: "weekly",
-	next_usage_reset_at: "2026-05-01T00:00:00Z",
+	next_usage_reset_at: "2099-05-01T00:00:00Z",
 };
+
+const PAST_RESET = {
+	...WEEKLY_TOKENS,
+	next_usage_reset_at: "2020-05-01T00:00:00Z",
+};
+const { next_usage_reset_at: _past, ...NO_RESET } = PAST_RESET;
 
 /** Read back with a key this server doesn't list. */
 const EXTENDED_WEEKLY = { ...WEEKLY_TOKENS, a_future_limit_key: "kept" };
@@ -644,6 +662,38 @@ describe("integration workspaces keep their limits", () => {
 			],
 		});
 		assert.equal(reads().length, 1, "one read for the whole call");
+	});
+
+	it("drops a past reset date only from the limit being changed", async () => {
+		storedWorkspaces = [
+			workspace("ws-1", { usage_limits: [PAST_RESET] }),
+			workspace("ws-2", { usage_limits: [PAST_RESET] }),
+		];
+
+		await ok(
+			"update_integration_workspaces",
+			update([
+				{ id: "ws-1", enabled: true, credit_limit: 600 },
+				{ id: "ws-2", enabled: true, rate_limit_rpm: 5 },
+			]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [
+				{
+					id: "ws-1",
+					enabled: true,
+					usage_limits: [{ ...NO_RESET, credit_limit: 600 }],
+					rate_limits: [PER_MINUTE],
+				},
+				{
+					id: "ws-2",
+					enabled: true,
+					usage_limits: [PAST_RESET],
+					rate_limits: [{ ...PER_MINUTE, value: 5 }],
+				},
+			],
+		});
 	});
 
 	it("sends the stored usage limits back with rate_limit_rpm", async () => {
@@ -1144,6 +1194,24 @@ describe("global workspace access keeps its limits", () => {
 			rate_limits: [{ ...PER_MINUTE, value: 5 }],
 		});
 		assert.equal(reads().length, 1);
+	});
+
+	it("drops a past reset date from a changed global limit", async () => {
+		storedIntegration = integrationWith({
+			enabled: true,
+			usage_limits: [PAST_RESET],
+			rate_limits: null,
+		});
+
+		await ok(
+			"update_integration_workspaces",
+			update([], { ...GLOBAL, global_alert_threshold: 90 }),
+		);
+
+		assert.deepEqual(sentBody().global_workspace_access, {
+			enabled: true,
+			usage_limits: [{ ...NO_RESET, alert_threshold: 90 }],
+		});
 	});
 
 	const ONE_KIND: Array<[string, Json, Json]> = [

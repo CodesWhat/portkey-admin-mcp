@@ -14,7 +14,11 @@ import {
 	mergeRequestRateLimit,
 	mergeUsageLimitsUpdate,
 } from "../lib/limits.js";
-import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
+import {
+	CurrentPageSchema,
+	numberInput,
+	PageSizeSchema,
+} from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import type {
 	ApiKey,
@@ -22,6 +26,7 @@ import type {
 	ApiKeyUsageLimits,
 	CreateVirtualKeyRequest,
 	UpdateApiKeyRequest,
+	UpdateVirtualKeyRequest,
 	VirtualKey,
 	VirtualKeyRateLimit,
 	VirtualKeyUsageLimits,
@@ -76,11 +81,9 @@ const apiKeyRateLimitSchema = z.object({
 	unit: z
 		.enum(["rpd", "rph", "rpm", "rps", "rpw"])
 		.describe("Rate window unit for the request or token count"),
-	value: z.coerce
-		.number()
-		.int()
-		.nonnegative()
-		.describe("Maximum count in the selected rate window"),
+	value: numberInput(z.number().int().nonnegative()).describe(
+		"Maximum count in the selected rate window",
+	),
 });
 
 const rotationPolicySchema = z
@@ -95,10 +98,7 @@ const rotationPolicySchema = z
 			.nullable()
 			.optional()
 			.describe("Explicit next rotation timestamp in ISO 8601 format"),
-		key_transition_period_ms: z.coerce
-			.number()
-			.int()
-			.min(1_800_000)
+		key_transition_period_ms: numberInput(z.number().int().min(1_800_000))
 			.optional()
 			.describe("Overlap in milliseconds before the previous key expires"),
 	})
@@ -126,11 +126,7 @@ const usageLimitCadenceFields = {
 		.describe(
 			"Built-in reset cadence. Mutually exclusive with periodic_reset_days. On create it defaults to monthly unless periodic_reset_days is set.",
 		),
-	periodic_reset_days: z.coerce
-		.number()
-		.int()
-		.min(1)
-		.max(365)
+	periodic_reset_days: numberInput(z.number().int().min(1).max(365))
 		.optional()
 		.describe(
 			"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
@@ -215,23 +211,16 @@ const KEYS_TOOL_SCHEMAS = {
 			.array(virtualKeySecretMappingSchema)
 			.optional()
 			.describe("Secret Reference mappings for key or model_config fields"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("Maximum usage cost threshold"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe(
 				"Percentage of credit_limit at which to send alert emails (0-100)",
 			),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Requests per minute limit"),
 		...virtualKeyCredentialFields,
@@ -247,21 +236,14 @@ const KEYS_TOOL_SCHEMAS = {
 		name: z.string().optional().describe("New display name for the key"),
 		key: z.string().optional().describe("New provider API key value"),
 		note: z.string().optional().describe("New note or description"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("New credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("New alert threshold percentage (0-100)"),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Requests per minute; other stored rate limits are kept"),
 		rate_limits: z
@@ -275,7 +257,9 @@ const KEYS_TOOL_SCHEMAS = {
 		secret_mappings: z
 			.array(virtualKeySecretMappingSchema)
 			.optional()
-			.describe("Replacement Secret Reference mappings"),
+			.describe(
+				"Replaces the stored list, so include the existing mappings you want kept",
+			),
 		...refusedArgumentShape("update_virtual_key"),
 	},
 	deleteVirtualKey: {
@@ -311,21 +295,14 @@ const KEYS_TOOL_SCHEMAS = {
 			.describe(
 				"Permission scopes for the key (e.g., ['logs.read', 'analytics.read'])",
 			),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("Credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("Alert threshold percentage (0-100)"),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Rate limit in requests per minute"),
 		rate_limits: z
@@ -391,21 +368,14 @@ const KEYS_TOOL_SCHEMAS = {
 			.array(z.string())
 			.optional()
 			.describe("New permission scopes for the key"),
-		credit_limit: z.coerce
-			.number()
-			.positive()
+		credit_limit: numberInput(z.number().positive())
 			.optional()
 			.describe("New credit limit for usage"),
-		alert_threshold: z.coerce
-			.number()
-			.min(0)
-			.max(100)
+		alert_threshold: numberInput(z.number().min(0).max(100))
 			.optional()
 			.describe("New alert threshold percentage (0-100)"),
 		...usageLimitCadenceFields,
-		rate_limit_rpm: z.coerce
-			.number()
-			.positive()
+		rate_limit_rpm: numberInput(z.number().positive())
 			.optional()
 			.describe("Requests per minute; other stored rate limits are kept"),
 		rate_limits: z
@@ -461,10 +431,7 @@ const KEYS_TOOL_SCHEMAS = {
 	},
 	rotateApiKey: {
 		id: z.string().uuid().describe("API key UUID obtained from list_api_keys"),
-		key_transition_period_ms: z.coerce
-			.number()
-			.int()
-			.min(1_800_000)
+		key_transition_period_ms: numberInput(z.number().int().min(1_800_000))
 			.optional()
 			.describe(
 				"Overlap in milliseconds while the previous key remains valid; minimum 1,800,000 (30 minutes), for example 3,600,000 for 1 hour",
@@ -958,7 +925,7 @@ export function registerKeysTools(
 							unit: "rpm",
 							value: params.rate_limit_rpm,
 						});
-			const result = await service.keys.updateVirtualKey(params.slug, {
+			const body: UpdateVirtualKeyRequest = {
 				name: params.name,
 				key: params.key,
 				note: params.note,
@@ -977,7 +944,10 @@ export function registerKeysTools(
 					}),
 				),
 				secret_mappings: params.secret_mappings,
-			});
+			};
+			const result = await scrubWriteErrors(virtualKeySecrets(body), () =>
+				service.keys.updateVirtualKey(params.slug, body),
+			);
 
 			return jsonResult({
 				message: `Successfully updated virtual key "${params.slug}"`,
