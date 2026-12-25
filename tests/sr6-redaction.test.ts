@@ -1821,6 +1821,20 @@ describe("a user and password in a URL in error text", () => {
 		}
 	});
 
+	it("doesn't cut a secret that another step removes whole", () => {
+		assert.equal(
+			redactErrorText("detail: client_secret://Xk9p@Zt7Lq2Rw"),
+			`detail: client_secret:${MASK}`,
+		);
+		const secret = "Hk7Lq2_5://Zt9pXa";
+		assert.equal(
+			redactErrorText(`rejected ${secret}@h`, (text) =>
+				text.replaceAll(secret, MASK),
+			),
+			`rejected ${MASK}@h`,
+		);
+	});
+
 	it("is found in linear time", () => {
 		for (const text of [
 			`//${"a.".repeat(50_000)}@h`,
