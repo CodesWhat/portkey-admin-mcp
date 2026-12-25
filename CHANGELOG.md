@@ -11,6 +11,12 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-25
+
+This release keeps credentials out of more places. When a write fails, the error and the log line no longer repeat the keys you sent, and `get_log` and `list_audit_logs` mask credentials in addresses, paths and headers. It also stops blank or null numbers from being sent as 0, which could set a rate limit or a credit limit to 0. If you set limits with 0.17.1 or earlier, check for any at 0 that you didn't mean.
+
+Two things can look different after you upgrade. Some calls that used to go through are now refused: blank or null numbers where a number is needed, an incomplete AWS credential on `create_virtual_key`, and `[REDACTED]` as a value on more writes. And some harmless words in errors and logs are masked, such as the value of a `code` parameter in a URL.
+
 ### Fixed
 
 - Number arguments turned `null`, an empty or blank string, `false` and `[]` into 0, and `true` into 1, and sent the result. A `rate_limits` entry with `value: null` was sent as a limit of 0, and so was a null usage-limit `credit_limit`. These values are now refused before anything is sent, with a message saying a number or numeric string is expected. Numbers and numeric strings work as before, and a workspace's `is_default` still takes `true` and `false`, sent as 1 and 0. Where a field accepts null, such as `alert_threshold` on a usage-limit policy, the pricing multipliers and the hyperparameters, null is still sent as null.
@@ -1495,7 +1501,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0
 [0.17.0-rc.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0-rc.1...v0.17.0-rc.2
