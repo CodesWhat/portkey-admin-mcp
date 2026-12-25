@@ -57,8 +57,8 @@ CodesWhat/portkey-admin-mcp` (the same command works on the `.mcpb`); add
 - The official MCP Registry lists 0.17.2.
 - LobeHub was updated to 0.17.2.
 - Glama published 0.17.2 on 2026-12-25 and was then synced to `dc0ecf2`
-  (`main`, after the site update). It scored the 226 tools 3.7 out of 5 the
-  same day.
+  (`main`, after the site update). It lists 226 tools and scores 3.7/5
+  overall.
 - The site manual is live on 0.17.2.
 
 ### 0.17.1 publication checks, 2026-12-24
