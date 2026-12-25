@@ -2469,7 +2469,14 @@ describe("a list of hosts in a log or audit record", () => {
 
 describe("search text under a log's query", () => {
 	it("stays readable when it only opens like JSON", () => {
-		for (const query of ["[urgent] why did it fail", "{name} is empty"]) {
+		for (const query of [
+			"[urgent] why did it fail",
+			"{name} is empty",
+			"[[Runbook]] how do I rotate keys",
+			'["timeout"] errors from the gateway',
+			'{"name"} is empty',
+			"[[1,2],[3,4]] determinant",
+		]) {
 			assert.deepEqual(redactLogHeaders({ query }), { query });
 		}
 	});

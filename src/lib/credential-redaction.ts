@@ -1225,9 +1225,11 @@ function redactLogUrls(
 	return typeof value === "string" ? mask(value) : redactLogNode(value, depth);
 }
 
-// How JSON data opens: `{"`, `[{`, `[[` or `["`. A template such as `{name}`, a
-// GraphQL query or a `[INFO]` prefix doesn't.
-const JSON_DATA_START = /^[\s\u200B-\u200D\u2060\uFEFF]*(?:\{\s*"|\[\s*[{["])/;
+// How cut-off JSON data opens: a quoted name and `:`, a quoted item and `,`, or
+// a list or object inside a list. Search text such as `[[Runbook]] how` or
+// `["timeout"] errors`, a `{name}` template and a GraphQL query don't.
+const JSON_DATA_START =
+	/^[\s\u200B-\u200D\u2060\uFEFF]*(?:\{\s*"[^"]*(?:"\s*:|"?\s*$)|\[\s*"[^"]*(?:"\s*,|"?\s*$)|\[\s*[{[]\s*(?:"|$))/;
 // One run with no space that reads as `name=value`, with or without its `?`.
 const BARE_PARAMETERS = /^[^\s=]+=\S*$/;
 

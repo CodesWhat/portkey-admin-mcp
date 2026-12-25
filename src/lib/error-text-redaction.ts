@@ -51,7 +51,7 @@ const ANY_USERINFO = /:\/\/([^\s/?#"'<>]+)@/g;
 // Userinfo already masked, then a real host and a separator. In
 // `https://u:p@a.example,ops@b.com` the last `@` belongs to an address.
 const MASKED_THEN_HOST =
-	/^\[REDACTED\]@(?:[a-z\d-]+\.)+[a-z]{2,24}(?::\d{1,5})?[,;)\]]/i;
+	/^\[REDACTED\]@(?:(?:[a-z\d-]+\.)+[a-z]{2,24}|localhost|(?:\d{1,3}\.){3}\d{1,3})(?::\d{1,5})?[,;)\]]/i;
 // The rest of a bare value after a marker's `]`.
 const BARE_HERE = new RegExp(`[^${DELIMITER}]+`, "y");
 

@@ -1958,6 +1958,11 @@ describe("a URL next to an address in quoted error text", () => {
 				"(https://u:pw@a.example:8080),cc:ops@b.com now",
 				`(https://${MASK}@a.example:8080),cc:ops@b.com now`,
 			],
+			[
+				"https://u:pw@localhost:8080,ops@b.com",
+				`https://${MASK}@localhost:8080,ops@b.com`,
+			],
+			["https://u:pw@10.0.0.1,ops@b.com", `https://${MASK}@10.0.0.1,ops@b.com`],
 			// A password that holds an `@` is still masked whole.
 			["https://u:p@ss,w@a.example/x", `https://${MASK}@a.example/x`],
 		] as const) {
