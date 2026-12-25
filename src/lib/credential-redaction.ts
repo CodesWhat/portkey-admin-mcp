@@ -108,6 +108,11 @@ function isHeaderMapNormalized(normalized: string): boolean {
 	);
 }
 
+/** `isHeaderMapNormalized` for a key as written. */
+export function isHeaderMapKey(key: string): boolean {
+	return isHeaderMapNormalized(normalizeKey(key));
+}
+
 /**
  * True when every value under this key is masked by `redactCredentials`:
  * credential-named keys and header maps.
@@ -382,10 +387,43 @@ const MAX_SCHEME_LENGTH = 32;
 // a bare `//` still counts.
 const CUSTOM_HOST_USERINFO = /^((?:[a-z][a-z\d+.-]*:)?\/\/)?([^/?#\s]*)@/i;
 
+// Text before an `@` that only looks like userinfo and holds no secret. A name
+// with no colon can be an access credential, so only these exact shapes pass.
+const MAX_PLAIN_ADDRESS_LENGTH = 256;
+// `https://a.com,ops@a.com`: a host, a comma, then a letters-only mail name.
+const LISTED_ADDRESS =
+	/^((?:[a-z\d-]{1,63}\.){1,8}[a-z]{2,24}),[a-z]+(?:[._+-][a-z]+)*$/i;
+// `[https://a.com](mailto:ops@a.com)`, or a link run into a mailto link.
+const MARKDOWN_MAILTO =
+	/^(?:[a-z\d-]{1,63}\.){1,8}[a-z]{2,24}(?:\)\[[\w.-]{0,64})?\]\(mailto:[\w.+-]{1,64}$/i;
+
+/** `host` is what follows the `@`, up to the end of the authority. */
+function holdsNoSecret(
+	scheme: string,
+	userinfo: string,
+	host: string,
+): boolean {
+	// The fixed user of an SSH clone URL.
+	if (userinfo === "git" && scheme.toLowerCase() === "ssh") return true;
+	if (userinfo.length > MAX_PLAIN_ADDRESS_LENGTH) return false;
+	if (MARKDOWN_MAILTO.test(userinfo)) return true;
+	const listed = LISTED_ADDRESS.exec(userinfo)?.[1]?.toLowerCase();
+	if (listed === undefined || host.length > MAX_PLAIN_ADDRESS_LENGTH) {
+		return false;
+	}
+	// The address has to belong to the host before the comma.
+	const domain = host.toLowerCase();
+	return (
+		listed === domain ||
+		listed.endsWith(`.${domain}`) ||
+		domain.endsWith(`.${listed}`)
+	);
+}
+
 /**
  * Masks the `user:pass@` part of every URL in a string as `[REDACTED]@`, wherever
  * the URL sits. Text without a URL, or a URL without userinfo, comes back as it
- * was.
+ * was, and so does userinfo `holdsNoSecret` accepts.
  */
 function maskUrlUserinfo(
 	value: string,
@@ -446,7 +484,11 @@ function maskUrlUserinfo(
 			noAtThrough = end;
 			continue;
 		}
-		onUserinfo?.(value.slice(authority, authority + at));
+		const userinfo = value.slice(authority, authority + at);
+		if (holdsNoSecret(scheme, userinfo, value.slice(authority + at + 1, end))) {
+			continue;
+		}
+		onUserinfo?.(userinfo);
 		out += `${value.slice(copied, authority)}${REDACTED}@`;
 		copied = authority + at + 1;
 		// Resume right after the masked `@`, not at `end`: a `,` or `;` doesn't end
@@ -463,10 +505,22 @@ function maskUrlUserinfo(
 // no tail showing. Each look ahead ends at the next delimiter, so the scan is
 // linear. In free text a space or quote also ends the URL; a URL field is one
 // URL from end to end.
-const EMBEDDED_QUERY_PARAM =
-	/([?&#;])([^?&#;=\s"'<>]*)=([^&#;\s"'<>]*(?:;(?![^?&#;=\s"'<>]+=)[^&#;\s"'<>]*)*)/g;
-const URL_FIELD_QUERY_PARAM =
-	/([?&#;])([^?&#;=]*)=([^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*)/g;
+//
+// The name and the value are matched apart. The scan steps over the value of a
+// credential and goes on inside any other, where an unencoded URL nested there
+// starts a query of its own with `?`.
+interface QueryPatterns {
+	readonly name: RegExp;
+	readonly value: RegExp;
+}
+const EMBEDDED_QUERY_PARAM: QueryPatterns = {
+	name: /[?&#;]([^?&#;=\s"'<>]*)=/g,
+	value: /[^&#;\s"'<>]*(?:;(?![^?&#;=\s"'<>]+=)[^&#;\s"'<>]*)*/y,
+};
+const URL_FIELD_QUERY_PARAM: QueryPatterns = {
+	name: /[?&#;]([^?&#;=]*)=/g,
+	value: /[^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*/y,
+};
 
 /** Percent-decoded text, or the text as it was when it isn't valid encoding. */
 export function decodePercent(text: string): string {
@@ -493,15 +547,34 @@ function isCredentialQueryName(name: string): boolean {
 	);
 }
 
+/** Where each credential query value starts, and the value as written. */
+function credentialQueryValues(
+	value: string,
+	{ name, value: rest }: QueryPatterns,
+): Array<[start: number, secret: string]> {
+	const found: Array<[number, string]> = [];
+	name.lastIndex = 0;
+	for (let match = name.exec(value); match; match = name.exec(value)) {
+		if (!isCredentialQueryName(match[1] ?? "")) continue;
+		const start = name.lastIndex;
+		rest.lastIndex = start;
+		const secret = rest.exec(value)?.[0] ?? "";
+		if (secret === "") continue;
+		found.push([start, secret]);
+		name.lastIndex = start + secret.length;
+	}
+	return found;
+}
+
 /** Masks the value of each credential query parameter and nothing else. */
-function maskQueryCredentials(value: string, param: RegExp): string {
-	return value.replace(
-		param,
-		(match, delimiter: string, name: string, secret: string) =>
-			secret !== "" && isCredentialQueryName(name)
-				? `${delimiter}${name}=${REDACTED}`
-				: match,
-	);
+function maskQueryCredentials(value: string, param: QueryPatterns): string {
+	let out = "";
+	let copied = 0;
+	for (const [start, secret] of credentialQueryValues(value, param)) {
+		out += `${value.slice(copied, start)}${REDACTED}`;
+		copied = start + secret.length;
+	}
+	return copied === 0 ? value : out + value.slice(copied);
 }
 
 /**
@@ -524,8 +597,8 @@ export function urlSecrets(value: string, key: string): string[] {
 	const isUrlField = holdsWholeUrl(normalized);
 	if (isUrlField || value.includes("://")) {
 		const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
-		for (const [, , name = "", secret = ""] of value.matchAll(param)) {
-			if (isCredentialQueryName(name)) found.push(secret);
+		for (const [, secret] of credentialQueryValues(value, param)) {
+			found.push(secret);
 		}
 	}
 	return found;
@@ -681,6 +754,11 @@ export function isCredentialHeaderName(name: string): boolean {
  */
 function isPortkeyConfigHeaderName(name: string): boolean {
 	return normalizeKey(name) === "xportkeyconfig";
+}
+
+/** True when nothing in a header's name says it can carry a credential. */
+export function isPlainHeaderName(name: string): boolean {
+	return !isCredentialHeaderName(name) && !isPortkeyConfigHeaderName(name);
 }
 
 // A value that opens like a JSON object or array, after any leading whitespace
@@ -1101,6 +1179,14 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 	}
 	return Object.fromEntries(
 		Object.entries(value).map(([key, inner]) => {
+			if (
+				key === "discriminator" &&
+				isPlainObject(inner) &&
+				isPlainObject(inner.mapping) &&
+				depth + 2 < MAX_REDACTION_DEPTH
+			) {
+				return [key, redactDiscriminator(inner, secret, depth + 1)];
+			}
 			if (SCHEMA_NAME_MAPS.has(key) && isPlainObject(inner)) {
 				return [key, redactSchemaNames(inner, secret, depth + 1)];
 			}
@@ -1124,6 +1210,51 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 			return [key, redactSchema(inner, secret, depth + 1)];
 		}),
 	);
+}
+
+// The references that are unmistakable: a local pointer, a path to a JSON or
+// YAML schema file, or an http URL of one. A scheme or an `@` could hide a
+// password, so a plain path holds neither.
+const LOCAL_POINTER = /^#\/\S*$/;
+const SCHEMA_PATH = /^[^\s?#:@\\]+\.(?:json|ya?ml)(?:#\/\S*)?$/i;
+const SCHEMA_URL =
+	/^https?:\/\/[^\s?#\\]+\.(?:json|ya?ml)(?:\?[^\s#]*)?(?:#\/\S*)?$/i;
+
+/** True for a reference that the URL rules find no credential in. */
+function isSchemaReference(ref: string): boolean {
+	return (
+		(LOCAL_POINTER.test(ref) ||
+			SCHEMA_PATH.test(ref) ||
+			SCHEMA_URL.test(ref)) &&
+		maskQueryCredentials(maskUrlUserinfo(ref), EMBEDDED_QUERY_PARAM) === ref
+	);
+}
+
+/**
+ * A schema's `discriminator`. Its `mapping` pairs a discriminator value with a
+ * schema name or reference, so a clear reference stays readable under any key.
+ * Any other string is masked or shown as it would be outside `mapping`, since a
+ * bare name under a credential key can't be told from a secret.
+ */
+function redactDiscriminator(
+	discriminator: Record<string, unknown>,
+	secret: boolean,
+	depth: number,
+): unknown {
+	const shown = redactSchema(discriminator, secret, depth) as Record<
+		string,
+		unknown
+	>;
+	const masked = shown.mapping as Record<string, unknown>;
+	const mapping = Object.fromEntries(
+		Object.entries(discriminator.mapping as Record<string, unknown>).map(
+			([name, ref]) => [
+				name,
+				typeof ref === "string" && isSchemaReference(ref) ? ref : masked[name],
+			],
+		),
+	);
+	return { ...shown, mapping };
 }
 
 function redactSchemaNames(

@@ -1462,6 +1462,211 @@ for (const key of ["parameters", "output_schema"]) {
 	});
 }
 
+// ===== `discriminator.mapping` holds names and references =====
+
+describe("discriminator.mapping in a tool's schema", () => {
+	const mapping = {
+		auth: "#/a",
+		password: "#/components/schemas/Password",
+		api_key: "./schemas/key.json",
+		secret: "../secret.yaml#/$defs/S",
+		cookie: "/schemas/cookie.yml",
+		credential: "schemas/credential.json",
+		token: "https://h.example/schemas/token.json?v=2#/a",
+		Cat: "CatShape",
+		Dog: "#/components/schemas/Dog",
+	};
+	const schema = (map: Json): Json => ({
+		type: "object",
+		properties: {
+			login: {
+				oneOf: [{ $ref: "#/a" }],
+				discriminator: { propertyName: "kind", mapping: map },
+			},
+		},
+		discriminator: { propertyName: "kind", mapping: map },
+	});
+	const tools = (key: string, value: Json): Json[] => [
+		{ type: "function", function: { name: "f", [key]: value } },
+	];
+	const readSchema = async (value: Json, key = "parameters") => {
+		storePrompt({ tools: tools(key, value) });
+		const data = await ok("get_prompt", { prompt_id: "p1" });
+		return (data.current_version as { tools: Json[] }).tools;
+	};
+
+	for (const key of ["parameters", "output_schema"]) {
+		it(`keeps its values on read and accepts them on write, in ${key}`, async () => {
+			const read = await readSchema(schema(mapping), key);
+			assert.deepEqual(read, tools(key, schema(mapping)));
+
+			await ok("update_prompt", { prompt_id: "p1", tools: read });
+			assert.deepEqual(sentBody().functions ?? sentBody().tools, read);
+		});
+	}
+
+	it("doesn't blank its references in a failed write's error", async () => {
+		writeFailure = "unknown ref #/components/schemas/Login";
+		const result = await callTool("update_prompt", {
+			prompt_id: "p1",
+			tools: tools(
+				"parameters",
+				schema({ auth: "#/components/schemas/Login" }),
+			),
+		});
+
+		assert.match(result.text, /unknown ref #\/components\/schemas\/Login/);
+	});
+
+	const SECRET = "s3cretKEY-998877";
+	const stillMasked: Array<[label: string, value: Json, shown: Json]> = [
+		[
+			"mapping outside a discriminator",
+			{ mapping: { auth: SECRET } },
+			{ mapping: { auth: MARKER } },
+		],
+		[
+			"a level below mapping",
+			{ discriminator: { mapping: { x: { auth: SECRET } } } },
+			{ discriminator: { mapping: { x: { auth: MARKER } } } },
+		],
+		[
+			"a discriminator member beside mapping",
+			{ discriminator: { auth: SECRET, mapping: { a: "#/a" } } },
+			{ discriminator: { auth: MARKER, mapping: { a: "#/a" } } },
+		],
+		[
+			"a discriminator inside a default",
+			{ default: { discriminator: { mapping: { auth: SECRET } } } },
+			{ default: { discriminator: { mapping: { auth: MARKER } } } },
+		],
+		[
+			"a discriminator inside examples",
+			{ examples: [{ discriminator: { mapping: { auth: SECRET } } }] },
+			{ examples: [{ discriminator: { mapping: { auth: MARKER } } }] },
+		],
+		[
+			"a property named discriminator",
+			{ properties: { discriminator: { mapping: { auth: SECRET } } } },
+			{ properties: { discriminator: { mapping: { auth: MARKER } } } },
+		],
+		[
+			"a bare secret under auth",
+			{ discriminator: { mapping: { auth: SECRET } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a key-shaped string under api_key",
+			{ discriminator: { mapping: { api_key: `sk-${SECRET}` } } },
+			{ discriminator: { mapping: { api_key: MARKER } } },
+		],
+		[
+			"an auth scheme and a value",
+			{ discriminator: { mapping: { auth: `Bearer ${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a string with a slash that isn't a schema path",
+			{ discriminator: { mapping: { api_key: `${SECRET}/K7MDENG` } } },
+			{ discriminator: { mapping: { api_key: MARKER } } },
+		],
+		[
+			"a string that opens with a slash",
+			{ discriminator: { mapping: { password: `/9j/${SECRET}` } } },
+			{ discriminator: { mapping: { password: MARKER } } },
+		],
+		[
+			"a fragment that isn't a local pointer",
+			{ discriminator: { mapping: { auth: `#${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a scheme-less password before a schema path",
+			{ discriminator: { mapping: { auth: `u:${SECRET}@h.example/a.json` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a schema URL with a password",
+			{
+				discriminator: {
+					mapping: { auth: `https://u:${SECRET}@h.example/a.json` },
+				},
+			},
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a schema URL with a query credential",
+			{
+				discriminator: {
+					mapping: { auth: `https://h.example/a.json?sig=${SECRET}` },
+				},
+			},
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a schema path with a query",
+			{ discriminator: { mapping: { auth: `a.json?sig=${SECRET}.json` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a local pointer with a query credential",
+			{ discriminator: { mapping: { auth: `#/a?api_key=${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a reference with a space after it",
+			{ discriminator: { mapping: { auth: `#/a ${SECRET}` } } },
+			{ discriminator: { mapping: { auth: MARKER } } },
+		],
+		[
+			"a URL with a password under an ordinary key",
+			{
+				discriminator: {
+					mapping: { a: `https://u:${SECRET}@h.example/s?sig=${SECRET}` },
+				},
+			},
+			{
+				discriminator: {
+					mapping: { a: `https://${MARKER}@h.example/s?sig=${MARKER}` },
+				},
+			},
+		],
+	];
+	for (const [label, value, shown] of stillMasked) {
+		it(`still masks ${label}`, async () => {
+			assert.deepEqual(await readSchema(value), tools("parameters", shown));
+
+			// The upstream repeats the whole string that was sent.
+			const [, echoed] = /"([^"]*s3cretKEY[^"]*)"/.exec(
+				JSON.stringify(value),
+			) as RegExpExecArray;
+			writeFailure = `rejected ${echoed} here`;
+			let text = "";
+			const logged = await capturingLogs(async () => {
+				const result = await callTool("update_prompt", {
+					prompt_id: "p1",
+					tools: tools("parameters", value),
+				});
+				text = result.text;
+			});
+			assert.match(text, /rejected/);
+			assert.ok(!text.includes(SECRET), text);
+			assert.ok(!logged.includes(SECRET), logged);
+		});
+	}
+
+	it("still masks a discriminator outside a schema position", async () => {
+		const value = {
+			type: "mcp",
+			discriminator: { mapping: { auth: SECRET } },
+		};
+		storePrompt({ tools: [value] });
+		const data = await ok("get_prompt", { prompt_id: "p1" });
+
+		assert.ok(!JSON.stringify(data).includes(SECRET));
+	});
+});
+
 // ===== A body that isn't JSON =====
 
 describe("a response that is not valid JSON", () => {

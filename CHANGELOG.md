@@ -26,6 +26,11 @@ release until that reference and the release notes say so.
 - A prompt tool's `parameters` or `input_schema` could show a value held under an `auth` key, for example inside `default` or `examples`, on a read and in a failed write's error and log line. It's masked now. A parameter named `auth` keeps its schema.
 - When Portkey answered a successful request with something that wasn't JSON, the error quoted the start of it. If that was a key you'd sent, part of it showed in the error and the log. The error now gives the request and HTTP status without any of the body.
 - `update_log_export` with nothing to change sent an empty update and reported success. It's refused now.
+- A harmless header value, such as a user agent, could blank part of an ordinary word in a failed write's error. When a header doesn't carry a credential and the end of its value is one word of fewer than 16 letters, that word is now removed only where it stands alone.
+- A credential in the query of an unencoded URL nested inside another URL's query wasn't masked. It is now.
+- `https://a.com,ops@a.com`, a link followed by a Markdown mailto link and `ssh://git@host` lost their host or user when masked. They hold no secret, so they read back unchanged now. `ssh://git:password@host` is still masked.
+- When a failed write's error text was withheld because the request was very large, the HTTP status went with it. It's kept now.
+- A prompt tool's schema showed `[REDACTED]` for references under `discriminator.mapping` keys such as `auth`, and refused them on write. A local `#/` pointer or a `.json`, `.yaml` or `.yml` schema path is readable and writable now. Other strings under those keys are still masked.
 
 ## [0.17.1] - 2026-12-24
 
