@@ -1,7 +1,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import {
+	assertNoRedactedMarkers,
+	definitionSecrets,
+	redactToolDefinition,
+} from "../lib/credential-redaction.js";
 import { redactActiveValues } from "../lib/redact-values.js";
 import {
+	assertNoReservedHyperparameters,
 	BillingMetadataSchema,
 	CurrentPageSchema,
 	HyperparametersSchema,
@@ -16,7 +22,7 @@ import {
 import { detectTemplateFormat } from "../lib/template-format.js";
 import type { PortkeyService } from "../services/index.js";
 import type { RawGetPromptResponse } from "../services/prompts.types.js";
-import { jsonResult } from "./utils.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 const PROMPT_VARIABLES_SCHEMA = z
 	.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
@@ -309,6 +315,11 @@ const PROMPTS_TOOL_SCHEMAS = {
 	},
 } as const;
 
+// Takes custom keys, like run_prompt_completion's metadata.
+const validateCompletionMetadataSchema = z
+	.object(PROMPTS_TOOL_SCHEMAS.validateCompletionMetadata)
+	.catchall(z.string());
+
 const createPromptSchema = z
 	.object(PROMPTS_TOOL_SCHEMAS.createPrompt)
 	.superRefine((value, ctx) => {
@@ -366,6 +377,36 @@ function extractPromptTemplateString(template: unknown): string {
 	return typeof inner === "string" ? inner : JSON.stringify(inner);
 }
 
+// Prompt text may mention the marker, so only the definitions are checked.
+function assertNoMaskedDefinitions({
+	tools,
+	functions,
+}: {
+	tools?: unknown;
+	functions?: unknown;
+}): void {
+	assertNoRedactedMarkers(
+		{ tools, functions },
+		"tools and functions are sent whole: send the real value, or leave that argument out.",
+	);
+}
+
+/** The stored definitions, whole, so a caller can write back what it read. */
+function promptDefinitions({
+	functions,
+	tools,
+}: Pick<RawGetPromptResponse, "functions" | "tools">): {
+	functions?: unknown[];
+	tools?: unknown[];
+} {
+	return {
+		...(functions?.length
+			? { functions: functions.map(redactToolDefinition) }
+			: {}),
+		...(tools?.length ? { tools: tools.map(redactToolDefinition) } : {}),
+	};
+}
+
 function formatPromptVersion(version: RawGetPromptResponse): {
 	prompt: {
 		id: string;
@@ -387,6 +428,8 @@ function formatPromptVersion(version: RawGetPromptResponse): {
 		metadata: Record<string, unknown> | undefined;
 		function_names: string[];
 		tool_names: string[];
+		functions?: unknown[];
+		tools?: unknown[];
 		tool_choice: RawGetPromptResponse["tool_choice"];
 		created_at: string;
 		last_updated_at: string;
@@ -412,7 +455,14 @@ function formatPromptVersion(version: RawGetPromptResponse): {
 			parameters: version.parameters,
 			metadata: version.template_metadata,
 			function_names: (version.functions ?? []).map((fn) => fn.name),
-			tool_names: (version.tools ?? []).map((tool) => tool.function.name),
+			tool_names: (version.tools ?? []).map(
+				(tool) =>
+					tool.function?.name ??
+					(tool.type === "function" && typeof tool.name === "string"
+						? tool.name
+						: tool.type),
+			),
+			...promptDefinitions(version),
 			tool_choice: version.tool_choice,
 			created_at: version.created_at,
 			last_updated_at: version.last_updated_at,
@@ -491,6 +541,7 @@ export function registerPromptsTools(
 		},
 		async (rawParams) => {
 			const params = createPromptSchema.parse(rawParams);
+			assertNoMaskedDefinitions(params);
 			// createPromptSchema.superRefine already requires string or messages,
 			// so normalizePromptTemplateString cannot return undefined here.
 			const templateString = normalizePromptTemplateString(params) as string;
@@ -510,36 +561,42 @@ export function registerPromptsTools(
 				});
 			}
 
-			const result = await service.prompts.createPrompt({
-				name: params.name,
-				collection_id: params.collection_id,
-				string: templateString,
-				parameters: params.parameters,
-				virtual_key: params.virtual_key,
-				...(params.model !== undefined ? { model: params.model } : {}),
-				...(params.ai_model_id !== undefined
-					? { ai_model_id: params.ai_model_id }
-					: {}),
-				...(params.finetune_id !== undefined
-					? { finetune_id: params.finetune_id }
-					: {}),
-				...(params.version_description !== undefined
-					? { version_description: params.version_description }
-					: {}),
-				...(params.template_metadata !== undefined
-					? { template_metadata: params.template_metadata }
-					: {}),
-				...(params.functions !== undefined
-					? { functions: params.functions }
-					: {}),
-				...(params.tools !== undefined ? { tools: params.tools } : {}),
-				...(params.tool_choice !== undefined
-					? { tool_choice: toPromptToolChoice(params.tool_choice) }
-					: {}),
-				...(params.is_raw_template !== undefined
-					? { is_raw_template: params.is_raw_template }
-					: {}),
-			});
+			const secrets = definitionSecrets(params);
+			const result = await scrubWriteErrors(secrets, () =>
+				service.prompts.createPrompt(
+					{
+						name: params.name,
+						collection_id: params.collection_id,
+						string: templateString,
+						parameters: params.parameters,
+						virtual_key: params.virtual_key,
+						...(params.model !== undefined ? { model: params.model } : {}),
+						...(params.ai_model_id !== undefined
+							? { ai_model_id: params.ai_model_id }
+							: {}),
+						...(params.finetune_id !== undefined
+							? { finetune_id: params.finetune_id }
+							: {}),
+						...(params.version_description !== undefined
+							? { version_description: params.version_description }
+							: {}),
+						...(params.template_metadata !== undefined
+							? { template_metadata: params.template_metadata }
+							: {}),
+						...(params.functions !== undefined
+							? { functions: params.functions }
+							: {}),
+						...(params.tools !== undefined ? { tools: params.tools } : {}),
+						...(params.tool_choice !== undefined
+							? { tool_choice: toPromptToolChoice(params.tool_choice) }
+							: {}),
+						...(params.is_raw_template !== undefined
+							? { is_raw_template: params.is_raw_template }
+							: {}),
+					},
+					secrets,
+				),
+			);
 
 			return jsonResult({
 				message: `Successfully created prompt "${params.name}"`,
@@ -609,6 +666,7 @@ export function registerPromptsTools(
 							metadata: prompt.current_version.template_metadata,
 							has_tools: !!prompt.current_version.tools?.length,
 							has_functions: !!prompt.current_version.functions?.length,
+							...promptDefinitions(prompt.current_version),
 							is_raw_template: prompt.current_version.is_raw_template,
 							prompt_version_label_id:
 								prompt.current_version.prompt_version_label_id,
@@ -638,6 +696,7 @@ export function registerPromptsTools(
 			inputSchema: PROMPTS_TOOL_SCHEMAS.updatePrompt,
 		},
 		async (params) => {
+			assertNoMaskedDefinitions(params);
 			const { prompt_id, dry_run, messages, ...updateData } = params;
 			const templateString = normalizePromptTemplateString({
 				string: updateData.string,
@@ -661,36 +720,47 @@ export function registerPromptsTools(
 				});
 			}
 
-			const result = await service.prompts.updatePrompt(prompt_id, {
-				...(updateData.name !== undefined ? { name: updateData.name } : {}),
-				...(updateData.collection_id !== undefined
-					? { collection_id: updateData.collection_id }
-					: {}),
-				...(templateString !== undefined ? { string: templateString } : {}),
-				...(updateData.parameters !== undefined
-					? { parameters: updateData.parameters }
-					: {}),
-				...(updateData.model !== undefined ? { model: updateData.model } : {}),
-				...(updateData.virtual_key !== undefined
-					? { virtual_key: updateData.virtual_key }
-					: {}),
-				...(updateData.version_description !== undefined
-					? { version_description: updateData.version_description }
-					: {}),
-				...(updateData.template_metadata !== undefined
-					? { template_metadata: updateData.template_metadata }
-					: {}),
-				...(updateData.functions !== undefined
-					? { functions: updateData.functions }
-					: {}),
-				...(updateData.tools !== undefined ? { tools: updateData.tools } : {}),
-				...(updateData.tool_choice !== undefined
-					? { tool_choice: toPromptToolChoice(updateData.tool_choice) }
-					: {}),
-				...(updateData.is_raw_template !== undefined
-					? { is_raw_template: updateData.is_raw_template }
-					: {}),
-			});
+			const secrets = definitionSecrets(updateData);
+			const result = await scrubWriteErrors(secrets, () =>
+				service.prompts.updatePrompt(
+					prompt_id,
+					{
+						...(updateData.name !== undefined ? { name: updateData.name } : {}),
+						...(updateData.collection_id !== undefined
+							? { collection_id: updateData.collection_id }
+							: {}),
+						...(templateString !== undefined ? { string: templateString } : {}),
+						...(updateData.parameters !== undefined
+							? { parameters: updateData.parameters }
+							: {}),
+						...(updateData.model !== undefined
+							? { model: updateData.model }
+							: {}),
+						...(updateData.virtual_key !== undefined
+							? { virtual_key: updateData.virtual_key }
+							: {}),
+						...(updateData.version_description !== undefined
+							? { version_description: updateData.version_description }
+							: {}),
+						...(updateData.template_metadata !== undefined
+							? { template_metadata: updateData.template_metadata }
+							: {}),
+						...(updateData.functions !== undefined
+							? { functions: updateData.functions }
+							: {}),
+						...(updateData.tools !== undefined
+							? { tools: updateData.tools }
+							: {}),
+						...(updateData.tool_choice !== undefined
+							? { tool_choice: toPromptToolChoice(updateData.tool_choice) }
+							: {}),
+						...(updateData.is_raw_template !== undefined
+							? { is_raw_template: updateData.is_raw_template }
+							: {}),
+					},
+					{ sentSecrets: secrets },
+				),
+			);
 
 			return jsonResult({
 				message: "Successfully updated prompt",
@@ -790,6 +860,7 @@ export function registerPromptsTools(
 			inputSchema: PROMPTS_TOOL_SCHEMAS.renderPrompt,
 		},
 		async (params) => {
+			assertNoReservedHyperparameters(params.hyperparameters);
 			const result = await service.prompts.renderPrompt(params.prompt_id, {
 				variables: params.variables,
 				hyperparameters: params.hyperparameters,
@@ -821,6 +892,7 @@ export function registerPromptsTools(
 			inputSchema: PROMPTS_TOOL_SCHEMAS.runPromptCompletion,
 		},
 		async (params) => {
+			assertNoReservedHyperparameters(params.hyperparameters);
 			const result = await service.prompts.runPromptCompletion(
 				params.prompt_id,
 				{
@@ -885,37 +957,46 @@ export function registerPromptsTools(
 		},
 		async (rawParams) => {
 			const params = migratePromptSchema.parse(rawParams);
+			assertNoMaskedDefinitions(params);
 			// migratePromptSchema.superRefine already requires string or messages,
 			// so normalizePromptTemplateString cannot return undefined here.
 			const templateString = normalizePromptTemplateString(params) as string;
 
-			const result = await service.prompts.migratePrompt({
-				name: params.name,
-				app: params.app,
-				env: params.env,
-				collection_id: params.collection_id,
-				string: templateString,
-				parameters: params.parameters,
-				virtual_key: params.virtual_key,
-				...(params.model !== undefined ? { model: params.model } : {}),
-				...(params.version_description !== undefined
-					? { version_description: params.version_description }
-					: {}),
-				...(params.template_metadata !== undefined
-					? { template_metadata: params.template_metadata }
-					: {}),
-				...(params.functions !== undefined
-					? { functions: params.functions }
-					: {}),
-				...(params.tools !== undefined ? { tools: params.tools } : {}),
-				...(params.tool_choice !== undefined
-					? { tool_choice: toPromptToolChoice(params.tool_choice) }
-					: {}),
-				...(params.is_raw_template !== undefined
-					? { is_raw_template: params.is_raw_template }
-					: {}),
-				...(params.dry_run !== undefined ? { dry_run: params.dry_run } : {}),
-			});
+			const secrets = definitionSecrets(params);
+			const result = await scrubWriteErrors(secrets, () =>
+				service.prompts.migratePrompt(
+					{
+						name: params.name,
+						app: params.app,
+						env: params.env,
+						collection_id: params.collection_id,
+						string: templateString,
+						parameters: params.parameters,
+						virtual_key: params.virtual_key,
+						...(params.model !== undefined ? { model: params.model } : {}),
+						...(params.version_description !== undefined
+							? { version_description: params.version_description }
+							: {}),
+						...(params.template_metadata !== undefined
+							? { template_metadata: params.template_metadata }
+							: {}),
+						...(params.functions !== undefined
+							? { functions: params.functions }
+							: {}),
+						...(params.tools !== undefined ? { tools: params.tools } : {}),
+						...(params.tool_choice !== undefined
+							? { tool_choice: toPromptToolChoice(params.tool_choice) }
+							: {}),
+						...(params.is_raw_template !== undefined
+							? { is_raw_template: params.is_raw_template }
+							: {}),
+						...(params.dry_run !== undefined
+							? { dry_run: params.dry_run }
+							: {}),
+					},
+					secrets,
+				),
+			);
 
 			return jsonResult({
 				action: result.action,
@@ -967,7 +1048,7 @@ export function registerPromptsTools(
 		{
 			description:
 				"Preflight billing metadata before run_prompt_completion. Validates required fields and values without making changes, so you can catch attribution errors before paying for the call.",
-			inputSchema: PROMPTS_TOOL_SCHEMAS.validateCompletionMetadata,
+			inputSchema: validateCompletionMetadataSchema,
 		},
 		async (params) => {
 			const result = service.prompts.validateBillingMetadata(params);
@@ -987,7 +1068,7 @@ export function registerPromptsTools(
 		"get_prompt_version",
 		{
 			description:
-				"Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, and model config for that version.",
+				"Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, model config, and tool and function definitions for that version.",
 			inputSchema: PROMPTS_TOOL_SCHEMAS.getPromptVersion,
 		},
 		async (params) => {

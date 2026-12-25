@@ -35,6 +35,7 @@ export type ExistingUsageLimits = Omit<
 > & {
 	periodic_reset?: string | null;
 	periodic_reset_days?: number | null;
+	next_usage_reset_at?: string | null;
 };
 
 export interface RateLimitWithUnit<
@@ -164,10 +165,21 @@ export async function mergeUsageLimitsUpdate(
 				Object.assign(base, { [key]: existing[key] });
 			}
 		}
-		// next_usage_reset_at is server-computed from the cadence, so it is
-		// never carried over. periodic_reset and periodic_reset_days are
-		// mutually exclusive: a supplied periodic_reset replaces inherited
-		// days, and inherited days mean periodic_reset is omitted, not null.
+		// A stored next_usage_reset_at is kept while the cadence is unchanged, so
+		// Portkey doesn't work out a new date. Only a future one is sent, since
+		// its docs don't say what a past one does.
+		const sameCadence = (
+			["periodic_reset", "periodic_reset_days"] as const
+		).every(
+			(key) => supplied[key] === undefined || supplied[key] === existing[key],
+		);
+		const nextReset = existing.next_usage_reset_at;
+		if (sameCadence && nextReset && Date.parse(nextReset) > Date.now()) {
+			base.next_usage_reset_at = nextReset;
+		}
+		// periodic_reset and periodic_reset_days are mutually exclusive: a
+		// supplied periodic_reset replaces inherited days, and inherited days
+		// mean periodic_reset is omitted, not null.
 		if (supplied.periodic_reset !== undefined) {
 			delete base.periodic_reset_days;
 		} else if (supplied.periodic_reset_days !== undefined) {
@@ -210,4 +222,36 @@ export function buildRateLimits<U extends "rpm" | "rph" | "rpd">(params: {
 			value: params.value,
 		},
 	];
+}
+
+/** An update takes the whole array or the flat requests field, not both. */
+export function assertOneRateLimitForm(
+	rateLimits: unknown,
+	flatName: string,
+	flatValue: unknown,
+): void {
+	if (rateLimits !== undefined && flatValue !== undefined) {
+		throw new Error(`Pass rate_limits or ${flatName}, not both`);
+	}
+}
+
+/**
+ * The stored rate limits with the one entry a flat request limit names (type
+ * requests, same unit) set to the new value, or added. Its other fields, token
+ * limits and other windows stay as stored.
+ */
+export function mergeRequestRateLimit<
+	T extends { type?: string; unit?: string; value?: number },
+>(
+	existing: readonly T[] | null | undefined,
+	supplied: RateLimitWithUnit,
+): Array<T | RateLimitWithUnit> {
+	const stored = existing ?? [];
+	const matches = (limit: T) =>
+		limit.type === supplied.type && limit.unit === supplied.unit;
+	return stored.some(matches)
+		? stored.map((limit) =>
+				matches(limit) ? { ...limit, ...supplied } : limit,
+			)
+		: [...stored, supplied];
 }

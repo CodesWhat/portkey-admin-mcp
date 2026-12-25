@@ -73,6 +73,7 @@ import { registerOrganisationTools } from "./organisation.tools.js";
 import { registerPartialsTools } from "./partials.tools.js";
 import { registerPromptsTools } from "./prompts.tools.js";
 import { registerProvidersTools } from "./providers.tools.js";
+import { REFUSED_ARGUMENTS } from "./refused-arguments.js";
 import { registerSecretReferencesTools } from "./secret-references.tools.js";
 import { registerTracingTools } from "./tracing.tools.js";
 import { registerUsersTools } from "./users.tools.js";
@@ -1081,7 +1082,25 @@ const requireProperties =
 
 const requireOneInputField = requireProperties(1);
 
+/** Keeps arguments a tool only declares so it can refuse them out of tools/list. */
+const hideProperties =
+	(names: readonly string[]): InputSchemaPatch =>
+	(schema) => ({
+		...schema,
+		properties: Object.fromEntries(
+			Object.entries(
+				isRecord(schema.properties) ? schema.properties : {},
+			).filter(([name]) => !names.includes(name)),
+		),
+	});
+
 const TOOL_INPUT_SCHEMA_PATCHES: Record<string, InputSchemaPatch> = {
+	...Object.fromEntries(
+		Object.entries(REFUSED_ARGUMENTS).map(([tool, refused]) => [
+			tool,
+			hideProperties(Object.keys(refused)),
+		]),
+	),
 	update_organisation_settings: requireOneInputField,
 	update_data_plane_enforcement: requireOneInputField,
 	update_metadata_schema_enforcement: requireOneInputField,

@@ -4018,7 +4018,7 @@
 						"description": "Provider slug (e.g., 'openai', 'anthropic', 'azure-openai', 'google')"
 					},
 					"key": {
-						"description": "Provider API key; omit when secret_mappings supplies key",
+						"description": "Provider API key; omit when secret_mappings or AWS or Vertex credentials supply it",
 						"type": "string"
 					},
 					"note": {
@@ -4140,6 +4140,50 @@
 						"description": "Requests per minute limit",
 						"type": "number",
 						"exclusiveMinimum": 0
+					},
+					"aws_auth_type": {
+						"description": "Bedrock auth: accessKey or assumedRole",
+						"type": "string"
+					},
+					"aws_access_key_id": {
+						"description": "AWS access key ID",
+						"type": "string"
+					},
+					"aws_secret_access_key": {
+						"description": "AWS secret access key",
+						"type": "string"
+					},
+					"aws_region": {
+						"description": "AWS region",
+						"type": "string"
+					},
+					"aws_role_arn": {
+						"description": "AWS role ARN",
+						"type": "string"
+					},
+					"aws_external_id": {
+						"description": "AWS external ID",
+						"type": "string"
+					},
+					"vertex_project_id": {
+						"description": "Vertex AI project ID",
+						"type": "string"
+					},
+					"vertex_region": {
+						"description": "Vertex AI region",
+						"type": "string"
+					},
+					"vertex_service_account_json": {
+						"description": "Vertex AI service account JSON",
+						"type": "object",
+						"propertyNames": {
+							"type": "string"
+						},
+						"additionalProperties": {}
+					},
+					"workers_ai_account_id": {
+						"description": "Workers AI account ID",
+						"type": "string"
 					}
 				},
 				"required": ["name", "provider"],
@@ -4223,9 +4267,35 @@
 						"maximum": 365
 					},
 					"rate_limit_rpm": {
-						"description": "New rate limit in requests per minute",
+						"description": "Requests per minute; other stored rate limits are kept",
 						"type": "number",
 						"exclusiveMinimum": 0
+					},
+					"rate_limits": {
+						"description": "Replaces all rate limits; not with rate_limit_rpm",
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"type": {
+									"type": "string",
+									"enum": ["requests", "tokens"],
+									"description": "Whether the limit counts requests or tokens"
+								},
+								"unit": {
+									"type": "string",
+									"enum": ["rpd", "rph", "rpm", "rps", "rpw"],
+									"description": "Rate window unit for the request or token count"
+								},
+								"value": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991,
+									"description": "Maximum count in the selected rate window"
+								}
+							},
+							"required": ["type", "unit", "value"]
+						}
 					},
 					"deployment_configurations": {
 						"description": "Replacement Azure deployment configurations",
@@ -4647,12 +4717,12 @@
 						"maximum": 365
 					},
 					"rate_limit_rpm": {
-						"description": "New rate limit in requests per minute",
+						"description": "Requests per minute; other stored rate limits are kept",
 						"type": "number",
 						"exclusiveMinimum": 0
 					},
 					"rate_limits": {
-						"description": "Replacement request or token rate limits, or null to clear",
+						"description": "Replaces all rate limits, or null to clear; not with rate_limit_rpm",
 						"anyOf": [
 							{
 								"type": "array",
@@ -5090,18 +5160,30 @@
 								},
 								"description": {
 									"description": "Function description",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"parameters": {
 									"description": "Function parameters schema",
-									"type": "object",
-									"propertyNames": {
-										"type": "string"
-									},
-									"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"strict": {
+									"description": "Enforce the parameter schema exactly",
+									"type": ["boolean", "null"]
 								}
 							},
-							"required": ["name"]
+							"required": ["name"],
+							"additionalProperties": {}
 						}
 					},
 					"tools": {
@@ -5112,10 +5194,10 @@
 							"properties": {
 								"type": {
 									"type": "string",
-									"const": "function",
-									"description": "Tool type"
+									"description": "Tool type, usually 'function'"
 								},
 								"function": {
+									"description": "Required when type is 'function', unless name is set",
 									"type": "object",
 									"properties": {
 										"name": {
@@ -5124,22 +5206,34 @@
 										},
 										"description": {
 											"description": "Function description",
-											"type": "string"
+											"type": ["string", "null"]
 										},
 										"parameters": {
 											"description": "Function parameters schema",
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
+											"anyOf": [
+												{
+													"type": "object",
+													"propertyNames": {
+														"type": "string"
+													},
+													"additionalProperties": {}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"strict": {
+											"description": "Enforce the parameter schema exactly",
+											"type": ["boolean", "null"]
 										}
 									},
 									"required": ["name"],
-									"description": "Function definition"
+									"additionalProperties": {}
 								}
 							},
-							"required": ["type", "function"]
+							"required": ["type"],
+							"additionalProperties": {}
 						}
 					},
 					"tool_choice": {
@@ -5337,18 +5431,30 @@
 								},
 								"description": {
 									"description": "Function description",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"parameters": {
 									"description": "Function parameters schema",
-									"type": "object",
-									"propertyNames": {
-										"type": "string"
-									},
-									"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"strict": {
+									"description": "Enforce the parameter schema exactly",
+									"type": ["boolean", "null"]
 								}
 							},
-							"required": ["name"]
+							"required": ["name"],
+							"additionalProperties": {}
 						}
 					},
 					"tools": {
@@ -5359,10 +5465,10 @@
 							"properties": {
 								"type": {
 									"type": "string",
-									"const": "function",
-									"description": "Tool type"
+									"description": "Tool type, usually 'function'"
 								},
 								"function": {
+									"description": "Required when type is 'function', unless name is set",
 									"type": "object",
 									"properties": {
 										"name": {
@@ -5371,22 +5477,34 @@
 										},
 										"description": {
 											"description": "Function description",
-											"type": "string"
+											"type": ["string", "null"]
 										},
 										"parameters": {
 											"description": "Function parameters schema",
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
+											"anyOf": [
+												{
+													"type": "object",
+													"propertyNames": {
+														"type": "string"
+													},
+													"additionalProperties": {}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"strict": {
+											"description": "Enforce the parameter schema exactly",
+											"type": ["boolean", "null"]
 										}
 									},
 									"required": ["name"],
-									"description": "Function definition"
+									"additionalProperties": {}
 								}
 							},
-							"required": ["type", "function"]
+							"required": ["type"],
+							"additionalProperties": {}
 						}
 					},
 					"tool_choice": {
@@ -5518,46 +5636,144 @@
 						"properties": {
 							"max_tokens": {
 								"description": "Maximum tokens to generate",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"temperature": {
 								"description": "Sampling temperature (0-2)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_p": {
 								"description": "Top-p sampling (0-1)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 1
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_k": {
 								"description": "Top-k sampling",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"presence_penalty": {
 								"description": "Presence penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"frequency_penalty": {
 								"description": "Frequency penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"stop": {
 								"description": "Stop sequences",
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
+								"anyOf": [
+									{
+										"anyOf": [
+											{
+												"type": "string"
+											},
+											{
+												"type": "array",
+												"items": {
+													"type": "string"
+												}
+											}
+										]
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"max_completion_tokens": {
+								"description": "Maximum completion tokens",
+								"anyOf": [
+									{
+										"type": "integer",
+										"exclusiveMinimum": 0,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"seed": {
+								"description": "Sampling seed",
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"response_format": {
+								"description": "Output format, such as JSON schema",
+								"anyOf": [
+									{
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {}
+									},
+									{
+										"type": "null"
+									}
+								]
 							}
-						}
+						},
+						"additionalProperties": {}
 					}
 				},
 				"required": ["prompt_id", "variables"],
@@ -5617,6 +5833,9 @@
 							}
 						},
 						"required": ["client_id", "app", "env"],
+						"additionalProperties": {
+							"type": "string"
+						},
 						"description": "Billing metadata - client_id, app, env are REQUIRED for cost attribution"
 					},
 					"hyperparameters": {
@@ -5625,46 +5844,144 @@
 						"properties": {
 							"max_tokens": {
 								"description": "Maximum tokens to generate",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"temperature": {
 								"description": "Sampling temperature (0-2)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_p": {
 								"description": "Top-p sampling (0-1)",
-								"type": "number",
-								"minimum": 0,
-								"maximum": 1
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"top_k": {
 								"description": "Top-k sampling",
-								"type": "number",
-								"exclusiveMinimum": 0
+								"anyOf": [
+									{
+										"type": "number",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"presence_penalty": {
 								"description": "Presence penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"frequency_penalty": {
 								"description": "Frequency penalty (-2 to 2)",
-								"type": "number",
-								"minimum": -2,
-								"maximum": 2
+								"anyOf": [
+									{
+										"type": "number",
+										"minimum": -2,
+										"maximum": 2
+									},
+									{
+										"type": "null"
+									}
+								]
 							},
 							"stop": {
 								"description": "Stop sequences",
-								"type": "array",
-								"items": {
-									"type": "string"
-								}
+								"anyOf": [
+									{
+										"anyOf": [
+											{
+												"type": "string"
+											},
+											{
+												"type": "array",
+												"items": {
+													"type": "string"
+												}
+											}
+										]
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"max_completion_tokens": {
+								"description": "Maximum completion tokens",
+								"anyOf": [
+									{
+										"type": "integer",
+										"exclusiveMinimum": 0,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"seed": {
+								"description": "Sampling seed",
+								"anyOf": [
+									{
+										"type": "integer",
+										"minimum": -9007199254740991,
+										"maximum": 9007199254740991
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"response_format": {
+								"description": "Output format, such as JSON schema",
+								"anyOf": [
+									{
+										"type": "object",
+										"propertyNames": {
+											"type": "string"
+										},
+										"additionalProperties": {}
+									},
+									{
+										"type": "null"
+									}
+								]
 							}
-						}
+						},
+						"additionalProperties": {}
 					}
 				},
 				"required": ["prompt_id", "variables", "metadata"],
@@ -5782,18 +6099,30 @@
 								},
 								"description": {
 									"description": "Function description",
-									"type": "string"
+									"type": ["string", "null"]
 								},
 								"parameters": {
 									"description": "Function parameters schema",
-									"type": "object",
-									"propertyNames": {
-										"type": "string"
-									},
-									"additionalProperties": {}
+									"anyOf": [
+										{
+											"type": "object",
+											"propertyNames": {
+												"type": "string"
+											},
+											"additionalProperties": {}
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"strict": {
+									"description": "Enforce the parameter schema exactly",
+									"type": ["boolean", "null"]
 								}
 							},
-							"required": ["name"]
+							"required": ["name"],
+							"additionalProperties": {}
 						}
 					},
 					"tools": {
@@ -5804,10 +6133,10 @@
 							"properties": {
 								"type": {
 									"type": "string",
-									"const": "function",
-									"description": "Tool type"
+									"description": "Tool type, usually 'function'"
 								},
 								"function": {
+									"description": "Required when type is 'function', unless name is set",
 									"type": "object",
 									"properties": {
 										"name": {
@@ -5816,22 +6145,34 @@
 										},
 										"description": {
 											"description": "Function description",
-											"type": "string"
+											"type": ["string", "null"]
 										},
 										"parameters": {
 											"description": "Function parameters schema",
-											"type": "object",
-											"propertyNames": {
-												"type": "string"
-											},
-											"additionalProperties": {}
+											"anyOf": [
+												{
+													"type": "object",
+													"propertyNames": {
+														"type": "string"
+													},
+													"additionalProperties": {}
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"strict": {
+											"description": "Enforce the parameter schema exactly",
+											"type": ["boolean", "null"]
 										}
 									},
 									"required": ["name"],
-									"description": "Function definition"
+									"additionalProperties": {}
 								}
 							},
-							"required": ["type", "function"]
+							"required": ["type"],
+							"additionalProperties": {}
 						}
 					},
 					"tool_choice": {
@@ -5943,7 +6284,10 @@
 						"type": "string"
 					}
 				},
-				"$schema": "https://json-schema.org/draft/2020-12/schema"
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"additionalProperties": {
+					"type": "string"
+				}
 			},
 			"annotations": {
 				"readOnlyHint": true,
@@ -5954,7 +6298,7 @@
 		},
 		{
 			"name": "get_prompt_version",
-			"description": "Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, and model config for that version.",
+			"description": "Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, model config, and tool and function definitions for that version.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -13833,7 +14177,7 @@
 						"maximum": 365
 					},
 					"rate_limit_value": {
-						"description": "New rate limit value. Must be provided together with rate_limit_unit.",
+						"description": "Requests per window; needs rate_limit_unit. Other stored rate limits are kept.",
 						"type": "number",
 						"exclusiveMinimum": 0
 					},
@@ -13841,6 +14185,32 @@
 						"description": "Rate limit unit: 'rpm' (requests per minute), 'rph' (requests per hour), or 'rpd' (requests per day). Must be provided together with rate_limit_value.",
 						"type": "string",
 						"enum": ["rpm", "rph", "rpd"]
+					},
+					"rate_limits": {
+						"description": "Replaces all rate limits; not with rate_limit_value",
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"type": {
+									"type": "string",
+									"enum": ["requests", "tokens"],
+									"description": "What the limit counts"
+								},
+								"unit": {
+									"type": "string",
+									"enum": ["rpm", "rph", "rpd"],
+									"description": "Rate window"
+								},
+								"value": {
+									"type": "integer",
+									"minimum": 0,
+									"maximum": 9007199254740991,
+									"description": "Maximum per window"
+								}
+							},
+							"required": ["type", "unit", "value"]
+						}
 					},
 					"expires_at": {
 						"description": "New expiration date in ISO 8601 format",

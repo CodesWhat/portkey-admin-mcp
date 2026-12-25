@@ -382,11 +382,14 @@ export function registerConfigsTools(
 			const config = buildConfigPayload(validated);
 
 			const result = await scrubWriteErrors(config, () =>
-				service.configs.createConfig({
-					name: validated.name,
+				service.configs.createConfig(
+					{
+						name: validated.name,
+						config,
+						workspace_id: validated.workspace_id,
+					},
 					config,
-					workspace_id: validated.workspace_id,
-				}),
+				),
 			);
 
 			return jsonResult({
@@ -446,7 +449,7 @@ export function registerConfigsTools(
 			const updateData = buildUpdateConfigBody(fields, current?.config);
 
 			const result = await scrubWriteErrors(updateData, () =>
-				service.configs.updateConfig(params.slug, updateData),
+				service.configs.updateConfig(params.slug, updateData, updateData),
 			);
 
 			return jsonResult({

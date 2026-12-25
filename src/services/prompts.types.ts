@@ -11,13 +11,17 @@ export interface PromptMessage {
 
 export interface PromptFunctionDefinition {
 	name: string;
-	description?: string;
-	parameters?: Record<string, unknown>;
+	description?: string | null;
+	parameters?: Record<string, unknown> | null;
+	strict?: boolean | null;
+	[key: string]: unknown;
 }
 
 export interface PromptToolDefinition {
-	type: "function";
-	function: PromptFunctionDefinition;
+	type: string;
+	/** Present on a function tool; other tool types carry their own keys. */
+	function?: PromptFunctionDefinition;
+	[key: string]: unknown;
 }
 
 export type ToolChoice =
@@ -34,13 +38,17 @@ export interface PromptTemplateMetadata {
 }
 
 export interface PromptHyperparameters {
-	max_tokens?: number;
-	temperature?: number;
-	top_p?: number;
-	top_k?: number;
-	presence_penalty?: number;
-	frequency_penalty?: number;
-	stop?: string[];
+	max_tokens?: number | null;
+	temperature?: number | null;
+	top_p?: number | null;
+	top_k?: number | null;
+	presence_penalty?: number | null;
+	frequency_penalty?: number | null;
+	stop?: string | string[] | null;
+	max_completion_tokens?: number | null;
+	seed?: number | null;
+	response_format?: Record<string, unknown> | null;
+	[key: string]: unknown;
 }
 
 // ===== Create Prompt =====

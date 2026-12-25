@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { definitionSecrets } from "../lib/credential-redaction.js";
 import { BaseService, isNoContent } from "./base.service.js";
 import type {
 	BillingMetadata,
@@ -37,14 +38,21 @@ const PROMOTE_INCOMPLETE_SOURCE_MESSAGE =
 const MAX_PROMPT_LOOKUP_PAGES = 50;
 
 export class PromptsService extends BaseService {
-	async createPrompt(data: CreatePromptRequest): Promise<CreatePromptResponse> {
+	async createPrompt(
+		data: CreatePromptRequest,
+		sentSecrets?: unknown,
+	): Promise<CreatePromptResponse> {
 		const { is_raw_template, ...rest } = data;
-		return this.post<CreatePromptResponse>("/prompts", {
-			...rest,
-			...(is_raw_template !== undefined
-				? { is_raw_template: Number(is_raw_template) }
-				: {}),
-		});
+		return this.post<CreatePromptResponse>(
+			"/prompts",
+			{
+				...rest,
+				...(is_raw_template !== undefined
+					? { is_raw_template: Number(is_raw_template) }
+					: {}),
+			},
+			sentSecrets,
+		);
 	}
 
 	async listPrompts(params?: ListPromptsParams): Promise<ListPromptsResponse> {
@@ -100,7 +108,7 @@ export class PromptsService extends BaseService {
 	async updatePrompt(
 		promptId: string,
 		data: UpdatePromptRequest,
-		options: { patch?: boolean } = {},
+		options: { patch?: boolean; sentSecrets?: unknown } = {},
 	): Promise<UpdatePromptResponse> {
 		// PUT /prompts/:id accepts "string" (same as POST), NOT "prompt_template".
 		// "template_metadata" must be remapped to "prompt_metadata".
@@ -121,6 +129,8 @@ export class PromptsService extends BaseService {
 		return this.put<UpdatePromptResponse>(
 			`/prompts/${this.encodePathSegment(promptId)}`,
 			body,
+			undefined,
+			options.sentSecrets,
 		);
 	}
 
@@ -262,6 +272,7 @@ export class PromptsService extends BaseService {
 	// Acceptable at current scale; consider caching if this becomes a hot path.
 	async migratePrompt(
 		data: MigratePromptRequest,
+		sentSecrets?: unknown,
 	): Promise<MigratePromptResponse> {
 		const { dry_run = false, app, env } = data;
 
@@ -293,12 +304,13 @@ export class PromptsService extends BaseService {
 			const versionDescriptionChanged =
 				data.version_description !== undefined &&
 				currentVersion.version_description !== data.version_description;
+			// An empty list and none stored are the same thing.
 			const functionsChanged =
 				data.functions !== undefined &&
-				!isDeepStrictEqual(currentVersion.functions, data.functions);
+				!isDeepStrictEqual(currentVersion.functions ?? [], data.functions);
 			const toolsChanged =
 				data.tools !== undefined &&
-				!isDeepStrictEqual(currentVersion.tools, data.tools);
+				!isDeepStrictEqual(currentVersion.tools ?? [], data.tools);
 			const toolChoiceChanged =
 				data.tool_choice !== undefined &&
 				!isDeepStrictEqual(currentVersion.tool_choice, data.tool_choice);
@@ -343,23 +355,27 @@ export class PromptsService extends BaseService {
 				};
 			}
 
-			const updateResult = await this.updatePrompt(existingPrompt.id, {
-				string: data.string,
-				parameters: data.parameters,
-				model: data.model,
-				virtual_key: data.virtual_key,
-				version_description: data.version_description,
-				template_metadata: {
-					...data.template_metadata,
-					app,
-					env,
-					migrated_at: new Date().toISOString(),
+			const updateResult = await this.updatePrompt(
+				existingPrompt.id,
+				{
+					string: data.string,
+					parameters: data.parameters,
+					model: data.model,
+					virtual_key: data.virtual_key,
+					version_description: data.version_description,
+					template_metadata: {
+						...data.template_metadata,
+						app,
+						env,
+						migrated_at: new Date().toISOString(),
+					},
+					functions: data.functions,
+					tools: data.tools,
+					tool_choice: data.tool_choice,
+					is_raw_template: data.is_raw_template,
 				},
-				functions: data.functions,
-				tools: data.tools,
-				tool_choice: data.tool_choice,
-				is_raw_template: data.is_raw_template,
-			});
+				{ sentSecrets },
+			);
 
 			return {
 				action: "updated",
@@ -381,25 +397,28 @@ export class PromptsService extends BaseService {
 			};
 		}
 
-		const createResult = await this.createPrompt({
-			name: data.name,
-			collection_id: data.collection_id,
-			string: data.string,
-			parameters: data.parameters,
-			virtual_key: data.virtual_key,
-			model: data.model,
-			version_description: data.version_description,
-			template_metadata: {
-				...data.template_metadata,
-				app,
-				env,
-				migrated_at: new Date().toISOString(),
+		const createResult = await this.createPrompt(
+			{
+				name: data.name,
+				collection_id: data.collection_id,
+				string: data.string,
+				parameters: data.parameters,
+				virtual_key: data.virtual_key,
+				model: data.model,
+				version_description: data.version_description,
+				template_metadata: {
+					...data.template_metadata,
+					app,
+					env,
+					migrated_at: new Date().toISOString(),
+				},
+				functions: data.functions,
+				tools: data.tools,
+				tool_choice: data.tool_choice,
+				is_raw_template: data.is_raw_template,
 			},
-			functions: data.functions,
-			tools: data.tools,
-			tool_choice: data.tool_choice,
-			is_raw_template: data.is_raw_template,
-		});
+			sentSecrets,
+		);
 
 		return {
 			action: "created",
@@ -421,6 +440,9 @@ export class PromptsService extends BaseService {
 		if (!sourceVersion) {
 			throw new Error(`Source prompt has no active version to promote`);
 		}
+
+		// Both writes copy the source's definitions, stored credentials included.
+		const sentSecrets = definitionSecrets(sourceVersion);
 
 		const targetName =
 			data.target_name ||
@@ -477,7 +499,7 @@ export class PromptsService extends BaseService {
 						promoted_at: new Date().toISOString(),
 					},
 				},
-				{ patch: false },
+				{ patch: false, sentSecrets },
 			);
 
 			return {
@@ -508,32 +530,35 @@ export class PromptsService extends BaseService {
 			throw new Error(PROMOTE_INCOMPLETE_SOURCE_MESSAGE);
 		}
 
-		const createResult = await this.createPrompt({
-			name: targetName,
-			collection_id: data.target_collection_id,
-			string: sourceVersion.string,
-			parameters: sourceVersion.parameters,
-			virtual_key: virtualKey,
-			...(sourceVersion.model && { model: sourceVersion.model }),
-			...(sourceVersion.ai_model_id && {
-				ai_model_id: sourceVersion.ai_model_id,
-			}),
-			...(sourceVersion.finetune_id && {
-				finetune_id: sourceVersion.finetune_id,
-			}),
-			functions: sourceVersion.functions,
-			tools: sourceVersion.tools,
-			tool_choice: sourceVersion.tool_choice,
-			is_raw_template: sourceVersion.is_raw_template,
-			version_description: `Promoted from ${sourcePrompt.slug} v${sourceVersion.version_number}`,
-			template_metadata: {
-				...sourceVersion.template_metadata,
-				env: data.target_env,
-				promoted_from: sourcePrompt.slug,
-				promoted_from_version: sourceVersion.version_number.toString(),
-				promoted_at: new Date().toISOString(),
+		const createResult = await this.createPrompt(
+			{
+				name: targetName,
+				collection_id: data.target_collection_id,
+				string: sourceVersion.string,
+				parameters: sourceVersion.parameters,
+				virtual_key: virtualKey,
+				...(sourceVersion.model && { model: sourceVersion.model }),
+				...(sourceVersion.ai_model_id && {
+					ai_model_id: sourceVersion.ai_model_id,
+				}),
+				...(sourceVersion.finetune_id && {
+					finetune_id: sourceVersion.finetune_id,
+				}),
+				functions: sourceVersion.functions,
+				tools: sourceVersion.tools,
+				tool_choice: sourceVersion.tool_choice,
+				is_raw_template: sourceVersion.is_raw_template,
+				version_description: `Promoted from ${sourcePrompt.slug} v${sourceVersion.version_number}`,
+				template_metadata: {
+					...sourceVersion.template_metadata,
+					env: data.target_env,
+					promoted_from: sourcePrompt.slug,
+					promoted_from_version: sourceVersion.version_number.toString(),
+					promoted_at: new Date().toISOString(),
+				},
 			},
-		});
+			sentSecrets,
+		);
 
 		return {
 			source_prompt_id: data.source_prompt_id,

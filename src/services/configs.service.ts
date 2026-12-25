@@ -216,10 +216,14 @@ export class ConfigsService extends BaseService {
 	}
 
 	// Phase 1: Config CRUD
-	async createConfig(data: CreateConfigRequest): Promise<CreateConfigResponse> {
+	async createConfig(
+		data: CreateConfigRequest,
+		sentSecrets?: unknown,
+	): Promise<CreateConfigResponse> {
 		const response = await this.post<CreateConfigApiResponse | undefined>(
 			"/configs",
 			data,
+			sentSecrets,
 		);
 		const id = response?.data?.id ?? response?.id;
 		const versionId = response?.data?.version_id ?? response?.version_id;
@@ -237,10 +241,13 @@ export class ConfigsService extends BaseService {
 	async updateConfig(
 		slug: string,
 		data: UpdateConfigRequest,
+		sentSecrets?: unknown,
 	): Promise<UpdateConfigResponse> {
 		const response = await this.put<CreateConfigApiResponse | undefined>(
 			`/configs/${this.encodePathSegment(slug)}`,
 			data,
+			undefined,
+			sentSecrets,
 		);
 		const versionId = response?.data?.version_id ?? response?.version_id;
 		return {

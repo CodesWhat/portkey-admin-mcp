@@ -2,7 +2,7 @@ import { BaseService, isNoContent } from "./base.service.js";
 
 // Provider Types
 export interface ProviderRateLimit {
-	type: "requests";
+	type: "requests" | "tokens";
 	unit: "rpm" | "rph" | "rpd";
 	value: number;
 }

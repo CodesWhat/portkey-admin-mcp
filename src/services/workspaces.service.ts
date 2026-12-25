@@ -242,17 +242,23 @@ export class WorkspacesService extends BaseService {
 		);
 	}
 
-	async createWorkspace(data: CreateWorkspaceRequest): Promise<Workspace> {
-		return this.post<Workspace>("/admin/workspaces", data);
+	async createWorkspace(
+		data: CreateWorkspaceRequest,
+		sentSecrets?: unknown,
+	): Promise<Workspace> {
+		return this.post<Workspace>("/admin/workspaces", data, sentSecrets);
 	}
 
 	async updateWorkspace(
 		workspaceId: string,
 		data: UpdateWorkspaceRequest,
+		sentSecrets?: unknown,
 	): Promise<{ success: true }> {
 		await this.put<Record<string, never>>(
 			`/admin/workspaces/${this.encodePathSegment(workspaceId)}`,
 			data,
+			undefined,
+			sentSecrets,
 		);
 		return { success: true };
 	}
