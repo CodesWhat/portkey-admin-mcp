@@ -876,7 +876,17 @@ test("the mutation workflow takes a validated mutate input and the config covers
 	assert.ok(
 		mutationShards.redaction.includes("src/lib/credential-redaction.ts"),
 	);
+	const services = readdirSync(`${root}src/services`)
+		.filter((file) => file.endsWith(".service.ts"))
+		.map((file) => `src/services/${file}`);
 	for (const file of [
+		...services,
+		"src/lib/auth.ts",
+		"src/lib/security.ts",
+		"src/lib/http-app.ts",
+		"src/lib/limits.ts",
+		"src/lib/request-path.ts",
+		"src/lib/path-segment.ts",
 		"src/lib/redact-values.ts",
 		"src/lib/caller-key.ts",
 		"src/lib/base-url.ts",
@@ -884,7 +894,7 @@ test("the mutation workflow takes a validated mutate input and the config covers
 		"src/lib/mcp-server.ts",
 		"src/tools/index.ts",
 	]) {
-		assert.ok(config.includes(`"${file}"`), `${file} missing from mutate`);
+		assert.ok(sharded.includes(file), `${file} missing from mutate`);
 	}
 });
 

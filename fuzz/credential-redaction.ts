@@ -148,6 +148,13 @@ function title(word: string): string {
 	return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
+/** True for a key whose string value the module reads as one URL or host. */
+function readsAsUrlKey(key: string): boolean {
+	return /(?:url|uri|endpoint|^host|^customhost)$/.test(
+		key.toLowerCase().replace(/[_\-\s.]/g, ""),
+	);
+}
+
 class Planter {
 	private counter = 0;
 	readonly keys: string[] = [];
@@ -371,12 +378,17 @@ class Planter {
 		return [key, listed ? [url] : url];
 	}
 
-	private benign(): Json {
+	// name() can spell `uri` or `host`. Under such a key, or in a list that may
+	// sit under one, a string without `=` and `@` can't read as a query
+	// parameter or userinfo. Under any other key those characters stay.
+	private benign(key?: string): Json {
 		switch (this.input.consumeIntegralInRange(0, 3)) {
-			case 0:
-				// It can land under a `uri` or `host` key from name(). Without `=`
-				// and `@` it can't read as a query parameter or userinfo there.
-				return this.input.consumeString(6).replace(/[=@]/g, "_");
+			case 0: {
+				const text = this.input.consumeString(6);
+				return key === undefined || readsAsUrlKey(key)
+					? text.replace(/[=@]/g, "_")
+					: text;
+			}
 			case 1:
 				return this.input.consumeIntegralInRange(-1000, 1000);
 			case 2:
@@ -394,7 +406,8 @@ class Planter {
 			if (kind === 5) {
 				entries.push(this.queryEntry());
 			} else if (kind === 0) {
-				entries.push([this.name(), this.benign()]);
+				const key = this.name();
+				entries.push([key, this.benign(key)]);
 			} else if (kind === 1) {
 				const key = this.headerKey();
 				this.keys.push(key);
@@ -416,12 +429,15 @@ class Planter {
 		let doc = record(entries);
 		const wraps = this.input.consumeIntegralInRange(0, 3);
 		for (let i = 0; i < wraps; i++) {
-			doc = this.input.consumeBoolean()
-				? [this.benign(), doc]
-				: record([
-						[this.name(), this.benign()],
-						[this.name(), doc],
-					]);
+			if (this.input.consumeBoolean()) {
+				doc = [this.benign(), doc];
+			} else {
+				const key = this.name();
+				doc = record([
+					[key, this.benign(key)],
+					[this.name(), doc],
+				]);
+			}
 		}
 		return doc;
 	}
