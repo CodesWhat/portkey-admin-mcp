@@ -15,7 +15,7 @@ export const REDACTED = "[REDACTED]";
  * can't overflow the stack, and nothing past the cap comes back unscrubbed.
  * Real logs and configs nest a few levels.
  */
-const MAX_REDACTION_DEPTH = 64;
+export const MAX_REDACTION_DEPTH = 64;
 
 const SENSITIVE_KEY =
 	/(?:secret|password|passwd|passphrase|credential|privatekey|apikey|accesskey|authorization|bearer|cookie|serviceaccountjson)/;
@@ -1719,10 +1719,14 @@ const CHECK_SCHEMA_DEPTH = 3;
 /**
  * A JSON schema that stands on its own, such as a guardrail check's or a model's
  * output schema. It reads like a tool's parameters, except that under a
- * credential name only schema members show.
+ * credential name only schema members show. `depth` is how far down the payload
+ * it sits, so the depth cap falls where the rest of the payload's does.
  */
-export function redactParameterSchema(schema: unknown): unknown {
-	return redactSchema(schema, false, CHECK_SCHEMA_DEPTH, true);
+export function redactParameterSchema(
+	schema: unknown,
+	depth = CHECK_SCHEMA_DEPTH,
+): unknown {
+	return redactSchema(schema, false, depth, true);
 }
 
 /**
@@ -1735,19 +1739,28 @@ export function maskedSecrets(
 	redact: (value: unknown) => unknown,
 ): unknown {
 	const secret: unknown[] = [];
-	const url: string[] = [];
-	const collect = (sent: unknown, shown: unknown) => {
+	const url: unknown[] = [];
+	// Only its member name marks a host or a URL written with no scheme, so that
+	// name is kept. Any other value takes the rules of the list it goes into.
+	const named = (name: string, sent: unknown) =>
+		holdsWholeUrl(normalizeKey(name)) ? { [name]: sent } : sent;
+	const collect = (sent: unknown, shown: unknown, name: string) => {
 		if (sent === shown) return;
-		if (shown === REDACTED) secret.push(sent);
+		if (shown === REDACTED) secret.push(named(name, sent));
 		// A changed string that isn't the marker had a URL credential in it.
-		else if (typeof sent === "string") url.push(sent);
+		else if (typeof sent === "string") url.push(named(name, sent));
 		else if (sent && typeof sent === "object") {
 			for (const [key, value] of Object.entries(sent)) {
-				collect(value, (shown as Record<string, unknown>)[key]);
+				// A list's items keep its name, as the scrubber reads them.
+				collect(
+					value,
+					(shown as Record<string, unknown>)[key],
+					Array.isArray(sent) ? name : key,
+				);
 			}
 		}
 	};
-	for (const value of values) collect(value, redact(value));
+	for (const value of values) collect(value, redact(value), "");
 	return { secret, url };
 }
 

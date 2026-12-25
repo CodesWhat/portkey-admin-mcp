@@ -3,13 +3,17 @@ import { z } from "zod";
 import {
 	assertNoRedactedMarkers,
 	diffRedactedForResult,
-	redactCredentials,
 } from "../lib/credential-redaction.js";
 import {
 	CurrentPageSchema,
 	numberInput,
 	PageSizeSchema,
 } from "../lib/schemas.js";
+import {
+	configSecrets,
+	redactConfig,
+	redactConfigRecord,
+} from "../lib/secret-shapes.js";
 import type { ConfigDetails } from "../services/configs.service.js";
 import type { PortkeyService } from "../services/index.js";
 import { jsonResult, scrubWriteErrors } from "./utils.js";
@@ -354,7 +358,7 @@ export function registerConfigsTools(
 				slug: response.slug,
 				name: response.name,
 				status: response.status,
-				config: redactCredentials(response.config),
+				config: redactConfig(response.config),
 			});
 		},
 	);
@@ -375,14 +379,15 @@ export function registerConfigsTools(
 			);
 			const config = buildConfigPayload(validated);
 
-			const result = await scrubWriteErrors(config, () =>
+			const sent = configSecrets(config);
+			const result = await scrubWriteErrors(sent, () =>
 				service.configs.createConfig(
 					{
 						name: validated.name,
 						config,
 						workspace_id: validated.workspace_id,
 					},
-					config,
+					sent,
 				),
 			);
 
@@ -426,13 +431,17 @@ export function registerConfigsTools(
 					status: current.status,
 					config: current.config ?? {},
 				};
+				const after = { ...before, ...body };
 				return jsonResult({
 					dry_run: true,
 					slug: params.slug,
 					message: `Would update configuration "${params.slug}"`,
-					would_send: redactCredentials(body),
-					current: redactCredentials(before),
-					...diffRedactedForResult(before, { ...before, ...body }),
+					would_send: redactConfigRecord(body),
+					current: redactConfigRecord(before),
+					...diffRedactedForResult(before, after, {
+						before: redactConfigRecord(before),
+						after: redactConfigRecord(after),
+					}),
 				});
 			}
 
@@ -442,8 +451,12 @@ export function registerConfigsTools(
 				: undefined;
 			const updateData = buildUpdateConfigBody(fields, current?.config);
 
-			const result = await scrubWriteErrors(updateData, () =>
-				service.configs.updateConfig(params.slug, updateData, updateData),
+			const sent = {
+				...updateData,
+				config: configSecrets(updateData.config),
+			};
+			const result = await scrubWriteErrors(sent, () =>
+				service.configs.updateConfig(params.slug, updateData, sent),
 			);
 
 			return jsonResult({
@@ -486,7 +499,7 @@ export function registerConfigsTools(
 				total: result.total,
 				versions: (result.data ?? []).map((version) => ({
 					version_id: version.version_id,
-					config: redactCredentials(version.config),
+					config: redactConfig(version.config),
 					created_at: version.created_at,
 					updated_by: version.updated_by,
 				})),
