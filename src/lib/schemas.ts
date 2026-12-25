@@ -55,10 +55,6 @@ export function flagNumberInput() {
 }
 
 /**
- * An optional page or filter argument, where clients send null or a blank
- * string for one they don't want. Both mean not set. `schema` is optional.
- */
-/**
  * `numberInput` for a required field that also takes null. `.nullable()` around
  * the preprocess would drop the field from `required` in tools/list.
  */
@@ -69,6 +65,10 @@ export function nullableNumberInput<T extends z.ZodType>(schema: T) {
 	);
 }
 
+/**
+ * An optional page or filter argument, where clients send null or a blank
+ * string for one they don't want. Both mean not set. `schema` is optional.
+ */
 export function optionalNumberInput<T extends z.ZodType>(schema: T) {
 	return z.preprocess(
 		(value, context) => (isBlank(value) ? undefined : toNumber(value, context)),
