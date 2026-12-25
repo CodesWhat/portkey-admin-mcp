@@ -4393,7 +4393,7 @@
 		},
 		{
 			"name": "create_api_key",
-			"description": "Create a Portkey API key for auth. Org keys grant broader access; workspace keys are scoped. WARNING: The key secret is returned ONCE in the tool result and will be visible in MCP transcripts and LLM context — store it securely immediately. Using the key grants access immediately according to its scopes, defaults, and limits. Workspace keys require workspace_id and user keys require user_id.",
+			"description": "Create a Portkey API key for auth. Org keys grant broader access; workspace keys are scoped. WARNING: The key secret is returned ONCE in the tool result and will be visible in MCP transcripts and LLM context, so store it securely immediately. Using the key grants access immediately according to its scopes, defaults, and limits. Workspace keys require workspace_id and user keys require user_id.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -12985,7 +12985,7 @@
 						"type": "string"
 					},
 					"color_code": {
-						"description": "Hex format, e.g. '#FF5733'. Optional — omit for default color.",
+						"description": "Hex format, e.g. '#FF5733'. Optional. Omit for default color.",
 						"type": "string",
 						"pattern": "^#[0-9A-Fa-f]{6}$"
 					}
@@ -13164,7 +13164,7 @@
 				"type": "object",
 				"properties": {
 					"collection_id": {
-						"description": "Filter by collection ID. Optional — omit to list all partials across collections",
+						"description": "Filter by collection ID. Optional. Omit to list all partials across collections",
 						"type": "string"
 					}
 				},
