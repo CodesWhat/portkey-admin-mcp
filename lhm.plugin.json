@@ -15785,7 +15785,7 @@
 											"type": "object",
 											"properties": {
 												"multiplier": {
-													"description": "Per-unit multipliers applied over Portkey catalog pricing",
+													"description": "Keys as on update_integration, for this model only",
 													"type": "object",
 													"properties": {
 														"default": {
@@ -15799,276 +15799,9 @@
 																	"type": "null"
 																}
 															]
-														},
-														"request_token": {
-															"description": "Input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"response_token": {
-															"description": "Output token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"cache_read_input_token": {
-															"description": "Cache-read input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"cache_write_input_token": {
-															"description": "Cache-write input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"cache_read_audio_input_token": {
-															"description": "Cache-read audio input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"request_audio_token": {
-															"description": "Audio input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"response_audio_token": {
-															"description": "Audio output token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"reasoning_token": {
-															"description": "Reasoning token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"prediction_accepted_token": {
-															"description": "Accepted predicted-output token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"prediction_rejected_token": {
-															"description": "Rejected predicted-output token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"request_image_token": {
-															"description": "Image input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"response_image_token": {
-															"description": "Image output token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"request_text_token": {
-															"description": "Text input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"response_text_token": {
-															"description": "Text output token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"cache_read_image_input_token": {
-															"description": "Cache-read image input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"cache_read_text_input_token": {
-															"description": "Cache-read text input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"cache_write_text_input_token": {
-															"description": "Cache-write text input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"cache_write_image_input_token": {
-															"description": "Cache-write image input token price multiplier",
-															"anyOf": [
-																{
-																	"type": "number",
-																	"minimum": 0
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"image": {
-															"description": "Image-generation pricing multipliers",
-															"anyOf": [
-																{
-																	"type": "object",
-																	"properties": {
-																		"default": {
-																			"description": "Default image-generation price multiplier",
-																			"anyOf": [
-																				{
-																					"type": "number",
-																					"minimum": 0
-																				},
-																				{
-																					"type": "null"
-																				}
-																			]
-																		}
-																	},
-																	"additionalProperties": false
-																},
-																{
-																	"type": "null"
-																}
-															]
-														},
-														"additional_units": {
-															"description": "Multipliers keyed by Portkey pricing unit, such as web_search or file_search",
-															"anyOf": [
-																{
-																	"type": "object",
-																	"propertyNames": {
-																		"type": "string"
-																	},
-																	"additionalProperties": {
-																		"anyOf": [
-																			{
-																				"type": "number",
-																				"minimum": 0
-																			},
-																			{
-																				"type": "null"
-																			}
-																		]
-																	}
-																},
-																{
-																	"type": "null"
-																}
-															]
 														}
 													},
-													"additionalProperties": false
+													"additionalProperties": {}
 												}
 											},
 											"additionalProperties": false
@@ -16308,12 +16041,12 @@
 									]
 								},
 								"credit_limit": {
-									"description": "Credit limit for this workspace",
+									"description": "Stored limit's amount; if none, sets monthly cost",
 									"type": "number",
 									"exclusiveMinimum": 0
 								},
 								"alert_threshold": {
-									"description": "Alert threshold percentage (0-100)",
+									"description": "Stored limit's alert % (0-100); if none, sets monthly cost",
 									"type": "number",
 									"minimum": 0,
 									"maximum": 100
@@ -16472,12 +16205,12 @@
 						]
 					},
 					"global_credit_limit": {
-						"description": "Global cost credit limit applied with global workspace access",
+						"description": "Stored global limit's amount; if none, sets a cost limit",
 						"type": "number",
 						"exclusiveMinimum": 0
 					},
 					"global_alert_threshold": {
-						"description": "Global cost alert threshold applied to workspace access",
+						"description": "Stored global limit's alert %; if none, sets a cost limit",
 						"type": "number",
 						"minimum": 0,
 						"maximum": 100

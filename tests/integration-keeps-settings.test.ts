@@ -23,6 +23,9 @@ let storedWorkspaces: Json[];
 let storedIntegration: Json;
 let workspacePages: ((page: number) => Json) | undefined;
 let readFailure: boolean;
+/** Workspaces GET /admin/workspaces/{id} knows, under each name it accepts. */
+let directory: Record<string, { id: string; slug: string }>;
+let lookupStatus: number | undefined;
 
 beforeEach(() => {
 	process.env.PORTKEY_API_KEY = "test-key-integration-keeps-settings";
@@ -34,6 +37,8 @@ beforeEach(() => {
 	storedIntegration = {};
 	workspacePages = undefined;
 	readFailure = false;
+	directory = {};
+	lookupStatus = undefined;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		const url = new URL(String(input));
@@ -50,6 +55,15 @@ beforeEach(() => {
 			return Response.json(
 				{ error: { message: "not allowed to read" } },
 				{ status: 403 },
+			);
+		}
+		const lookup = /\/admin\/workspaces\/([^/]+)$/.exec(url.pathname)?.[1];
+		if (lookup !== undefined) {
+			const known = directory[lookup];
+			if (lookupStatus === undefined && known) return Response.json(known);
+			return Response.json(
+				{ error: { message: "workspace lookup refused" } },
+				{ status: lookupStatus ?? 404 },
 			);
 		}
 		if (url.pathname.endsWith("/models")) {
@@ -319,7 +333,7 @@ describe("integration models keep their pricing", () => {
 		await refused(
 			"update_integration_models",
 			{ slug: "i", models: listed.data.models },
-			/Refusing to send \[REDACTED\] at models\[0\]\.configurations/,
+			/Refusing to send \[REDACTED\] at models\[0\]\.configurations.*Send the real value\. Leaving it out may remove the stored one\./,
 		);
 		assert.equal(calls.length, 0);
 	});
@@ -334,6 +348,90 @@ describe("integration models keep their pricing", () => {
 			/Refusing to send/,
 		);
 		assert.equal(calls.length, 0);
+	});
+
+	const MODEL_UNKNOWN: Array<[string, Json]> = [
+		["beside multiplier", { multiplier: {}, bogus_key: 1 }],
+		["in image", { multiplier: { image: { default: 1, bogus_key: 2 } } }],
+		["as a negative number", { multiplier: { request_token: -1 } }],
+	];
+
+	for (const [where, pricing_adjustments] of MODEL_UNKNOWN) {
+		it(`refuses a model pricing adjustment ${where}`, async () => {
+			await refused(
+				"update_integration_models",
+				{
+					slug: "i",
+					models: [{ slug: "m", enabled: true, pricing_adjustments }],
+				},
+				/bogus_key|request_token/,
+			);
+			assert.equal(calls.length, 0);
+		});
+	}
+
+	it("coerces a model multiplier sent as a string", async () => {
+		await ok("update_integration_models", {
+			slug: "i",
+			models: [
+				{
+					slug: "m",
+					enabled: true,
+					pricing_adjustments: {
+						multiplier: { default: "0.8", request_token: "0.7" },
+					},
+				},
+			],
+		});
+
+		assert.deepEqual(sentBody(), {
+			models: [
+				{
+					slug: "m",
+					enabled: true,
+					pricing_adjustments: {
+						multiplier: { default: 0.8, request_token: 0.7 },
+					},
+				},
+			],
+		});
+	});
+
+	it("lists only default under a model's multiplier", async () => {
+		const { server } = createMcpServer({ toolDomains: ["integrations"] });
+		const client = new Client({ name: "schema-test", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.connect(clientTransport);
+		const { tools } = await client.listTools();
+		await Promise.allSettled([client.close(), server.close()]);
+
+		/** The properties of the first `multiplier` object in a tool's schema. */
+		function multiplier(node: unknown): Record<string, Json> | undefined {
+			if (!node || typeof node !== "object") return undefined;
+			for (const [key, child] of Object.entries(node)) {
+				if (key === "multiplier") return (child as Json).properties as never;
+				const found = multiplier(child);
+				if (found) return found;
+			}
+			return undefined;
+		}
+		const listed = (name: string) =>
+			multiplier(tools.find((tool) => tool.name === name)?.inputSchema) ?? {};
+
+		assert.deepEqual(Object.keys(listed("update_integration_models")), [
+			"default",
+		]);
+		assert.ok(listed("update_integration_models").default?.description);
+		for (const name of ["create_integration", "update_integration"]) {
+			const all = Object.values(listed(name));
+			assert.equal(all.length, 21, name);
+			assert.ok(
+				all.every((schema) => schema.description),
+				name,
+			);
+		}
 	});
 
 	it("refuses an unknown pricing adjustment on a model", async () => {
@@ -655,6 +753,7 @@ describe("integration workspaces keep their limits", () => {
 		storedWorkspaces = [
 			workspace("ws-1", { usage_limits: null, rate_limits: [] }),
 		];
+		directory = { "ws-new": { id: "ws-new", slug: "ws-new" } };
 
 		await ok(
 			"update_integration_workspaces",
@@ -791,6 +890,199 @@ describe("integration workspaces keep their limits", () => {
 			assert.equal(writes().length, 0);
 		});
 	}
+});
+
+const UUID = "550e8400-e29b-41d4-a716-446655440000";
+const OTHER_UUID = "4fc595a8-15f9-4f1b-83cf-3f881873ad1d";
+
+/** A workspace both lookup forms know. */
+function known(id: string, slug: string): typeof directory {
+	return { [id]: { id, slug }, [slug]: { id, slug } };
+}
+
+function lookups(): string[] {
+	return reads()
+		.map((call) => call.path)
+		.filter((path) => path.includes("/admin/workspaces/"));
+}
+
+/** What a flat credit_limit of 600 sends over the stored weekly budget. */
+function changedEntry(id: string): Json {
+	return {
+		id,
+		enabled: true,
+		usage_limits: [{ ...WEEKLY_TOKENS, credit_limit: 600 }],
+		rate_limits: [PER_MINUTE],
+	};
+}
+
+/** What a flat credit_limit of 600 sends for a workspace with nothing stored. */
+function grantedEntry(id: string): Json {
+	return {
+		id,
+		enabled: true,
+		usage_limits: [
+			{ type: "cost", periodic_reset: "monthly", credit_limit: 600 },
+		],
+	};
+}
+
+function raise(id: string): Json {
+	return { id, enabled: true, credit_limit: 600 };
+}
+
+describe("integration workspaces are matched by id or slug", () => {
+	const FORMS: Array<[string, string, string]> = [
+		["a UUID when the list shows the slug", UUID, "team-a"],
+		["a slug when the list shows the UUID", "team-a", UUID],
+	];
+
+	for (const [label, sent, listed] of FORMS) {
+		it(`finds the stored limit from ${label}`, async () => {
+			storedWorkspaces = [workspace(listed)];
+			directory = known(UUID, "team-a");
+
+			await ok("update_integration_workspaces", update([raise(sent)]));
+
+			assert.deepEqual(sentBody(), { workspaces: [changedEntry(sent)] });
+			assert.deepEqual(lookups(), [`/v1/admin/workspaces/${sent}`]);
+		});
+	}
+
+	it("looks up only the ids the list didn't match", async () => {
+		storedWorkspaces = [workspace("team-a"), workspace("team-b")];
+		directory = known(UUID, "team-b");
+
+		await ok(
+			"update_integration_workspaces",
+			update([raise("team-a"), raise(UUID)]),
+		);
+
+		assert.deepEqual(lookups(), [`/v1/admin/workspaces/${UUID}`]);
+		assert.deepEqual(sentBody(), {
+			workspaces: [changedEntry("team-a"), changedEntry(UUID)],
+		});
+	});
+
+	for (const status of [403, 404]) {
+		it(`writes nothing when the lookup answers ${status}`, async () => {
+			storedWorkspaces = [workspace("team-a")];
+			lookupStatus = status;
+
+			await refused(
+				"update_integration_workspaces",
+				update([raise(UUID)]),
+				/nothing was written.*usage_limits and rate_limits.*id list_integration_workspaces shows/,
+			);
+			assert.equal(writes().length, 0);
+		});
+	}
+
+	it("grants a workspace that has no stored entry", async () => {
+		storedWorkspaces = [workspace("team-a")];
+		directory = known(UUID, "new-team");
+
+		await ok("update_integration_workspaces", update([raise(UUID)]));
+
+		assert.deepEqual(sentBody(), { workspaces: [grantedEntry(UUID)] });
+	});
+
+	const DUPLICATES: Array<[string, Json[], string]> = [
+		[
+			"a slug and its UUID",
+			[raise("team-a"), { id: UUID, enabled: true, rate_limit_rpm: 5 }],
+			"team-a",
+		],
+		[
+			"a UUID and its slug sending arrays",
+			[raise(UUID), { id: "team-a", enabled: true, usage_limits: [] }],
+			"team-a",
+		],
+		[
+			"one id twice",
+			[raise("team-a"), { id: "team-a", enabled: false }],
+			"team-a",
+		],
+		[
+			"a new workspace under both names",
+			[raise(UUID), raise("new-team")],
+			"other",
+		],
+	];
+
+	for (const [label, entries, listed] of DUPLICATES) {
+		it(`refuses ${label}`, async () => {
+			storedWorkspaces = [workspace(listed)];
+			directory = known(UUID, listed === "other" ? "new-team" : "team-a");
+
+			await refused(
+				"update_integration_workspaces",
+				update(entries),
+				/name the same workspace/,
+			);
+			assert.equal(writes().length, 0);
+		});
+	}
+
+	it("sends two different workspaces that were both looked up", async () => {
+		storedWorkspaces = [workspace("team-a"), workspace("team-b")];
+		directory = { ...known(UUID, "team-a"), ...known(OTHER_UUID, "team-b") };
+
+		await ok(
+			"update_integration_workspaces",
+			update([raise(UUID), raise(OTHER_UUID)]),
+		);
+
+		assert.deepEqual(sentBody(), {
+			workspaces: [changedEntry(UUID), changedEntry(OTHER_UUID)],
+		});
+	});
+});
+
+describe("integration workspace list without a total", () => {
+	/** Short pages, as a server with a small page cap sends them. */
+	function capped(...pages: string[][]): (page: number) => Json {
+		return (page) => ({
+			workspaces: (pages[page] ?? []).map((id) => workspace(id)),
+		});
+	}
+
+	it("reads past a short page", async () => {
+		workspacePages = capped(["a", "b"], ["c", "team-a"]);
+
+		await ok("update_integration_workspaces", update([raise("team-a")]));
+
+		assert.equal(reads().length, 2);
+		assert.deepEqual(sentBody(), { workspaces: [changedEntry("team-a")] });
+	});
+
+	const ENDS: Array<[string, (page: number) => Json, number]> = [
+		["an empty page", capped(["a", "b"], ["c"]), 3],
+		["a page with nothing new", () => ({ workspaces: [workspace("a")] }), 2],
+	];
+
+	for (const [label, pages, expectedReads] of ENDS) {
+		it(`ends the list at ${label}`, async () => {
+			workspacePages = pages;
+			directory = known(UUID, "new-team");
+
+			await ok("update_integration_workspaces", update([raise(UUID)]));
+
+			assert.equal(reads().length - lookups().length, expectedReads);
+			assert.deepEqual(sentBody(), { workspaces: [grantedEntry(UUID)] });
+		});
+	}
+
+	it("writes nothing when the list never ends", async () => {
+		workspacePages = (page) => ({ workspaces: [workspace(`other-${page}`)] });
+
+		await refused(
+			"update_integration_workspaces",
+			update([raise("team-a")]),
+			/Could not read every workspace/,
+		);
+		assert.equal(writes().length, 0);
+	});
 });
 
 describe("global workspace access keeps its limits", () => {

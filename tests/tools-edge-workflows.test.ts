@@ -1280,6 +1280,9 @@ describe("integration workspace access edge cases", () => {
 	it("builds per-workspace limits while leaving global access unchanged", async () => {
 		let received: unknown;
 		const callback = callbacksForDomain("integrations", {
+			workspaces: {
+				getWorkspace: async (id: string) => ({ id, slug: id }),
+			},
 			integrations: {
 				listIntegrationWorkspaces: async () => ({ total: 0, data: [] }),
 				updateIntegrationWorkspaces: async (slug: string, params: unknown) => {

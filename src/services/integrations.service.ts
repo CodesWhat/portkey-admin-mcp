@@ -274,6 +274,8 @@ export interface ListIntegrationWorkspacesResponse {
 	object: "list";
 	total: number;
 	data: IntegrationWorkspace[];
+	/** Set when the page has rows and Portkey sent no total, so `total` only counts them. */
+	total_missing?: true;
 }
 
 export interface ListIntegrationWorkspacesParams {
@@ -463,6 +465,9 @@ export class IntegrationsService extends BaseService {
 			object: response.object ?? "list",
 			total: response.total ?? data.length,
 			data,
+			...(response.total === undefined && data.length > 0
+				? { total_missing: true as const }
+				: {}),
 		};
 	}
 

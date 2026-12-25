@@ -110,6 +110,26 @@ const pricingAdjustmentsSchema = z
 	})
 	.nullable();
 
+// A model entry lists only `default`, to keep tools/list small. The value is
+// still checked against the full schema, which the integration tools list.
+const listedModelAdjustmentsSchema = z
+	.strictObject({
+		multiplier: z
+			.looseObject({ default: pricingMultiplierSchema.shape.default })
+			.optional()
+			.describe("Keys as on update_integration, for this model only"),
+	})
+	.nullable();
+
+// The cast is for the types only: coerced numbers take `unknown`, which pipe
+// won't accept after a stage that has already typed `default`.
+const modelPricingAdjustmentsSchema = listedModelAdjustmentsSchema.pipe(
+	pricingAdjustmentsSchema as z.ZodType<
+		z.output<typeof pricingAdjustmentsSchema>,
+		z.output<typeof listedModelAdjustmentsSchema>
+	>,
+);
+
 // Loose, so a model entry read back keeps the settings this server doesn't list.
 const modelConfigurationsSchema = z.looseObject({
 	custom_host: z
@@ -447,7 +467,7 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 						.nullable()
 						.optional()
 						.describe("Static custom pricing for this integration model"),
-					pricing_adjustments: pricingAdjustmentsSchema
+					pricing_adjustments: modelPricingAdjustmentsSchema
 						.optional()
 						.describe("Cost multipliers replacing the integration's"),
 				}),
@@ -487,13 +507,15 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 						.number()
 						.positive()
 						.optional()
-						.describe("Credit limit for this workspace"),
+						.describe("Stored limit's amount; if none, sets monthly cost"),
 					alert_threshold: z.coerce
 						.number()
 						.min(0)
 						.max(100)
 						.optional()
-						.describe("Alert threshold percentage (0-100)"),
+						.describe(
+							"Stored limit's alert % (0-100); if none, sets monthly cost",
+						),
 					rate_limit_rpm: z.coerce
 						.number()
 						.positive()
@@ -534,15 +556,13 @@ const INTEGRATIONS_TOOL_SCHEMAS = {
 			.number()
 			.positive()
 			.optional()
-			.describe(
-				"Global cost credit limit applied with global workspace access",
-			),
+			.describe("Stored global limit's amount; if none, sets a cost limit"),
 		global_alert_threshold: z.coerce
 			.number()
 			.nonnegative()
 			.max(100)
 			.optional()
-			.describe("Global cost alert threshold applied to workspace access"),
+			.describe("Stored global limit's alert %; if none, sets a cost limit"),
 		global_rate_limit_rpm: z.coerce
 			.number()
 			.positive()
@@ -657,17 +677,20 @@ const WORKSPACE_READ_PAGE_SIZE = 100;
 const WORKSPACE_READ_MAX_PAGES = 100;
 
 /**
- * The stored entries for the given workspaces. Throws unless each one was found
- * or the whole list was read, so an unread limit is never taken for no limit.
+ * The integration's workspace entries, under each id they carry. Throws unless
+ * every wanted id was found or the whole list was read, so an unread limit is
+ * never taken for no limit.
  */
 async function readStoredWorkspaces(
 	service: PortkeyService,
 	slug: string,
 	ids: ReadonlySet<string>,
 ): Promise<Map<string, IntegrationWorkspace>> {
-	const found = new Map<string, IntegrationWorkspace>();
+	const listed = new Map<string, IntegrationWorkspace>();
 	const seen = new Set<string>();
+	const allFound = () => [...ids].every((id) => listed.has(id));
 	let total = 0;
+	let untotalled = false;
 	let complete = false;
 	for (let page = 0; page < WORKSPACE_READ_MAX_PAGES; page += 1) {
 		const response = await service.integrations.listIntegrationWorkspaces(
@@ -675,24 +698,60 @@ async function readStoredWorkspaces(
 			{ current_page: page, page_size: WORKSPACE_READ_PAGE_SIZE },
 		);
 		const seenBefore = seen.size;
-		total = Math.max(total, response.total);
+		if (response.total_missing) untotalled = true;
+		else total = Math.max(total, response.total);
 		for (const stored of response.data) {
 			seen.add(stored.workspace_id ?? stored.id);
-			for (const id of [stored.id, stored.workspace_id]) {
-				if (id !== undefined && ids.has(id)) found.set(id, stored);
-			}
+			listed.set(stored.id, stored);
+			if (stored.workspace_id) listed.set(stored.workspace_id, stored);
 		}
-		// A short or empty page ends the list only once the total is accounted for.
-		complete =
-			response.data.length < WORKSPACE_READ_PAGE_SIZE && seen.size >= total;
-		if (found.size === ids.size || complete || seen.size === seenBefore) break;
+		// With a total, a short or empty page ends the list once the total is
+		// accounted for. Without one, only a page that adds nothing new does.
+		complete = untotalled
+			? seen.size === seenBefore
+			: response.data.length < WORKSPACE_READ_PAGE_SIZE && seen.size >= total;
+		if (allFound() || complete || seen.size === seenBefore) break;
 	}
-	if (found.size < ids.size && !complete) {
+	if (!complete && !allFound()) {
 		throw new Error(
 			"Could not read every workspace on this integration, so nothing was written. Send usage_limits and rate_limits arrays instead.",
 		);
 	}
-	return found;
+	return listed;
+}
+
+interface WorkspaceMatch {
+	stored?: IntegrationWorkspace;
+	/** Every id and slug seen for the workspace. */
+	names: ReadonlySet<string>;
+}
+
+/**
+ * The list shows one form of a workspace's id, often the slug, and the caller
+ * may hold the other. An id the list doesn't have is looked up.
+ */
+async function matchWorkspace(
+	service: PortkeyService,
+	listed: ReadonlyMap<string, IntegrationWorkspace>,
+	id: string,
+): Promise<WorkspaceMatch> {
+	const names = [id];
+	let stored = listed.get(id);
+	if (!stored) {
+		try {
+			const workspace = await service.workspaces.getWorkspace(id);
+			stored = listed.get(workspace.id) ?? listed.get(workspace.slug);
+			names.push(workspace.id, workspace.slug);
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			throw new Error(
+				`Could not look up workspace ${id}, so nothing was written. Send usage_limits and rate_limits arrays, or the id list_integration_workspaces shows. ${reason}`,
+				{ cause: error },
+			);
+		}
+	}
+	if (stored) names.push(stored.id, stored.workspace_id ?? stored.id);
+	return { stored, names: new Set(names) };
 }
 
 /**
@@ -1065,7 +1124,10 @@ export function registerIntegrationsTools(
 			},
 		},
 		async (params) => {
-			assertNoRedactedMarkers(params);
+			assertNoRedactedMarkers(
+				params,
+				"Send the real value. Leaving it out may remove the stored one.",
+			);
 			const result = await service.integrations.updateIntegrationModels(
 				params.slug,
 				{
@@ -1176,10 +1238,25 @@ export function registerIntegrationsTools(
 					)
 					.map((ws) => ws.id),
 			);
-			const stored =
+			const listed =
 				flatIds.size > 0
 					? await readStoredWorkspaces(service, params.slug, flatIds)
 					: new Map<string, IntegrationWorkspace>();
+			const matches = new Map<string, WorkspaceMatch>();
+			for (const id of flatIds) {
+				matches.set(id, await matchWorkspace(service, listed, id));
+			}
+			for (const [index, ws] of entries.entries()) {
+				const names = matches.get(ws.id)?.names;
+				const other = entries.find(
+					(entry, at) => at !== index && names?.has(entry.id),
+				);
+				if (other) {
+					throw new Error(
+						`${ws.id} and ${other.id} name the same workspace, so nothing was written. List it once.`,
+					);
+				}
+			}
 
 			const hasFlatGlobalUsage =
 				params.global_credit_limit !== undefined ||
@@ -1231,7 +1308,7 @@ export function registerIntegrationsTools(
 			const workspaces = await Promise.all(
 				entries.map(async (ws) => {
 					const where = `Workspace ${ws.id}`;
-					const current = stored.get(ws.id);
+					const current = matches.get(ws.id)?.stored;
 					const fresh = buildUsageLimits({
 						credit_limit: ws.credit_limit,
 						alert_threshold: ws.alert_threshold,
