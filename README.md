@@ -31,6 +31,8 @@ Website: [portkey.codeswhat.com](https://portkey.codeswhat.com/). Docs: [portkey
   <a href="https://github.com/sponsors/CodesWhat"><img src="https://img.shields.io/badge/Sponsor-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-codeswhat-portkey-admin-mcp-54b89d79/badge.svg)](https://www.tensorblock.co/mcp/servers/github-codeswhat-portkey-admin-mcp-54b89d79)
+
 <hr>
 
 > [!IMPORTANT]
