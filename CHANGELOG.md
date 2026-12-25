@@ -23,6 +23,9 @@ release until that reference and the release notes say so.
 - Some writes remove the credentials you sent from the log line of a failed request. That only happened when Portkey answered with an error. It now happens for network errors and unreadable responses too.
 - `get_prompt` and `get_prompt_version` now read a tool's `output_schema` or `outputSchema` the way they read `parameters`, so a property with a credential-like name keeps its schema. The `default`, `const` and `examples` of a parameter named `auth` are now masked.
 - The `secret_mappings` hint on `update_virtual_key` now says the list replaces the stored one.
+- A prompt tool's `parameters` or `input_schema` could show a value held under an `auth` key, for example inside `default` or `examples`, on a read and in a failed write's error and log line. It's masked now. A parameter named `auth` keeps its schema.
+- When Portkey answered a successful request with something that wasn't JSON, the error quoted the start of it. If that was a key you'd sent, part of it showed in the error and the log. The error now gives the request and HTTP status without any of the body.
+- `update_log_export` with nothing to change sent an empty update and reported success. It's refused now.
 
 ## [0.17.1] - 2026-12-24
 

@@ -2833,7 +2833,7 @@ describe("BaseService URL and client safety", () => {
 		enqueue(undefined, 204);
 		await assert.rejects(
 			service.request("/configs"),
-			/Unexpected end of JSON input/,
+			/returned a response that is not valid JSON \(HTTP 204\)/,
 		);
 	});
 });

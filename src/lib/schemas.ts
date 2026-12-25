@@ -14,6 +14,7 @@ function isBlank(value: unknown): boolean {
 function describeValue(value: unknown): string {
 	if (value === null) return "null";
 	if (Array.isArray(value)) return "an array";
+	if (typeof value === "object") return "an object";
 	if (typeof value !== "string") return `a ${typeof value}`;
 	return isBlank(value) ? "an empty string" : "a non-numeric string";
 }
@@ -57,6 +58,17 @@ export function flagNumberInput() {
  * An optional page or filter argument, where clients send null or a blank
  * string for one they don't want. Both mean not set. `schema` is optional.
  */
+/**
+ * `numberInput` for a required field that also takes null. `.nullable()` around
+ * the preprocess would drop the field from `required` in tools/list.
+ */
+export function nullableNumberInput<T extends z.ZodType>(schema: T) {
+	return z.preprocess(
+		(value, context) => (value === null ? null : toNumber(value, context)),
+		schema.nullable(),
+	);
+}
+
 export function optionalNumberInput<T extends z.ZodType>(schema: T) {
 	return z.preprocess(
 		(value, context) => (isBlank(value) ? undefined : toNumber(value, context)),

@@ -1110,11 +1110,15 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 			}
 			if (
 				SCHEMA_VALUE_KEYWORDS.has(key) ||
+				normalizeKey(key) === "auth" ||
 				isRedactedKey(key) ||
 				!inner ||
 				typeof inner !== "object"
 			) {
-				const masked = redactCredentialsAt({ [key]: inner }, depth);
+				const masked = maskAuthMembers(
+					redactCredentialsAt({ [key]: inner }, depth),
+					depth,
+				);
 				return [key, (masked as Record<string, unknown>)[key]];
 			}
 			return [key, redactSchema(inner, secret, depth + 1)];
@@ -1141,7 +1145,8 @@ function redactSchemaNames(
 				Array.isArray(schema) ||
 				typeof schema === "boolean" ||
 				isUnset(schema);
-			return [name, harmless ? redactCredentialsAt(schema, depth) : REDACTED];
+			if (!harmless) return [name, REDACTED];
+			return [name, maskAuthMembers(redactCredentialsAt(schema, depth), depth)];
 		}),
 	);
 }

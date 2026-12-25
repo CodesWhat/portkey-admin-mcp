@@ -551,3 +551,71 @@ describe("number schemas", () => {
 		assert.deepEqual(coercing, []);
 	});
 });
+
+describe("token prices in tools/list", () => {
+	it("are required", async () => {
+		const { server } = createMcpServer({});
+		const client = new Client({ name: "null-numbers-test", version: "1.0.0" });
+		const [clientTransport, serverTransport] =
+			InMemoryTransport.createLinkedPair();
+		try {
+			await server.connect(serverTransport);
+			await client.connect(clientTransport);
+			const { tools } = await client.listTools();
+			const tool = tools.find((t) => t.name === "update_integration_models");
+			const prices = valueAt(
+				tool?.inputSchema,
+				"properties.models.items.properties.pricing_config.anyOf.0.properties.pay_as_you_go.anyOf.0.properties",
+			) as Record<string, Json>;
+			const names = [
+				"request_token",
+				"response_token",
+				"cache_read_input_token",
+				"cache_write_input_token",
+			];
+			for (const name of names) {
+				assert.deepEqual(
+					valueAt(prices[name], "anyOf.0.required"),
+					["price"],
+					JSON.stringify(prices[name]),
+				);
+			}
+		} finally {
+			await Promise.allSettled([client.close(), server.close()]);
+		}
+	});
+});
+
+describe("update_log_export with nothing to change", () => {
+	const NOTHING: Array<[label: string, args: Json]> = [
+		["only an ID", {}],
+		["only blank filters", { cost_max: "", cost_min: null, page_size: "  " }],
+		["a blank workspace ID", { workspace_id: "" }],
+	];
+
+	for (const [label, args] of NOTHING) {
+		it(`is refused for ${label}`, async () => {
+			const result = await callTool("update_log_export", {
+				export_id: "e1",
+				...args,
+			});
+
+			assert.equal(result.isError, true, result.text);
+			assert.match(result.text, /at least one field to update/);
+			assert.deepEqual(calls, []);
+		});
+	}
+});
+
+describe("the refusal of an object", () => {
+	it("says an object", async () => {
+		const result = await callTool("create_rate_limit", {
+			...POLICY,
+			...RATE,
+			value: {},
+		});
+
+		assert.equal(result.isError, true, result.text);
+		assert.match(result.text, /received an object/);
+	});
+});

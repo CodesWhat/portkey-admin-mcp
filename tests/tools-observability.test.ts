@@ -2067,12 +2067,17 @@ describe("update_log_export guards", () => {
 			},
 			"update_log_export",
 		);
-		assert.deepEqual(parseToolResult(await callback({ export_id: "exp_1" })), {
-			message: "Successfully updated log export",
-			id: "exp_1",
-			total: 9,
-			object: "export",
-		});
+		assert.deepEqual(
+			parseToolResult(
+				await callback({ export_id: "exp_1", workspace_id: "w1" }),
+			),
+			{
+				message: "Successfully updated log export",
+				id: "exp_1",
+				total: 9,
+				object: "export",
+			},
+		);
 	});
 
 	it("omits an empty workspace id but forwards an empty field list", async () => {
@@ -2114,11 +2119,15 @@ describe("update_log_export guards", () => {
 			trace_id: undefined,
 			time_of_generation_max: undefined,
 		});
-		await callback({
-			export_id: "exp_2",
-			cost_min: undefined,
-			time_of_generation_min: undefined,
-		});
+		await assert.rejects(
+			async () =>
+				callback({
+					export_id: "exp_2",
+					cost_min: undefined,
+					time_of_generation_min: undefined,
+				}),
+			/at least one field to update/,
+		);
 		assert.deepEqual(calls, [
 			[
 				"exp_1",
@@ -2131,7 +2140,6 @@ describe("update_log_export guards", () => {
 					},
 				},
 			],
-			["exp_2", {}],
 		]);
 	});
 });

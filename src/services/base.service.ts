@@ -513,6 +513,13 @@ export class BaseService {
 						`Portkey ${method} ${loggedPath} returned a response larger than ${maxBodyBytes} bytes (${MAX_UPSTREAM_BODY_BYTES_ENV}). Narrow the request with filters or a smaller page_size, or raise the limit.`,
 					);
 				}
+				// A parse error quotes the start of the body, and a body that
+				// echoes a key would leave part of it, which no scrub matches.
+				if (error instanceof SyntaxError) {
+					throw new Error(
+						`Portkey ${method} ${loggedPath} returned a response that is not valid JSON (HTTP ${response.status})`,
+					);
+				}
 				throw error;
 			}
 		} catch (error) {

@@ -13,6 +13,7 @@ import {
 } from "../lib/limits.js";
 import {
 	CurrentPageSchema,
+	nullableNumberInput,
 	numberInput,
 	PageSizeSchema,
 } from "../lib/schemas.js";
@@ -154,9 +155,9 @@ const modelConfigurationsSchema = z.looseObject({
 
 const tokenPricingSchema = z
 	.object({
-		price: numberInput(z.number().nonnegative())
-			.nullable()
-			.describe("Static price per token in the integration pricing unit"),
+		price: nullableNumberInput(z.number().nonnegative()).describe(
+			"Static price per token in the integration pricing unit",
+		),
 	})
 	.nullable()
 	.optional();

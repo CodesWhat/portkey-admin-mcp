@@ -1401,6 +1401,110 @@ describe("definitions mask credentials under auth", () => {
 	});
 });
 
+const SCHEMA_SECRET = "s3cretKEY-998877";
+
+/** A schema holding the secret under `auth`, given the value to hold. */
+const AUTH_IN_SCHEMA: Array<[label: string, schema: (auth: string) => Json]> = [
+	["inside examples", (auth) => ({ type: "object", examples: [{ auth }] })],
+	[
+		"inside a default",
+		(auth) => ({
+			type: "object",
+			properties: {
+				conf: { type: "object", default: { auth: { value: auth } } },
+			},
+		}),
+	],
+	["as a string member", (auth) => ({ auth })],
+	["as an object member", (auth) => ({ auth: { value: auth } })],
+	[
+		"in a list given as a property",
+		(auth) => ({ type: "object", properties: { conf: [{ auth }] } }),
+	],
+];
+
+for (const key of ["parameters", "output_schema"]) {
+	describe(`${key} mask credentials under auth`, () => {
+		const tools = (schema: Json): Json[] => [
+			{ type: "function", function: { name: "f", [key]: schema } },
+		];
+
+		for (const [label, schema] of AUTH_IN_SCHEMA) {
+			it(`on a read, ${label}`, async () => {
+				storePrompt({ tools: tools(schema(SCHEMA_SECRET)) });
+				const data = await ok("get_prompt", { prompt_id: "p1" });
+
+				assert.deepEqual(
+					(data.current_version as { tools: Json[] }).tools,
+					tools(schema(MARKER)),
+				);
+			});
+
+			it(`on a failed write's error and log, ${label}`, async () => {
+				writeFailure = `rejected ${SCHEMA_SECRET} here`;
+				let text = "";
+
+				const logged = await capturingLogs(async () => {
+					const result = await callTool("update_prompt", {
+						prompt_id: "p1",
+						tools: tools(schema(SCHEMA_SECRET)),
+					});
+					assert.equal(result.isError, true, result.text);
+					text = result.text;
+				});
+
+				assert.match(text, /rejected/);
+				assert.match(logged, /HTTP request failed/);
+				assert.ok(!text.includes(SCHEMA_SECRET), text);
+				assert.ok(!logged.includes(SCHEMA_SECRET), logged);
+			});
+		}
+	});
+}
+
+// ===== A body that isn't JSON =====
+
+describe("a response that is not valid JSON", () => {
+	const CALLS: Array<[tool: string, args: Json, sent: string]> = [
+		[
+			"create_virtual_key",
+			{ name: "v", provider: "openai", key: LOGGED },
+			LOGGED,
+		],
+		["update_virtual_key", { slug: "v", key: LOGGED }, LOGGED],
+		[
+			"update_virtual_key",
+			{ slug: "v", name: "n" },
+			"test-key-prompt-and-key-fields",
+		],
+		["list_virtual_keys", {}, "test-key-prompt-and-key-fields"],
+	];
+
+	for (const [tool, args, sent] of CALLS) {
+		const which = sent === LOGGED ? "the sent key" : "the API key";
+		it(`${tool} quotes none of ${which}`, async () => {
+			globalThis.fetch = (async () =>
+				new Response(`${sent} was not accepted`, {
+					status: 200,
+				})) as typeof globalThis.fetch;
+			let text = "";
+
+			const logged = await capturingLogs(async () => {
+				const result = await callTool(tool, args);
+				assert.equal(result.isError, true, result.text);
+				text = result.text;
+			});
+
+			assert.match(text, /not valid JSON \(HTTP 200\)/);
+			assert.match(logged, /not valid JSON \(HTTP 200\)/);
+			// The parse error quotes the first few characters, so check a prefix.
+			const prefix = sent.slice(0, 6);
+			assert.ok(!text.includes(prefix), text);
+			assert.ok(!logged.includes(prefix), logged);
+		});
+	}
+});
+
 // ===== Definitions that read back and write back =====
 
 const withProperties = (properties: Json): Json => ({

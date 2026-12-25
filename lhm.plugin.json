@@ -16055,6 +16055,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16063,10 +16064,10 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
-																			}
+																			},
+																			"required": ["price"]
 																		},
 																		{
 																			"type": "null"
@@ -16080,6 +16081,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16088,10 +16090,10 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
-																			}
+																			},
+																			"required": ["price"]
 																		},
 																		{
 																			"type": "null"
@@ -16105,6 +16107,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16113,10 +16116,10 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
-																			}
+																			},
+																			"required": ["price"]
 																		},
 																		{
 																			"type": "null"
@@ -16130,6 +16133,7 @@
 																			"type": "object",
 																			"properties": {
 																				"price": {
+																					"description": "Static price per token in the integration pricing unit",
 																					"anyOf": [
 																						{
 																							"type": "number",
@@ -16138,10 +16142,10 @@
 																						{
 																							"type": "null"
 																						}
-																					],
-																					"description": "Static price per token in the integration pricing unit"
+																					]
 																				}
-																			}
+																			},
+																			"required": ["price"]
 																		},
 																		{
 																			"type": "null"

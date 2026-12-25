@@ -559,6 +559,12 @@ export function registerLoggingTools(
 				updateData.requested_data = params.requested_fields;
 			}
 
+			if (Object.keys(updateData).length === 0) {
+				throw new Error(
+					"Provide at least one field to update: workspace_id, requested_fields or a filter. A blank number filter counts as not set",
+				);
+			}
+
 			const result = await service.logging.updateLogExport(
 				params.export_id,
 				updateData,
