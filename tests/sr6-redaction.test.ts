@@ -1930,3 +1930,38 @@ describe("a credential name read as a URL scheme after a harmless name", () => {
 		}
 	});
 });
+
+describe("a URL next to an address in quoted error text", () => {
+	it("keeps its host and what follows", () => {
+		for (const [text, shown] of [
+			[
+				'provider said {"base_url":"https://u:pw@a.example","reason":"quota","contact":"ops@b.com"}',
+				`provider said {"base_url":"https://${MASK}@a.example","reason":"quota","contact":"ops@b.com"}`,
+			],
+			[
+				'["https://u:pw@a.example","ops@b.com"]',
+				`["https://${MASK}@a.example","ops@b.com"]`,
+			],
+			[
+				"['https://u:pw@a.example','ops@b.com']",
+				`['https://${MASK}@a.example','ops@b.com']`,
+			],
+			[
+				"<https://u:pw@a.example><ops@b.com>",
+				`<https://${MASK}@a.example><ops@b.com>`,
+			],
+			[
+				"https://u:pw@a.example,ops@b.com",
+				`https://${MASK}@a.example,ops@b.com`,
+			],
+			[
+				"(https://u:pw@a.example:8080),cc:ops@b.com now",
+				`(https://${MASK}@a.example:8080),cc:ops@b.com now`,
+			],
+			// A password that holds an `@` is still masked whole.
+			["https://u:p@ss,w@a.example/x", `https://${MASK}@a.example/x`],
+		] as const) {
+			assert.equal(redactErrorText(text), shown);
+		}
+	});
+});

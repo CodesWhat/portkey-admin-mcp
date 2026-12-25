@@ -2587,3 +2587,171 @@ describe("an API key ID in a log path or URL", () => {
 		);
 	});
 });
+
+describe("a header map under a log's query", () => {
+	const config = JSON.stringify({ api_key: "kkkk" });
+	const maskedConfig = JSON.stringify({ api_key: "[REDACTED]" });
+	const rows: Array<[label: string, sent: unknown, shown: unknown]> = [
+		[
+			"a list of pairs",
+			{ response_headers: [["Authorization", "Bearer kkk"]] },
+			{ response_headers: [["Authorization", "[REDACTED]"]] },
+		],
+		[
+			"session and auth headers",
+			{ request_headers: { "Mcp-Session-Id": "SESS", "X-Auth": "AAA" } },
+			{
+				request_headers: {
+					"Mcp-Session-Id": "[REDACTED]",
+					"X-Auth": "[REDACTED]",
+				},
+			},
+		],
+		[
+			"config and custom host headers",
+			{
+				request_headers: {
+					"x-portkey-config": config,
+					"x-portkey-custom-host": "u:p@a, u:p@b",
+				},
+			},
+			{
+				request_headers: {
+					"x-portkey-config": maskedConfig,
+					"x-portkey-custom-host": "[REDACTED]@a, [REDACTED]@b",
+				},
+			},
+		],
+		[
+			"a header map given as a JSON string",
+			{ request_headers: JSON.stringify({ "X-Auth": "AAA" }) },
+			{ request_headers: JSON.stringify({ "X-Auth": "[REDACTED]" }) },
+		],
+		[
+			"a header map inside a query list",
+			[{ request_headers: { "X-Auth": "AAA" } }],
+			[{ request_headers: { "X-Auth": "[REDACTED]" } }],
+		],
+	];
+
+	for (const key of ["query", "query_params", "queryParams"]) {
+		it(`is masked under ${key}`, () => {
+			for (const [label, sent, shown] of rows) {
+				assert.deepEqual(
+					redactLogHeaders({ [key]: sent }),
+					{ [key]: shown },
+					label,
+				);
+				assert.deepEqual(
+					redactLogHeaders({ [key]: JSON.stringify(sent) }),
+					{ [key]: JSON.stringify(shown) },
+					label,
+				);
+			}
+		});
+	}
+
+	it("leaves a JSON string with nothing to mask as it was", () => {
+		const query = '{ "request_headers": { "Content-Type": "a/b" } }';
+		assert.deepEqual(redactLogHeaders({ query }), { query });
+	});
+});
+
+describe("free text under a log's query", () => {
+	it("comes back unchanged", () => {
+		for (const query of [
+			"how do I set key=value; code=5 in nginx?",
+			"SELECT * FROM t WHERE key='a' AND code=5",
+			'{ user(filter: {"a": 1}) { name } }',
+			'[INFO] "status": failed',
+			"code: 5",
+			"[warn]code=5",
+		]) {
+			assert.deepEqual(redactLogHeaders({ query }), { query });
+		}
+	});
+
+	it("is read as parameters when it is one run of name=value", () => {
+		for (const [query, shown] of [
+			["?api_key=kkkk", "?api_key=[REDACTED]"],
+			["page=2&api_key=kkkk", "page=2&api_key=[REDACTED]"],
+			["/v1/x?api_key=kkkk", "/v1/x?api_key=[REDACTED]"],
+		]) {
+			assert.deepEqual(redactLogHeaders({ query }), { query: shown });
+		}
+	});
+
+	it("is withheld when it opens like cut-off JSON data", () => {
+		for (const query of [
+			'[["api_key","kkkkSECRET',
+			'[{"api_key": "kkkk',
+			'["kkkk',
+			'{ "api_key": "kk==',
+			'[ {"password": "kkkk',
+		]) {
+			assert.deepEqual(redactLogHeaders({ query }), { query: "[REDACTED]" });
+		}
+	});
+
+	it("keeps the strict reading under query_params and queryParams", () => {
+		for (const key of ["query_params", "queryParams"]) {
+			assert.deepEqual(redactLogHeaders({ [key]: "[INFO] failed" }), {
+				[key]: "[REDACTED]",
+			});
+		}
+	});
+});
+
+describe("an API key ID in a config's custom_host", () => {
+	it("is still masked, as a config read did before", () => {
+		assert.deepEqual(
+			redactCredentials({ custom_host: "https://h?api_key_id=5" }),
+			{ custom_host: "https://h?api_key_id=[REDACTED]" },
+		);
+	});
+});
+
+describe("hosts joined by a comma in a log or audit record", () => {
+	const sent = "u:pw@a, u2:pw2@b";
+	const shown = "[REDACTED]@a, [REDACTED]@b";
+
+	for (const key of ["hosts", "custom_hosts", "host", "custom_host"]) {
+		it(`all lose their user and password under ${key}`, () => {
+			const record = { [key]: sent };
+			const out = { [key]: shown };
+			assert.deepEqual(redactLogHeaders(record), out);
+			assert.deepEqual(redactAuditQueryParams(record), out);
+			assert.equal(
+				redactAuditRequestBody(JSON.stringify(record), "/v1/configs", ""),
+				JSON.stringify(out),
+			);
+		});
+	}
+});
+
+describe("other spellings of a query list entry", () => {
+	it("is masked by both reads", () => {
+		const listed = [
+			{ Name: "api_key", Value: "kkkk-1" },
+			{ KEY: "password", VALUE: "kkkk-2" },
+			["api_key", "kkkk-3", "kkkk-4"],
+			{ name: "page", key: "api_key", value: "kkkk-5" },
+			{ name: "api_key", key: "page", value: "kkkk-6" },
+			["page", "2", "3"],
+			{ Name: "page", Value: "2" },
+		];
+		const masked = [
+			{ Name: "api_key", Value: "[REDACTED]" },
+			{ KEY: "password", VALUE: "[REDACTED]" },
+			["api_key", "[REDACTED]", "[REDACTED]"],
+			{ name: "page", key: "[REDACTED]", value: "[REDACTED]" },
+			{ name: "api_key", key: "[REDACTED]", value: "[REDACTED]" },
+			["page", "2", "3"],
+			{ Name: "page", Value: "2" },
+		];
+		assert.deepEqual(redactAuditQueryParams(listed), masked);
+		assert.deepEqual(redactLogHeaders({ query_params: listed }), {
+			query_params: masked,
+		});
+	});
+});

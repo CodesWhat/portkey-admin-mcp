@@ -44,9 +44,14 @@ const BEARER_VALUE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 // quadratic in the length of a run such as `a.a.a.`.
 const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi;
 // The userinfo after any `://`, whatever comes before it, up to the last `@` of
-// the authority. Only for the second pass: see `userinfoSpans`. An authority
-// ends at `/`, so no two matches scan the same characters.
-const ANY_USERINFO = /:\/\/([^\s/?#]+)@/g;
+// the authority. Only for the second pass: see `userinfoSpans`. A quote or angle
+// bracket ends it, so an address later in quoted text isn't taken for its host.
+// An authority ends at `/`, so no two matches scan the same characters.
+const ANY_USERINFO = /:\/\/([^\s/?#"'<>]+)@/g;
+// Userinfo already masked, then a real host and a separator. In
+// `https://u:p@a.example,ops@b.com` the last `@` belongs to an address.
+const MASKED_THEN_HOST =
+	/^\[REDACTED\]@(?:[a-z\d-]+\.)+[a-z]{2,24}(?::\d{1,5})?[,;)\]]/i;
 // The rest of a bare value after a marker's `]`.
 const BARE_HERE = new RegExp(`[^${DELIMITER}]+`, "y");
 
@@ -133,7 +138,8 @@ function userinfoSpans(text: string): Span[] {
 	for (const match of text.matchAll(ANY_USERINFO)) {
 		const userinfo = match[1] ?? "";
 		const start = match.index + "://".length;
-		if (userinfo !== REDACTED) spans.push([start, start + userinfo.length]);
+		if (userinfo === REDACTED || MASKED_THEN_HOST.test(userinfo)) continue;
+		spans.push([start, start + userinfo.length]);
 	}
 	return spans;
 }
