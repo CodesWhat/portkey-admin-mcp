@@ -13,6 +13,7 @@ import {
 } from "../src/lib/credential-redaction.js";
 import { FetchError } from "../src/lib/fetch.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
+import { scrubSentCredentials } from "../src/lib/sent-credentials.js";
 import { ConfigsService } from "../src/services/configs.service.js";
 import { registerConfigsTools } from "../src/tools/configs.tools.js";
 import { registerToolCallbacks } from "./helpers/tool-registry.js";
@@ -26,6 +27,8 @@ let originalFetch: typeof globalThis.fetch;
 let calls: Call[];
 let storedConfig: Json;
 let writeFailure: string | undefined;
+let writeStatus: number;
+let storedRecord: Json | undefined;
 
 beforeEach(() => {
 	process.env.PORTKEY_API_KEY = "test-key-config-targets";
@@ -34,6 +37,8 @@ beforeEach(() => {
 	calls = [];
 	storedConfig = {};
 	writeFailure = undefined;
+	writeStatus = 400;
+	storedRecord = undefined;
 	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		const body =
@@ -42,6 +47,7 @@ beforeEach(() => {
 				: (JSON.parse(String(init.body)) as Json);
 		calls.push({ method, body });
 		if (method === "GET") {
+			if (storedRecord) return Response.json(storedRecord);
 			return Response.json({
 				id: "cfg-1",
 				slug: "production",
@@ -53,7 +59,7 @@ beforeEach(() => {
 		if (writeFailure !== undefined) {
 			return Response.json(
 				{ error: { message: writeFailure } },
-				{ status: 400 },
+				{ status: writeStatus },
 			);
 		}
 		return Response.json({ id: "cfg-1", version_id: "v-2", success: true });
@@ -68,7 +74,11 @@ afterEach(() => {
 async function callTool(
 	name: string,
 	args: Json,
-	domain: "configs" | "integrations" = "configs",
+	domain:
+		| "configs"
+		| "integrations"
+		| "guardrails"
+		| "mcp-integrations" = "configs",
 ): Promise<{ isError: boolean; text: string; data: Json }> {
 	const { server } = createMcpServer({ toolDomains: [domain] });
 	const client = new Client({ name: "config-targets-test", version: "1.0.0" });
@@ -747,5 +757,259 @@ describe("empty and null credential values", () => {
 				after: null,
 			},
 		]);
+	});
+});
+
+describe("a secret the pattern scrubber cuts or renames still goes", () => {
+	// Each echo passes through the real error scrubber in fetch.ts first.
+	const cases: ReadonlyArray<readonly [string, Json, string, string[]]> = [
+		[
+			"a key echoed without its auth scheme",
+			{ custom_headers: { Authorization: "Bearer sk-live-abcdef123456" } },
+			"Invalid credential sk-live-abcdef123456",
+			["sk-live-abcdef123456"],
+		],
+		[
+			"a short key echoed without its auth scheme",
+			{ custom_headers: { Authorization: "apikey k9x7" } },
+			"bad key k9x7",
+			["k9x7"],
+		],
+		[
+			"a cookie cut at its semicolon",
+			{ custom_headers: { Cookie: "sid=abcdefgh1234; csrf=tail-secret-9" } },
+			"Cookie: sid=abcdefgh1234; csrf=tail-secret-9",
+			["abcdefgh1234", "tail-secret-9"],
+		],
+		[
+			"a key cut at a semicolon",
+			{ api_key: "abc123;def456tail" },
+			"api_key=abc123;def456tail",
+			["def456tail"],
+		],
+		[
+			"a key cut by the Bearer pattern",
+			{ api_key: "abcdefgh:tail-secret-10" },
+			"sent Bearer abcdefgh:tail-secret-10",
+			["tail-secret-10"],
+		],
+		[
+			"a cookie the scrubber masks in two places",
+			{
+				custom_headers: {
+					Cookie: "sid=abcdefgh1234; csrf=tail-secret-9; token=q1",
+				},
+			},
+			"Cookie: sid=abcdefgh1234; csrf=tail-secret-9; token=q1",
+			["tail-secret-9"],
+		],
+		[
+			"numbers under a credential key and a header map",
+			{ password: 98765432, custom_headers: { pin: 87654321 } },
+			"rejected 98765432 and 87654321",
+			["98765432", "87654321"],
+		],
+	];
+	for (const [tool, base] of WRITES) {
+		for (const [label, fields, echo, secrets] of cases) {
+			it(`${tool} removes ${label}`, async () => {
+				writeFailure = echo;
+				writeStatus = 422;
+				const result = await callTool(tool, {
+					...base,
+					targets: [{ provider: "openai", ...fields }],
+				});
+
+				assert.equal(result.isError, true);
+				assert.equal(writes().length, 1);
+				for (const secret of secrets) {
+					assert.ok(!result.text.includes(secret), result.text);
+				}
+			});
+		}
+	}
+
+	it("withholds the text for a value with too many cut points", () => {
+		const started = performance.now();
+		const text = scrubSentCredentials("bad request", {
+			api_key: "abcdefgh;".repeat(20_000),
+		});
+
+		assert.match(text, /withheld/);
+		assert.ok(performance.now() - started < 1000);
+	});
+
+	it("still scrubs a service account JSON sent as one string", () => {
+		const account = JSON.stringify(
+			{
+				type: "service_account",
+				project_id: "demo-project",
+				private_key: `-----BEGIN PRIVATE KEY-----\n${`${"A".repeat(64)}\n`.repeat(26)}-----END PRIVATE KEY-----\n`,
+				client_email: "svc@demo-project.iam.example",
+			},
+			null,
+			2,
+		);
+		assert.equal(
+			scrubSentCredentials("bad project", {
+				vertex_service_account_json: { private_key: account },
+			}),
+			"bad project",
+		);
+	});
+});
+
+describe("userinfo and semicolons in URLs are masked", () => {
+	const URLS = {
+		proxy: "https://u:s3cr3t-p@h.example",
+		file_urls: ["https://u:s3cr3t-f@h.example/f?sig=s3cr3t-q"],
+	};
+	const MASKED = {
+		proxy: "https://[REDACTED]@h.example",
+		file_urls: ["https://[REDACTED]@h.example/f?sig=[REDACTED]"],
+	};
+
+	it("masks userinfo wherever the string sits", async () => {
+		assert.deepEqual(redactCredentials(URLS), MASKED);
+		storedConfig = { targets: [{ provider: "openai", ...URLS }] };
+		const read = await callTool("get_config", { slug: "production" });
+		assert.ok(!read.text.includes("s3cr3t"), read.text);
+		assert.throws(() => assertNoRedactedMarkers(MASKED), /Refusing/);
+	});
+
+	it("masks them in a dry run diff", async () => {
+		storedConfig = { targets: [{ provider: "openai", ...URLS }] };
+		const result = await callTool("update_config", {
+			slug: "production",
+			targets: [
+				{
+					provider: "openai",
+					proxy: "https://u:s3cr3t-new@h.example",
+					file_urls: ["https://u:s3cr3t-new@h.example/g"],
+				},
+			],
+			dry_run: true,
+		});
+		assert.ok(!result.text.includes("s3cr3t"), result.text);
+	});
+
+	const cases: ReadonlyArray<readonly [string, string, string]> = [
+		[
+			"custom_host",
+			"https://h.example/v1?a=1;key=s3cr3t-a",
+			"https://h.example/v1?a=1;key=[REDACTED]",
+		],
+		[
+			"custom_host",
+			"h.example/v1;api_key=s3cr3t-b",
+			"h.example/v1;api_key=[REDACTED]",
+		],
+		[
+			"custom_host",
+			"https://h.example/?key=s3cr3t;tail-c",
+			"https://h.example/?key=[REDACTED]",
+		],
+		[
+			"url",
+			"https://h.example/?key=s3cr3t;tail;x=1&y=2",
+			"https://h.example/?key=[REDACTED];x=1&y=2",
+		],
+		[
+			"note",
+			"see https://h.example/?a=1;sig=s3cr3t;tail-d now",
+			"see https://h.example/?a=1;sig=[REDACTED] now",
+		],
+	];
+
+	it("treats ; as a query separator without leaving a tail", () => {
+		for (const [field, stored, shown] of cases) {
+			const masked = redactCredentials({ [field]: stored });
+			assert.deepEqual(masked, { [field]: shown }, stored);
+			assert.deepEqual(redactCredentials(masked), masked, "idempotent");
+			assert.throws(() => assertNoRedactedMarkers(masked), /Refusing/, shown);
+		}
+	});
+
+	it("masks a long run of semicolons in linear time", () => {
+		const started = performance.now();
+		redactCredentials({ url: `https://h/?key=${";a".repeat(500_000)}` });
+		redactCredentials({ url: `https://h/?${";".repeat(1_000_000)}` });
+		assert.ok(performance.now() - started < 1000);
+	});
+
+	it("refuses a masked parameter whose name holds a space", () => {
+		const masked = redactCredentials({
+			custom_host: "https://h.example?my key=s3cr3t",
+		});
+		assert.deepEqual(masked, {
+			custom_host: "https://h.example?my key=[REDACTED]",
+		});
+		for (const payload of [
+			masked,
+			{ url: "h.example/v1?x=1&my key=%5BREDACTED%5D" },
+		]) {
+			assert.throws(() => assertNoRedactedMarkers(payload), /Refusing/);
+		}
+	});
+
+	it("still accepts prose that only looks like a parameter", () => {
+		assertNoRedactedMarkers({
+			note: "why? answer=[REDACTED]",
+			description: "R&D budget=[REDACTED]",
+			text: "# Config key=[REDACTED]",
+		});
+	});
+});
+
+describe("update_guardrail says what a partial checks or actions removes", () => {
+	it("on a write and on a dry run", async () => {
+		for (const extra of [{}, { dry_run: true }]) {
+			const result = await callTool(
+				"update_guardrail",
+				{
+					guardrail_id: "g-1",
+					checks: [
+						{ id: "default.jwt", parameters: { api_key: "[REDACTED]" } },
+					],
+					...extra,
+				},
+				"guardrails",
+			);
+			assert.equal(result.isError, true);
+			assert.match(
+				result.text,
+				/omitting a field inside them removes it: send the real value or leave checks and actions out/,
+			);
+			assert.ok(!result.text.includes("to keep the stored one"), result.text);
+		}
+		assert.equal(calls.length, 0);
+	});
+});
+
+describe("MCP integration URLs mask query credentials", () => {
+	it("on read, and the masked URL is refused on write", async () => {
+		storedRecord = {
+			id: "mcp-1",
+			slug: "mcp",
+			url: "https://u:s3cr3t-a@h.example/mcp?api-key=s3cr3t-b&v=1",
+		};
+		const read = await callTool(
+			"get_mcp_integration",
+			{ id: "mcp-1" },
+			"mcp-integrations",
+		);
+		assert.ok(!read.text.includes("s3cr3t"), read.text);
+		assert.equal(
+			read.data.url,
+			"https://[REDACTED]@h.example/mcp?api-key=[REDACTED]&v=1",
+		);
+
+		const write = await callTool(
+			"update_mcp_integration",
+			{ id: "mcp-1", url: "https://h.example/mcp?api-key=[REDACTED]" },
+			"mcp-integrations",
+		);
+		assert.match(write.text, /Refusing/);
+		assert.equal(writes().length, 0);
 	});
 });

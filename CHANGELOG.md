@@ -17,13 +17,13 @@ release until that reference and the release notes say so.
 - `get_config` showed only some settings, so a read, edit and write back could lose the rest without any sign. It now returns the whole config, with credentials and URL passwords masked as `[REDACTED]`. Supply those values again when you send targets back.
 - A target no longer needs `provider` or `virtual_key`. Only an empty target, or one whose values are all null, is refused, and Portkey validates the rest.
 - Null values and string status codes stored on a target can be sent back as `get_config` shows them.
-- The refusal to write `[REDACTED]` back now says that leaving a field out inside `targets` removes it.
+- The refusal to write `[REDACTED]` back now says that leaving a field out inside `targets`, or inside a guardrail's `checks` or `actions`, removes it.
 - When a write fails, the credentials that were sent are removed from the error text, including header values and credentials inside URLs.
 
 ### Changed
 
-- Masked output shows a null or empty credential as it is stored, not as `[REDACTED]`. This applies to every tool that masks credentials.
-- Masking now also covers `extra_headers` and the values of credential query parameters in URLs, such as `api-key`, `sig`, `code`, `token` and `key`. A URL masked this way is refused if you send it back unchanged.
+- Masked output shows a null or empty credential as it is stored, not as `[REDACTED]`. This applies to every tool that masks credentials. Inside header maps such as `custom_headers`, every value still reads as `[REDACTED]`, null and empty ones included.
+- Masking now also covers `extra_headers`, the `user:password@` part of any URL, and the values of credential query parameters such as `api-key`, `sig`, `code`, `token` and `key`, whether `&` or `;` separates them. This covers configs, integration configurations, guardrails, secret references, API key `model_config`, audit log request bodies, and the URL fields of MCP integrations and MCP servers. A URL masked this way is refused if you send it back unchanged.
 
 ## [0.17.0] - 2026-12-24
 

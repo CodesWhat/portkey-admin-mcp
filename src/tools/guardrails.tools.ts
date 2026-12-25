@@ -531,7 +531,10 @@ export function registerGuardrailsTools(
 			const updateData = buildUpdateGuardrailBody(fields);
 			// get_guardrail masks credentials, so a payload that still carries the
 			// marker would overwrite the stored value. Dry runs reject it too.
-			assertNoRedactedMarkers(updateData);
+			assertNoRedactedMarkers(
+				updateData,
+				"checks and actions are each sent whole, so omitting a field inside them removes it: send the real value or leave checks and actions out.",
+			);
 
 			if (dry_run) {
 				const guardrail = await service.guardrails.getGuardrail(

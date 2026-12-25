@@ -16,7 +16,8 @@ import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 // or under a header map (custom_headers, extra_headers, headers). The secret
 // shapes are a bare string, an array, name/value pairs, nested objects, a JSON
 // string and a string with a prefix. A credential key can also hold null or "",
-// and URLs carry secrets as the values of credential query parameters.
+// and URLs carry secrets as userinfo and as the values of credential query
+// parameters, separated by `&` or `;`, sometimes with a bare `;` inside one.
 //
 // Invariants:
 //   - No planted secret survives JSON.stringify of redactCredentials output,
@@ -28,8 +29,8 @@ import { assertNoSecretWindow, withoutSecrets } from "./lib/secret-windows.js";
 //     survive either.
 //   - Null and "" directly under a credential key stay as they are. Every leaf
 //     under a header map is masked, null and "" included.
-//   - A URL with credential query parameters comes back with those values
-//     masked and every other character as it was.
+//   - A URL with userinfo or credential query parameters comes back with those
+//     masked and every other character as it was, whatever key it sits under.
 //   - Redaction is idempotent, leaves its input alone and keeps the shape.
 //   - diffRedacted reports the same changes (path and op) as diffJson; only
 //     the values are masked.
@@ -298,31 +299,52 @@ class Planter {
 		return `${scheme}:${slashes}${user}:${pass}@example.com/x`;
 	}
 
-	// An entry holding a URL whose credential query values have to be masked: a
-	// URL field, a URL field with no scheme, or a URL inside free text.
+	// An entry holding a URL whose userinfo and credential query values have to
+	// be masked: a URL field, a URL field with no scheme, a URL inside free
+	// text, or one under a key that doesn't name a URL.
 	private queryEntry(): [string, Json] {
-		const params: string[] = [];
-		const shown: string[] = [];
+		let query = "";
+		let shown = "";
 		const count = this.input.consumeIntegralInRange(1, 3);
 		for (let i = 0; i < count; i++) {
+			let param: string;
+			let masked: string;
 			if (i === 0 || this.input.consumeBoolean()) {
 				const name = this.pick(QUERY_NAMES);
-				params.push(`${name}=${this.secret()}`);
-				shown.push(`${name}=${REDACTED}`);
+				// A `;` with no `name=` after it is part of the value.
+				const rest = this.input.consumeBoolean() ? `;${this.secret()}` : "";
+				param = `${name}=${this.secret()}${rest}`;
+				masked = `${name}=${REDACTED}`;
 			} else {
-				const plain = this.pick(PLAIN_PARAMS);
-				params.push(plain);
-				shown.push(plain);
+				param = this.pick(PLAIN_PARAMS);
+				masked = param;
 			}
+			// A `;` only separates when `name=` follows it.
+			const separator =
+				i === 0
+					? ""
+					: param.includes("=") && this.input.consumeBoolean()
+						? ";"
+						: "&";
+			query += `${separator}${param}`;
+			shown += `${separator}${masked}`;
 		}
 		const fragment = this.input.consumeBoolean() ? "#top" : "";
 		let key: string;
 		let base = this.pick(QUERY_BASES);
 		let lead = "";
 		let tail = "";
-		switch (this.input.consumeIntegralInRange(0, 2)) {
+		let listed = false;
+		switch (this.input.consumeIntegralInRange(0, 4)) {
 			case 0:
 				key = this.pick(URL_KEYS);
+				break;
+			case 3:
+				key = "proxy";
+				break;
+			case 4:
+				key = "file_urls";
+				listed = true;
 				break;
 			case 1:
 				key = "custom_host";
@@ -334,12 +356,19 @@ class Planter {
 				tail = " now";
 				break;
 		}
-		const url = `${lead}${base}?${params.join("&")}${fragment}${tail}`;
-		this.queryExpected.set(
-			url,
-			`${lead}${base}?${shown.join("&")}${fragment}${tail}`,
-		);
-		return [key, url];
+		let masked = base;
+		if (this.input.consumeBoolean()) {
+			const id = this.userinfo.length;
+			const user = `UINFO-U${id}-${this.randomRun()}-E`;
+			const pass = `UINFO-P${id}-${this.randomRun()}-E`;
+			this.userinfo.push(user, pass);
+			const at = base.includes("://") ? base.indexOf("://") + 3 : 0;
+			masked = `${base.slice(0, at)}${REDACTED}@${base.slice(at)}`;
+			base = `${base.slice(0, at)}${user}:${pass}@${base.slice(at)}`;
+		}
+		const url = `${lead}${base}?${query}${fragment}${tail}`;
+		this.queryExpected.set(url, `${lead}${masked}?${shown}${fragment}${tail}`);
+		return [key, listed ? [url] : url];
 	}
 
 	private benign(): Json {

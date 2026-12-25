@@ -204,20 +204,29 @@ const MARKER_BEFORE_AT = /(?:\[REDACTED\]|%5[Bb]REDACTED%5[Dd])@/;
 const WHITESPACE_FREE_RUN = /\S+/g;
 // A masked query value, which a URL with no scheme can carry too.
 const MARKER_AS_QUERY_VALUE =
-	/[?&#][^?&#=\s]*=(?:\[REDACTED\]|%5[Bb]REDACTED%5[Dd])/;
+	/[?&#;][^?&#;=\s]*=(?:\[REDACTED\]|%5[Bb]REDACTED%5[Dd])/;
+// A URL field is one URL from end to end, so a name in it can hold a space.
+const MARKER_AS_URL_FIELD_VALUE =
+	/[?&#;][^?&#;=]*=(?:\[REDACTED\]|%5[Bb]REDACTED%5[Dd])/;
 
 /**
  * True when a string carries the mask a read put there: the whole value is the
  * marker, the marker sits before an `@` (masked URL userinfo), it is the value
  * of a query parameter, or it sits in the same whitespace-free run as `://` (a
  * URL whose path held a key). All but the first also match the percent-encoded
- * marker.
+ * marker. `key` is the member the string sits under.
  */
-function carriesRedactionMarker(value: string): boolean {
+function carriesRedactionMarker(value: string, key: string): boolean {
 	// Every spelling of the marker holds this word, so other strings cost one scan.
 	if (!value.includes("REDACTED")) return false;
 	if (value === REDACTED || MARKER_BEFORE_AT.test(value)) return true;
 	if (MARKER_AS_QUERY_VALUE.test(value)) return true;
+	if (
+		holdsWholeUrl(normalizeKey(key)) &&
+		MARKER_AS_URL_FIELD_VALUE.test(value)
+	) {
+		return true;
+	}
 	if (!value.includes("://")) return false;
 	for (const [run] of value.matchAll(WHITESPACE_FREE_RUN)) {
 		if (run.includes("://") && MARKER_IN_TEXT.test(run)) return true;
@@ -237,8 +246,9 @@ function collectRedactedMarkers(
 	path: string,
 	found: (path: string) => void,
 	depth = 0,
+	key = "",
 ): void {
-	if (typeof value === "string" && carriesRedactionMarker(value)) {
+	if (typeof value === "string" && carriesRedactionMarker(value, key)) {
 		found(path);
 		return;
 	}
@@ -265,7 +275,7 @@ function collectRedactedMarkers(
 					? key
 					: `${path}.${key}`
 				: `${path}[${JSON.stringify(key)}]`;
-			collectRedactedMarkers(inner, next, found, depth + 1);
+			collectRedactedMarkers(inner, next, found, depth + 1, key);
 		}
 	}
 }
@@ -448,11 +458,15 @@ function maskUrlUserinfo(
 	return copied === 0 ? value : out + value.slice(copied);
 }
 
-// `name=value` after `?`, `&` or `#`. Neither a name nor a value runs past the
-// next delimiter, so the scan is linear. In free text a space or quote also
-// ends the URL; a URL field is one URL from end to end.
-const EMBEDDED_QUERY_PARAM = /([?&#])([^?&#=\s"'<>]*)=([^&#\s"'<>]*)/g;
-const URL_FIELD_QUERY_PARAM = /([?&#])([^?&#=]*)=([^&#]*)/g;
+// `name=value` after `?`, `&`, `#` or `;`. A value runs to the next `&` or `#`,
+// and stops at a `;` only when `name=` follows, so a `;` inside a secret leaves
+// no tail showing. Each look ahead ends at the next delimiter, so the scan is
+// linear. In free text a space or quote also ends the URL; a URL field is one
+// URL from end to end.
+const EMBEDDED_QUERY_PARAM =
+	/([?&#;])([^?&#;=\s"'<>]*)=([^&#;\s"'<>]*(?:;(?![^?&#;=\s"'<>]+=)[^&#;\s"'<>]*)*)/g;
+const URL_FIELD_QUERY_PARAM =
+	/([?&#;])([^?&#;=]*)=([^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*)/g;
 
 /** Percent-decoded text, or the text as it was when it isn't valid encoding. */
 export function decodePercent(text: string): string {
@@ -507,8 +521,7 @@ export function urlSecrets(value: string, key: string): string[] {
 		const userinfo = CUSTOM_HOST_USERINFO.exec(masked)?.[2];
 		if (userinfo !== undefined && userinfo !== REDACTED) addUserinfo(userinfo);
 	}
-	const isUrlField =
-		isCustomHostNormalized(normalized) || isUrlFieldNormalized(normalized);
+	const isUrlField = holdsWholeUrl(normalized);
 	if (isUrlField || value.includes("://")) {
 		const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
 		for (const [, , name = "", secret = ""] of value.matchAll(param)) {
@@ -520,11 +533,13 @@ export function urlSecrets(value: string, key: string): string[] {
 
 /**
  * A URL field of a record the server hands back (an integration's `url`, say),
- * with the `user:pass@` of any URL in it masked. Anything that isn't a string
- * comes back as it was.
+ * with the `user:pass@` of any URL in it and the value of each credential query
+ * parameter masked. Anything that isn't a string comes back as it was.
  */
 export function redactUrlUserinfo<T>(value: T): T {
-	return (typeof value === "string" ? maskUrlUserinfo(value) : value) as T;
+	if (typeof value !== "string") return value;
+	const masked = maskUrlUserinfo(value);
+	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM) as T;
 }
 
 function maskCustomHostUserinfo(value: string): string {
@@ -554,6 +569,11 @@ function isCustomHostNormalized(normalized: string): boolean {
  */
 function isUrlFieldKey(key: string): boolean {
 	return isUrlFieldNormalized(normalizeKey(key));
+}
+
+/** A key whose string is read as one URL from end to end. */
+function holdsWholeUrl(normalized: string): boolean {
+	return isCustomHostNormalized(normalized) || isUrlFieldNormalized(normalized);
 }
 
 function isUrlFieldNormalized(normalized: string): boolean {
@@ -1040,9 +1060,9 @@ function redactAuditHeadersAt(raw: unknown, depth: number): unknown {
  * Recursively masks credential-named values in objects and arrays; null and an
  * empty string stay as they are. Values under a header map (`custom_headers`,
  * `extra_headers` or `headers`) are always masked, whatever their shape, since
- * they commonly carry auth headers. The `user:pass@` part of a `custom_host`
- * URL is masked, as is the value of a credential query parameter in any URL,
- * and an object or array nested `MAX_REDACTION_DEPTH` levels deep is replaced
+ * they commonly carry auth headers. The `user:pass@` part of any URL is masked,
+ * as is the value of a credential query parameter, and an object or array
+ * nested `MAX_REDACTION_DEPTH` levels deep is replaced
  * by `[REDACTED]` whole.
  */
 export function redactCredentials(value: unknown): unknown {
@@ -1052,7 +1072,7 @@ export function redactCredentials(value: unknown): unknown {
 function redactCredentialsAt(value: unknown, depth: number): unknown {
 	if (typeof value === "string") {
 		return value.includes("://")
-			? maskQueryCredentials(value, EMBEDDED_QUERY_PARAM)
+			? maskQueryCredentials(maskUrlUserinfo(value), EMBEDDED_QUERY_PARAM)
 			: value;
 	}
 	if (Array.isArray(value)) {
