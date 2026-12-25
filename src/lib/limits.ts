@@ -237,8 +237,8 @@ export function assertOneRateLimitForm(
 
 /**
  * The stored rate limits with the one entry a flat request limit names (type
- * requests, same unit) set to the new value, or added. Token limits and other
- * windows stay as stored.
+ * requests, same unit) set to the new value, or added. Its other fields, token
+ * limits and other windows stay as stored.
  */
 export function mergeRequestRateLimit<
 	T extends { type?: string; unit?: string; value?: number },
@@ -250,6 +250,8 @@ export function mergeRequestRateLimit<
 	const matches = (limit: T) =>
 		limit.type === supplied.type && limit.unit === supplied.unit;
 	return stored.some(matches)
-		? stored.map((limit) => (matches(limit) ? supplied : limit))
+		? stored.map((limit) =>
+				matches(limit) ? { ...limit, ...supplied } : limit,
+			)
 		: [...stored, supplied];
 }

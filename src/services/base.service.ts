@@ -610,9 +610,10 @@ export class BaseService {
 		path: string,
 		body?: unknown,
 		params?: object,
+		sentSecrets?: unknown,
 	): Promise<T> {
 		return this.rejectNoContent(
-			await this.executeRequest<T>("PUT", path, { body, params }),
+			await this.executeRequest<T>("PUT", path, { body, params, sentSecrets }),
 		);
 	}
 

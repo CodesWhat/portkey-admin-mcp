@@ -10,9 +10,14 @@ import { isInvalidPathSegment } from "./path-segment.js";
 // list (cache_control, a vendor extension) goes through as given.
 export const PromptFunctionSchema = z.looseObject({
 	name: z.string().describe("Function name"),
-	description: z.string().optional().describe("Function description"),
+	description: z
+		.string()
+		.nullable()
+		.optional()
+		.describe("Function description"),
 	parameters: z
 		.record(z.string(), z.unknown())
+		.nullable()
 		.optional()
 		.describe("Function parameters schema"),
 	strict: z
@@ -26,59 +31,80 @@ export const PromptToolSchema = z
 	.looseObject({
 		type: z.string().describe("Tool type, usually 'function'"),
 		function: PromptFunctionSchema.optional().describe(
-			"Required when type is 'function'",
+			"Required when type is 'function', unless name is set",
 		),
 	})
-	.refine((tool) => tool.type !== "function" || tool.function !== undefined, {
-		path: ["function"],
-		message: "function is required when type is 'function'",
-	});
+	// Some stored tools are flat: { type: "function", name, parameters }.
+	.refine(
+		(tool) =>
+			tool.type !== "function" ||
+			tool.function !== undefined ||
+			typeof tool.name === "string",
+		{
+			path: ["function"],
+			message: "function is required when type is 'function'",
+		},
+	);
 
-// Loose: any other model parameter is sent as given.
+// Loose: any other model parameter is sent as given. Each field is nullable so
+// a null goes through, where coercion would turn it into 0.
 export const HyperparametersSchema = z.looseObject({
 	max_tokens: z.coerce
 		.number()
 		.positive()
+		.nullable()
 		.optional()
 		.describe("Maximum tokens to generate"),
 	temperature: z.coerce
 		.number()
 		.min(0)
 		.max(2)
+		.nullable()
 		.optional()
 		.describe("Sampling temperature (0-2)"),
 	top_p: z.coerce
 		.number()
 		.min(0)
 		.max(1)
+		.nullable()
 		.optional()
 		.describe("Top-p sampling (0-1)"),
-	top_k: z.coerce.number().positive().optional().describe("Top-k sampling"),
+	top_k: z.coerce
+		.number()
+		.positive()
+		.nullable()
+		.optional()
+		.describe("Top-k sampling"),
 	presence_penalty: z.coerce
 		.number()
 		.min(-2)
 		.max(2)
+		.nullable()
 		.optional()
 		.describe("Presence penalty (-2 to 2)"),
 	frequency_penalty: z.coerce
 		.number()
 		.min(-2)
 		.max(2)
+		.nullable()
 		.optional()
 		.describe("Frequency penalty (-2 to 2)"),
 	stop: z
 		.union([z.string(), z.array(z.string())])
+		.nullable()
 		.optional()
 		.describe("Stop sequences"),
 	max_completion_tokens: z.coerce
 		.number()
 		.int()
 		.positive()
+		.nullable()
 		.optional()
 		.describe("Maximum completion tokens"),
-	seed: z.coerce.number().int().optional().describe("Sampling seed"),
+	seed: z.coerce.number().int().nullable().optional().describe("Sampling seed"),
 	response_format: z
 		.record(z.string(), z.unknown())
+		.nullable()
 		.optional()
 		.describe("Output format, such as JSON schema"),
 });

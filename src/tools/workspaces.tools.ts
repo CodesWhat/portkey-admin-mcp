@@ -627,7 +627,7 @@ export function registerWorkspacesTools(
 					: {}),
 			};
 			const workspace = await scrubWriteErrors(body, () =>
-				service.workspaces.createWorkspace(body),
+				service.workspaces.createWorkspace(body, body),
 			);
 			return jsonResult({
 				message: `Successfully created workspace "${params.name}"`,
@@ -683,8 +683,9 @@ export function registerWorkspacesTools(
 				...rest,
 				...(merged ? { defaults: merged } : {}),
 			};
-			const result = await scrubWriteErrors(withoutConfigSlug(body), () =>
-				service.workspaces.updateWorkspace(workspace_id, body),
+			const secrets = withoutConfigSlug(body);
+			const result = await scrubWriteErrors(secrets, () =>
+				service.workspaces.updateWorkspace(workspace_id, body, secrets),
 			);
 			return jsonResult({
 				message: "Successfully updated workspace",

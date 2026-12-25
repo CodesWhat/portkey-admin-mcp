@@ -80,7 +80,7 @@ async function withClient<T>(
 	toolMode?: "discover",
 ): Promise<T> {
 	const { server } = createMcpServer({
-		toolDomains: ["prompts", "keys", "providers", "workspaces"],
+		toolDomains: ["prompts", "keys", "providers", "workspaces", "configs"],
 		...(toolMode ? { toolMode } : {}),
 	});
 	const client = new Client({ name: "fields-test", version: "1.0.0" });
@@ -362,7 +362,7 @@ describe("prompt reads return the definitions", () => {
 								password: {
 									type: "string",
 									default: "default-secret",
-									enum: ["enum-secret"],
+									enum: ["readable-choice"],
 								},
 								api_key: {
 									type: "object",
@@ -392,7 +392,6 @@ describe("prompt reads return the definitions", () => {
 			"header-secret",
 			"auth-secret",
 			"default-secret",
-			"enum-secret",
 			"const-secret",
 			"nested-secret",
 			"ex-secret",
@@ -403,7 +402,7 @@ describe("prompt reads return the definitions", () => {
 		const parameters = (tools[1] as { function: Json }).function
 			.parameters as Json;
 		assert.deepEqual(parameters.properties, {
-			password: { type: "string", default: MARKER, enum: [MARKER] },
+			password: { type: "string", default: MARKER, enum: ["readable-choice"] },
 			api_key: {
 				type: "object",
 				properties: { value: { type: "string", const: MARKER } },
@@ -1086,4 +1085,494 @@ describe("workspace leftovers", () => {
 		const [first] = listed as [Json];
 		assert.equal((first.defaults as Json).is_default, 1);
 	});
+});
+
+// ===== Nested names and Azure names, refused on create and update =====
+
+const MORE_NESTED: Array<
+	[tool: string, args: Json, name: string, use: RegExp, after: RegExp]
+> = [
+	...(
+		[
+			["usage_limits", /credit_limit/],
+			["rate_limits", /rate_limit_rpm/],
+			["resourceName", /resource_name/],
+			["deploymentName", /deployment_name/],
+			["apiVersion", /api_version/],
+			["deploymentConfig", /deployment_configurations/],
+		] as const
+	).map(([name, use]): (typeof MORE_NESTED)[number] => [
+		"create_virtual_key",
+		{ name: "v", provider: "azure-openai", key: "k" },
+		name,
+		use,
+		/Nothing was created/,
+	]),
+	...(
+		[
+			["update_api_key", { id: KEY_ID, name: "k" }],
+			["update_virtual_key", { slug: "v", name: "k" }],
+			["update_provider", { slug: "v", name: "k" }],
+		] as const
+	).map(([tool, args]): (typeof MORE_NESTED)[number] => [
+		tool,
+		args,
+		"usage_limits",
+		/credit_limit/,
+		/Nothing was changed/,
+	]),
+];
+
+const mapped = (name: string): RegExp =>
+	new RegExp(`secret_mappings with target_field model_config\\.${name}\\b`);
+
+MORE_NESTED.push([
+	"update_api_key",
+	{ id: KEY_ID, name: "k" },
+	"defaults",
+	/default_config_id, default_metadata or default_allow_config_override/,
+	/Nothing was changed/,
+]);
+for (const [name, use] of [
+	["deploymentConfig", /deployment_configurations/],
+	["apiVersion", /deployment_configurations/],
+	["deploymentName", /deployment_configurations/],
+	...[
+		"resourceName",
+		"awsAuthType",
+		"awsAccessKeyId",
+		"awsSecretAccessKey",
+		"awsRegion",
+		"awsRoleArn",
+		"awsExternalId",
+		"vertexProjectId",
+		"vertexRegion",
+		"vertexServiceAccountJson",
+		"workersAiAccountId",
+		"azureAuthMode",
+		"azureEntraClientId",
+		"azureEntraClientSecret",
+		"azureEntraTenantId",
+		"azureEntraScope",
+		"azureManagedClientId",
+		"oraclePrivateKey",
+		"oracleKeyPassphrase",
+		"oracleTenancy",
+		"oracleUser",
+		"oracleFingerprint",
+		"oracleRegion",
+		"oracleCompartmentId",
+		"oracleApiVersion",
+	].map((name) => [name, mapped(name)] as const),
+] as const) {
+	MORE_NESTED.push([
+		"update_virtual_key",
+		{ slug: "v", name: "k" },
+		name,
+		use,
+		/Nothing was changed/,
+	]);
+}
+
+describe("key and provider tools refuse more nested names", () => {
+	for (const [tool, args, name, use, after] of MORE_NESTED) {
+		it(`${tool} refuses ${name}`, async () => {
+			calls = [];
+			const result = await callTool(tool, {
+				...args,
+				[name]: { credit_limit: 5 },
+			});
+
+			assert.equal(result.isError, true, result.text);
+			assert.match(result.text, new RegExp(`doesn't take ${name} `));
+			assert.match(result.text, use);
+			assert.match(result.text, after);
+			assert.deepEqual(calls, []);
+		});
+
+		it(`${tool} ignores a null ${name} and doesn't advertise it`, async () => {
+			await ok(tool, { ...args, [name]: null });
+
+			const { tools } = await withClient((client) => client.listTools());
+			const schema = tools.find((entry) => entry.name === tool);
+			assert.ok(!(name in ((schema?.inputSchema.properties ?? {}) as Json)));
+		});
+	}
+});
+
+// ===== Credentials in the log line of a failed write =====
+
+const LOGGED = "logged-credential-777777";
+
+const FAILING_WRITES: Array<
+	[label: string, tool: string, args: Json, setup?: () => void]
+> = [
+	[
+		"create_prompt",
+		"create_prompt",
+		{ ...CREATE_ARGS, tools: [{ type: "mcp", authorization: LOGGED }] },
+	],
+	[
+		"update_prompt",
+		"update_prompt",
+		{
+			prompt_id: "p1",
+			functions: [{ name: "f", headers: { "x-team": LOGGED } }],
+		},
+	],
+	[
+		"migrate_prompt, new prompt",
+		"migrate_prompt",
+		{ ...MIGRATE_ARGS, tools: [{ type: "mcp", authorization: LOGGED }] },
+		() => {
+			routes = { "/v1/prompts": { total: 0, data: [] } };
+		},
+	],
+	[
+		"migrate_prompt, existing prompt",
+		"migrate_prompt",
+		{ ...MIGRATE_ARGS, tools: [{ type: "mcp", authorization: LOGGED }] },
+		() => storePrompt(),
+	],
+	[
+		"create_config",
+		"create_config",
+		{ name: "c", targets: [{ provider: "openai", api_key: LOGGED }] },
+	],
+	[
+		"update_config",
+		"update_config",
+		{ slug: "c", targets: [{ provider: "openai", api_key: LOGGED }] },
+	],
+	[
+		"create_workspace",
+		"create_workspace",
+		{ name: "w", metadata: { api_key: LOGGED } },
+	],
+	[
+		"update_workspace",
+		"update_workspace",
+		{ workspace_id: "w1", metadata: { api_key: LOGGED } },
+	],
+	[
+		"update_api_key",
+		"update_api_key",
+		{ id: KEY_ID, default_metadata: { api_key: LOGGED } },
+	],
+];
+
+describe("a failed write keeps credentials out of the log", () => {
+	for (const [label, tool, args, setup] of FAILING_WRITES) {
+		it(label, async () => {
+			setup?.();
+			writeFailure = `upstream rejected ${LOGGED} here`;
+			let text = "";
+
+			const logged = await capturingLogs(async () => {
+				const result = await callTool(tool, args);
+				assert.equal(result.isError, true, result.text);
+				text = result.text;
+			});
+
+			assert.match(logged, /HTTP request failed/);
+			assert.match(logged, /upstream rejected/);
+			assert.ok(!logged.includes(LOGGED), logged);
+			assert.ok(!text.includes(LOGGED), text);
+		});
+	}
+});
+
+// ===== `auth` in a definition =====
+
+describe("definitions mask credentials under auth", () => {
+	const tool = (auth: unknown, extra: Json = {}): Json => ({
+		type: "mcp",
+		auth,
+		...extra,
+	});
+	const readTools = async (tools: Json[]): Promise<Json[]> => {
+		storePrompt({ tools });
+		const data = await ok("get_prompt", { prompt_id: "p1" });
+		return (data.current_version as { tools: Json[] }).tools;
+	};
+
+	it("masks a string auth and an auth object's strings but not type", async () => {
+		assert.deepEqual(
+			await readTools([
+				tool("sk-live-1"),
+				tool({ type: "bearer", value: "sk-live-2" }),
+				tool({ type: "api_key", key: "sk-live-3", in: { header: "h" } }),
+				tool(""),
+				{ type: "x", server: { auth: ["sk-live-4"] } },
+				{ type: "function", function: { name: "f", auth: "sk-live-5" } },
+			]),
+			[
+				tool(MARKER),
+				tool({ type: "bearer", value: MARKER }),
+				tool({ type: "api_key", key: MARKER, in: { header: MARKER } }),
+				tool(""),
+				{ type: "x", server: { auth: [MARKER] } },
+				{ type: "function", function: { name: "f", auth: MARKER } },
+			],
+		);
+	});
+
+	it("leaves a parameter named auth readable", async () => {
+		const parameters = {
+			type: "object",
+			properties: { auth: { type: "string", description: "Which login" } },
+		};
+		const tools = [
+			{ type: "function", function: { name: "f", parameters } },
+			{ type: "custom", name: "x", input_schema: parameters },
+		];
+
+		assert.deepEqual(await readTools(tools), tools);
+	});
+
+	it("removes them from a failed write's error and log", async () => {
+		writeFailure = "rejected sk-live-222222 here";
+		let text = "";
+		const logged = await capturingLogs(async () => {
+			const result = await callTool("update_prompt", {
+				prompt_id: "p1",
+				tools: [tool({ type: "bearer", value: "sk-live-222222" })],
+			});
+			text = result.text;
+		});
+
+		assert.match(text, /rejected/);
+		assert.ok(!text.includes("sk-live-222222"), text);
+		assert.ok(!logged.includes("sk-live-222222"), logged);
+	});
+});
+
+// ===== Definitions that read back and write back =====
+
+const withProperties = (properties: Json): Json => ({
+	type: "function",
+	function: { name: "f", parameters: { type: "object", properties } },
+});
+
+const WRITE_BACK: Array<[label: string, tool: Json]> = [
+	[
+		"a null description",
+		{ type: "function", function: { name: "f", description: null } },
+	],
+	[
+		"null parameters",
+		{ type: "function", function: { name: "f", parameters: null } },
+	],
+	[
+		"the flat function form",
+		{ type: "function", name: "f", parameters: { type: "object" } },
+	],
+	[
+		"an enum under a credential name",
+		withProperties({
+			credential_type: { type: "string", enum: ["oauth", "api_key"] },
+		}),
+	],
+	[
+		"a headers parameter",
+		withProperties({
+			headers: {
+				type: "object",
+				properties: { accept: { type: "string", enum: ["json", "xml"] } },
+				additionalProperties: { type: "string" },
+			},
+		}),
+	],
+	[
+		"a password property under inputSchema",
+		{
+			type: "custom",
+			name: "x",
+			inputSchema: {
+				type: "object",
+				properties: { password: { type: "string" } },
+			},
+		},
+	],
+];
+
+describe("a read definition writes back", () => {
+	for (const [label, tool] of WRITE_BACK) {
+		it(label, async () => {
+			storePrompt({ tools: [tool] });
+			const data = await ok("get_prompt", { prompt_id: "p1" });
+			const { tools } = data.current_version as { tools: Json[] };
+			assert.deepEqual(tools, [tool]);
+
+			calls = [];
+			await ok("update_prompt", { prompt_id: "p1", tools });
+			assert.deepEqual(sentBody().tools, [tool]);
+		});
+	}
+
+	it("a function with a null description and parameters", async () => {
+		const functions = [{ name: "f", description: null, parameters: null }];
+		await ok("update_prompt", { prompt_id: "p1", functions });
+
+		assert.deepEqual(sentBody().functions, functions);
+	});
+
+	it("lists the flat form's name", async () => {
+		storePrompt({ tools: [{ type: "function", name: "flat_one" }] });
+		const data = await ok("get_prompt_version", {
+			prompt_id: "p1",
+			version_id: "v-1",
+		});
+
+		assert.deepEqual((data.version as Json).tool_names, ["flat_one"]);
+	});
+
+	for (const name of ["password", "headers"]) {
+		it(`still masks default, const and examples under ${name}`, async () => {
+			const schema = (value: string) => ({
+				type: "string",
+				enum: ["a", "b"],
+				default: value,
+				const: value,
+				examples: [value],
+			});
+			storePrompt({ tools: [withProperties({ [name]: schema("s3cret") })] });
+			const data = await ok("get_prompt", { prompt_id: "p1" });
+
+			assert.deepEqual((data.current_version as { tools: Json[] }).tools, [
+				withProperties({ [name]: schema(MARKER) }),
+			]);
+		});
+	}
+});
+
+// ===== Null hyperparameters =====
+
+describe("null hyperparameters", () => {
+	const nulls = Object.fromEntries(
+		[
+			"max_tokens",
+			"temperature",
+			"top_p",
+			"top_k",
+			"presence_penalty",
+			"frequency_penalty",
+			"stop",
+			"max_completion_tokens",
+			"seed",
+			"response_format",
+		].map((name) => [name, null]),
+	);
+
+	for (const tool of ["run_prompt_completion", "render_prompt"]) {
+		it(`${tool} sends them as null`, async () => {
+			await ok(tool, {
+				prompt_id: "p1",
+				variables: {},
+				metadata: METADATA,
+				hyperparameters: nulls,
+			});
+
+			const body = sentBody();
+			for (const name of Object.keys(nulls)) {
+				assert.equal(body[name], null, name);
+			}
+		});
+	}
+});
+
+// ===== Smaller ones =====
+
+describe("a changed rate limit keeps the stored entry's other fields", () => {
+	for (const [tool, target, flat] of RATE_LIMIT_TOOLS) {
+		it(tool, async () => {
+			const entry = { type: "requests", unit: "rpm", value: 1, id: "keep" };
+			storedRecord = { rate_limits: [entry] };
+			await ok(tool, { ...target, ...flat });
+
+			assert.deepEqual(sentBody().rate_limits, [{ ...entry, value: 20 }]);
+		});
+	}
+});
+
+describe("migrate_prompt treats an empty list and none as equal", () => {
+	for (const stored of [null, []]) {
+		it(`stored ${JSON.stringify(stored)}`, async () => {
+			storePrompt({ tools: stored, functions: stored });
+			const data = await ok("migrate_prompt", {
+				...MIGRATE_ARGS,
+				tools: [],
+				functions: [],
+				dry_run: true,
+			});
+
+			assert.equal(data.action, "unchanged");
+		});
+	}
+
+	it("but still sees every tool being removed", async () => {
+		storePrompt({ tools: strictTools() });
+		const data = await ok("migrate_prompt", {
+			...MIGRATE_ARGS,
+			tools: [],
+			dry_run: true,
+		});
+
+		assert.equal(data.action, "updated");
+	});
+});
+
+describe("create_virtual_key without a key", () => {
+	it("names the AWS and Vertex alternatives", async () => {
+		for (const name of [
+			"aws_access_key_id",
+			"aws_role_arn",
+			"vertex_service_account_json",
+		]) {
+			await refusedUnsent(
+				"create_virtual_key",
+				{ name: "v", provider: "bedrock" },
+				new RegExp(name),
+			);
+		}
+	});
+});
+
+// ===== A failed promote =====
+
+describe("a failed promote_prompt keeps the source's credentials out", () => {
+	for (const [path, target_name, method] of [
+		["update", "P", "PUT"],
+		["create", "Brand new", "POST"],
+	] as const) {
+		it(`on the ${path} path`, async () => {
+			storePrompt({
+				model: "m",
+				tools: [{ type: "mcp", authorization: LOGGED }],
+				functions: [{ name: "f", headers: { "x-team": `${LOGGED}-fn` } }],
+			});
+			writeFailure = `upstream rejected ${LOGGED} and ${LOGGED}-fn here`;
+			let text = "";
+
+			const logged = await capturingLogs(async () => {
+				const result = await callTool("promote_prompt", {
+					source_prompt_id: "p1",
+					target_collection_id: "c1",
+					target_name,
+					target_env: "prod",
+				});
+				assert.equal(result.isError, true, result.text);
+				text = result.text;
+			});
+
+			assert.deepEqual(
+				writes().map((call) => call.method),
+				[method],
+			);
+			assert.match(logged, /upstream rejected/);
+			assert.match(text, /upstream rejected/);
+			assert.ok(!logged.includes(LOGGED), logged);
+			assert.ok(!text.includes(LOGGED), text);
+		});
+	}
 });

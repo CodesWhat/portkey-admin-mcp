@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
 	assertNoRedactedMarkers,
-	REDACTED,
+	definitionSecrets,
 	redactToolDefinition,
 } from "../lib/credential-redaction.js";
 import { redactActiveValues } from "../lib/redact-values.js";
@@ -391,37 +391,6 @@ function assertNoMaskedDefinitions({
 	);
 }
 
-/**
- * What a read would mask in the definitions, as the body for scrubWriteErrors.
- * Given them whole, it would also count the `type` and `description` of a
- * parameter named `password` as secret, and cut those words out of errors.
- */
-function definitionSecrets({
-	tools,
-	functions,
-}: {
-	tools?: unknown[];
-	functions?: unknown[];
-}): unknown {
-	const secret: unknown[] = [];
-	const url: string[] = [];
-	const collect = (sent: unknown, shown: unknown) => {
-		if (sent === shown) return;
-		if (shown === REDACTED) secret.push(sent);
-		// A changed string that isn't the marker had a URL credential in it.
-		else if (typeof sent === "string") url.push(sent);
-		else if (sent && typeof sent === "object") {
-			for (const [key, value] of Object.entries(sent)) {
-				collect(value, (shown as Record<string, unknown>)[key]);
-			}
-		}
-	};
-	for (const definition of [...(tools ?? []), ...(functions ?? [])]) {
-		collect(definition, redactToolDefinition(definition));
-	}
-	return { secret, url };
-}
-
 /** The stored definitions, whole, so a caller can write back what it read. */
 function promptDefinitions({
 	functions,
@@ -487,7 +456,11 @@ function formatPromptVersion(version: RawGetPromptResponse): {
 			metadata: version.template_metadata,
 			function_names: (version.functions ?? []).map((fn) => fn.name),
 			tool_names: (version.tools ?? []).map(
-				(tool) => tool.function?.name ?? tool.type,
+				(tool) =>
+					tool.function?.name ??
+					(tool.type === "function" && typeof tool.name === "string"
+						? tool.name
+						: tool.type),
 			),
 			...promptDefinitions(version),
 			tool_choice: version.tool_choice,
@@ -588,37 +561,41 @@ export function registerPromptsTools(
 				});
 			}
 
-			const result = await scrubWriteErrors(definitionSecrets(params), () =>
-				service.prompts.createPrompt({
-					name: params.name,
-					collection_id: params.collection_id,
-					string: templateString,
-					parameters: params.parameters,
-					virtual_key: params.virtual_key,
-					...(params.model !== undefined ? { model: params.model } : {}),
-					...(params.ai_model_id !== undefined
-						? { ai_model_id: params.ai_model_id }
-						: {}),
-					...(params.finetune_id !== undefined
-						? { finetune_id: params.finetune_id }
-						: {}),
-					...(params.version_description !== undefined
-						? { version_description: params.version_description }
-						: {}),
-					...(params.template_metadata !== undefined
-						? { template_metadata: params.template_metadata }
-						: {}),
-					...(params.functions !== undefined
-						? { functions: params.functions }
-						: {}),
-					...(params.tools !== undefined ? { tools: params.tools } : {}),
-					...(params.tool_choice !== undefined
-						? { tool_choice: toPromptToolChoice(params.tool_choice) }
-						: {}),
-					...(params.is_raw_template !== undefined
-						? { is_raw_template: params.is_raw_template }
-						: {}),
-				}),
+			const secrets = definitionSecrets(params);
+			const result = await scrubWriteErrors(secrets, () =>
+				service.prompts.createPrompt(
+					{
+						name: params.name,
+						collection_id: params.collection_id,
+						string: templateString,
+						parameters: params.parameters,
+						virtual_key: params.virtual_key,
+						...(params.model !== undefined ? { model: params.model } : {}),
+						...(params.ai_model_id !== undefined
+							? { ai_model_id: params.ai_model_id }
+							: {}),
+						...(params.finetune_id !== undefined
+							? { finetune_id: params.finetune_id }
+							: {}),
+						...(params.version_description !== undefined
+							? { version_description: params.version_description }
+							: {}),
+						...(params.template_metadata !== undefined
+							? { template_metadata: params.template_metadata }
+							: {}),
+						...(params.functions !== undefined
+							? { functions: params.functions }
+							: {}),
+						...(params.tools !== undefined ? { tools: params.tools } : {}),
+						...(params.tool_choice !== undefined
+							? { tool_choice: toPromptToolChoice(params.tool_choice) }
+							: {}),
+						...(params.is_raw_template !== undefined
+							? { is_raw_template: params.is_raw_template }
+							: {}),
+					},
+					secrets,
+				),
 			);
 
 			return jsonResult({
@@ -743,41 +720,46 @@ export function registerPromptsTools(
 				});
 			}
 
-			const result = await scrubWriteErrors(definitionSecrets(updateData), () =>
-				service.prompts.updatePrompt(prompt_id, {
-					...(updateData.name !== undefined ? { name: updateData.name } : {}),
-					...(updateData.collection_id !== undefined
-						? { collection_id: updateData.collection_id }
-						: {}),
-					...(templateString !== undefined ? { string: templateString } : {}),
-					...(updateData.parameters !== undefined
-						? { parameters: updateData.parameters }
-						: {}),
-					...(updateData.model !== undefined
-						? { model: updateData.model }
-						: {}),
-					...(updateData.virtual_key !== undefined
-						? { virtual_key: updateData.virtual_key }
-						: {}),
-					...(updateData.version_description !== undefined
-						? { version_description: updateData.version_description }
-						: {}),
-					...(updateData.template_metadata !== undefined
-						? { template_metadata: updateData.template_metadata }
-						: {}),
-					...(updateData.functions !== undefined
-						? { functions: updateData.functions }
-						: {}),
-					...(updateData.tools !== undefined
-						? { tools: updateData.tools }
-						: {}),
-					...(updateData.tool_choice !== undefined
-						? { tool_choice: toPromptToolChoice(updateData.tool_choice) }
-						: {}),
-					...(updateData.is_raw_template !== undefined
-						? { is_raw_template: updateData.is_raw_template }
-						: {}),
-				}),
+			const secrets = definitionSecrets(updateData);
+			const result = await scrubWriteErrors(secrets, () =>
+				service.prompts.updatePrompt(
+					prompt_id,
+					{
+						...(updateData.name !== undefined ? { name: updateData.name } : {}),
+						...(updateData.collection_id !== undefined
+							? { collection_id: updateData.collection_id }
+							: {}),
+						...(templateString !== undefined ? { string: templateString } : {}),
+						...(updateData.parameters !== undefined
+							? { parameters: updateData.parameters }
+							: {}),
+						...(updateData.model !== undefined
+							? { model: updateData.model }
+							: {}),
+						...(updateData.virtual_key !== undefined
+							? { virtual_key: updateData.virtual_key }
+							: {}),
+						...(updateData.version_description !== undefined
+							? { version_description: updateData.version_description }
+							: {}),
+						...(updateData.template_metadata !== undefined
+							? { template_metadata: updateData.template_metadata }
+							: {}),
+						...(updateData.functions !== undefined
+							? { functions: updateData.functions }
+							: {}),
+						...(updateData.tools !== undefined
+							? { tools: updateData.tools }
+							: {}),
+						...(updateData.tool_choice !== undefined
+							? { tool_choice: toPromptToolChoice(updateData.tool_choice) }
+							: {}),
+						...(updateData.is_raw_template !== undefined
+							? { is_raw_template: updateData.is_raw_template }
+							: {}),
+					},
+					{ sentSecrets: secrets },
+				),
 			);
 
 			return jsonResult({
@@ -980,34 +962,40 @@ export function registerPromptsTools(
 			// so normalizePromptTemplateString cannot return undefined here.
 			const templateString = normalizePromptTemplateString(params) as string;
 
-			const result = await scrubWriteErrors(definitionSecrets(params), () =>
-				service.prompts.migratePrompt({
-					name: params.name,
-					app: params.app,
-					env: params.env,
-					collection_id: params.collection_id,
-					string: templateString,
-					parameters: params.parameters,
-					virtual_key: params.virtual_key,
-					...(params.model !== undefined ? { model: params.model } : {}),
-					...(params.version_description !== undefined
-						? { version_description: params.version_description }
-						: {}),
-					...(params.template_metadata !== undefined
-						? { template_metadata: params.template_metadata }
-						: {}),
-					...(params.functions !== undefined
-						? { functions: params.functions }
-						: {}),
-					...(params.tools !== undefined ? { tools: params.tools } : {}),
-					...(params.tool_choice !== undefined
-						? { tool_choice: toPromptToolChoice(params.tool_choice) }
-						: {}),
-					...(params.is_raw_template !== undefined
-						? { is_raw_template: params.is_raw_template }
-						: {}),
-					...(params.dry_run !== undefined ? { dry_run: params.dry_run } : {}),
-				}),
+			const secrets = definitionSecrets(params);
+			const result = await scrubWriteErrors(secrets, () =>
+				service.prompts.migratePrompt(
+					{
+						name: params.name,
+						app: params.app,
+						env: params.env,
+						collection_id: params.collection_id,
+						string: templateString,
+						parameters: params.parameters,
+						virtual_key: params.virtual_key,
+						...(params.model !== undefined ? { model: params.model } : {}),
+						...(params.version_description !== undefined
+							? { version_description: params.version_description }
+							: {}),
+						...(params.template_metadata !== undefined
+							? { template_metadata: params.template_metadata }
+							: {}),
+						...(params.functions !== undefined
+							? { functions: params.functions }
+							: {}),
+						...(params.tools !== undefined ? { tools: params.tools } : {}),
+						...(params.tool_choice !== undefined
+							? { tool_choice: toPromptToolChoice(params.tool_choice) }
+							: {}),
+						...(params.is_raw_template !== undefined
+							? { is_raw_template: params.is_raw_template }
+							: {}),
+						...(params.dry_run !== undefined
+							? { dry_run: params.dry_run }
+							: {}),
+					},
+					secrets,
+				),
 			);
 
 			return jsonResult({

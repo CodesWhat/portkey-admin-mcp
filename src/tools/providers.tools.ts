@@ -184,6 +184,7 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.boolean()
 			.optional()
 			.describe("Set to true to reset accumulated usage metrics"),
+		...refusedArgumentShape("update_provider"),
 	},
 	deleteProvider: {
 		slug: z.string().describe("The slug of the provider to delete"),
@@ -385,6 +386,7 @@ export function registerProvidersTools(
 			inputSchema: PROVIDERS_TOOL_SCHEMAS.updateProvider,
 		},
 		async (rawParams) => {
+			assertNoRefusedArguments("update_provider", rawParams);
 			const params = updateProviderSchema.parse(rawParams);
 			assertOneRateLimitForm(
 				params.rate_limits,

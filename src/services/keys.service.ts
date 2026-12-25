@@ -291,8 +291,14 @@ export class KeysService extends BaseService {
 	async updateApiKey(
 		id: string,
 		data: UpdateApiKeyRequest,
+		sentSecrets?: unknown,
 	): Promise<{ success: boolean }> {
-		await this.put(`/api-keys/${this.encodePathSegment(id)}`, data);
+		await this.put(
+			`/api-keys/${this.encodePathSegment(id)}`,
+			data,
+			undefined,
+			sentSecrets,
+		);
 		return { success: true };
 	}
 

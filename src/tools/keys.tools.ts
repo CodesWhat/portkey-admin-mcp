@@ -276,6 +276,7 @@ const KEYS_TOOL_SCHEMAS = {
 			.array(virtualKeySecretMappingSchema)
 			.optional()
 			.describe("Replacement Secret Reference mappings"),
+		...refusedArgumentShape("update_virtual_key"),
 	},
 	deleteVirtualKey: {
 		slug: z.string().describe("The slug of the virtual key to delete"),
@@ -456,6 +457,7 @@ const KEYS_TOOL_SCHEMAS = {
 			.nullable()
 			.optional()
 			.describe("Replacement rotation policy, or null to disable it"),
+		...refusedArgumentShape("update_api_key"),
 	},
 	rotateApiKey: {
 		id: z.string().uuid().describe("API key UUID obtained from list_api_keys"),
@@ -497,7 +499,8 @@ const createVirtualKeySchema = z
 			context.addIssue({
 				code: "custom",
 				path: [],
-				message: "key or a secret_mappings entry targeting key is required",
+				message:
+					"key or a secret_mappings entry targeting key is required (AWS providers can pass aws_access_key_id or aws_role_arn instead, Vertex AI vertex_service_account_json)",
 			});
 		}
 	});
@@ -849,6 +852,7 @@ export function registerKeysTools(
 			inputSchema: KEYS_TOOL_SCHEMAS.updateVirtualKey,
 		},
 		async (params) => {
+			assertNoRefusedArguments("update_virtual_key", params);
 			// list_audit_logs masks the bare `key` on a virtual key write, so a
 			// replayed body would overwrite the stored provider key.
 			assertNoRedactedMarkers(params);
@@ -1037,6 +1041,7 @@ export function registerKeysTools(
 			inputSchema: KEYS_TOOL_SCHEMAS.updateApiKey,
 		},
 		async (params) => {
+			assertNoRefusedArguments("update_api_key", params);
 			const suppliedDefaults = {
 				...(params.default_config_id !== undefined
 					? { config_id: params.default_config_id }
@@ -1112,7 +1117,7 @@ export function registerKeysTools(
 					: {}),
 			};
 			const result = await scrubWriteErrors(body, () =>
-				service.keys.updateApiKey(params.id, body),
+				service.keys.updateApiKey(params.id, body, body),
 			);
 
 			return jsonResult({

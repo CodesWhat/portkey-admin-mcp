@@ -1081,6 +1081,7 @@ const SCHEMA_NAME_MAPS: ReadonlySet<string> = new Set([
 	"dependencies",
 ]);
 // Keywords that hold actual values, which under a credential name are secrets.
+// `enum` is the exception there: it lists the values a parameter allows.
 const SCHEMA_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
 	"default",
 	"const",
@@ -1103,7 +1104,7 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 			if (SCHEMA_NAME_MAPS.has(key) && isPlainObject(inner)) {
 				return [key, redactSchemaNames(inner, secret, depth + 1)];
 			}
-			if (SCHEMA_VALUE_KEYWORDS.has(key) && secret) {
+			if (SCHEMA_VALUE_KEYWORDS.has(key) && key !== "enum" && secret) {
 				const unmasked = isUnset(inner) || typeof inner === "boolean";
 				return [key, unmasked ? inner : maskAllLeaves(inner, depth + 1)];
 			}
@@ -1144,14 +1145,50 @@ function redactSchemaNames(
 	);
 }
 
+/** Replaces every string under an `auth` object, apart from a `type`. */
+function maskAuth(value: unknown, depth: number): unknown {
+	if (typeof value === "string") return value === "" ? value : REDACTED;
+	if (!value || typeof value !== "object") return value;
+	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+	if (Array.isArray(value)) {
+		return value.map((item) => maskAuth(item, depth + 1));
+	}
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => [
+			key,
+			key === "type" ? inner : maskAuth(inner, depth + 1),
+		]),
+	);
+}
+
+/** Finds each `auth` member in a value and masks it. */
+function maskAuthMembers(value: unknown, depth: number): unknown {
+	if (!value || typeof value !== "object" || depth >= MAX_REDACTION_DEPTH) {
+		return value;
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => maskAuthMembers(item, depth + 1));
+	}
+	return Object.fromEntries(
+		Object.entries(value).map(([key, inner]) => [
+			key,
+			normalizeKey(key) === "auth"
+				? maskAuth(inner, depth + 1)
+				: maskAuthMembers(inner, depth + 1),
+		]),
+	);
+}
+
 /**
- * `redactCredentials` for a prompt's tool or function definition. Its parameter
- * schema stays readable, so what a read shows can be written back.
+ * `redactCredentials` for a prompt's tool or function definition, which also
+ * masks `auth`. Its parameter schema stays readable, so what a read shows can
+ * be written back.
  */
 export function redactToolDefinition(definition: unknown): unknown {
-	const masked = redactCredentials(definition);
+	const masked = maskAuthMembers(redactCredentials(definition), 0);
 	if (!isPlainObject(definition) || !isPlainObject(masked)) return masked;
-	for (const key of ["parameters", "input_schema"]) {
+	// Set after the `auth` walk, so a parameter named auth keeps its schema.
+	for (const key of ["parameters", "input_schema", "inputSchema"]) {
 		if (Object.hasOwn(definition, key)) {
 			masked[key] = redactSchema(definition[key], false, 1);
 		}
@@ -1160,6 +1197,37 @@ export function redactToolDefinition(definition: unknown): unknown {
 		masked.function = redactToolDefinition(definition.function);
 	}
 	return masked;
+}
+
+/**
+ * What a read would mask in the definitions, for a write's error and log scrubbing.
+ * Given them whole, it would also count the `type` and `description` of a
+ * parameter named `password` as secret, and cut those words out of errors.
+ */
+export function definitionSecrets({
+	tools,
+	functions,
+}: {
+	tools?: unknown[];
+	functions?: unknown[];
+}): unknown {
+	const secret: unknown[] = [];
+	const url: string[] = [];
+	const collect = (sent: unknown, shown: unknown) => {
+		if (sent === shown) return;
+		if (shown === REDACTED) secret.push(sent);
+		// A changed string that isn't the marker had a URL credential in it.
+		else if (typeof sent === "string") url.push(sent);
+		else if (sent && typeof sent === "object") {
+			for (const [key, value] of Object.entries(sent)) {
+				collect(value, (shown as Record<string, unknown>)[key]);
+			}
+		}
+	};
+	for (const definition of [...(tools ?? []), ...(functions ?? [])]) {
+		collect(definition, redactToolDefinition(definition));
+	}
+	return { secret, url };
 }
 
 function redactCredentialsAt(value: unknown, depth: number): unknown {
