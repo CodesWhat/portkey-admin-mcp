@@ -30,9 +30,13 @@ release until that reference and the release notes say so.
 - `create_virtual_key` accepted an incomplete AWS credential, such as an access key ID with no secret. It now refuses it before sending anything and names what's missing. A blank value counts as missing for AWS auth. If an `aws_auth_type` in the wrong case gets refused, the error gives the right spelling.
 - A harmless header value, such as a user agent, could blank part of an ordinary word in a failed write's error. When a header doesn't carry a credential and the end of its value is one word of fewer than 16 letters, that word is now removed only where it stands alone.
 - A credential in the query of an unencoded URL nested inside another URL's query wasn't masked. It is now.
-- `https://a.com,ops@a.com`, a link followed by a Markdown mailto link and `ssh://git@host` lost their host or user when masked. They hold no secret, so they read back unchanged now. `ssh://git:password@host` is still masked.
-- When a failed write's error text was withheld because the request was very large, the HTTP status went with it. It's kept now.
+- `https://a.com,ops@a.com`, a link followed by a Markdown mailto link and `ssh://git@host` lost their host or user when masked. They hold no secret, so they read back unchanged now. A `host` or `custom_host` field still masks them, and so is `ssh://git:password@host`.
+- When a failed write's error text was withheld because there was too much to scrub, either a text that's too large or a request that's too costly to search it for, the HTTP status went with it. It's kept now.
 - A prompt tool's schema showed `[REDACTED]` for references under `discriminator.mapping` keys such as `auth`, and refused them on write. A local `#/` pointer or a `.json`, `.yaml` or `.yml` schema path is readable and writable now. Other strings under those keys are still masked.
+- Error text from Portkey could show a credential written after a harmless name, such as `https://a.com/x?api_key=...`, `detail: token=...` or a quoted message. It's masked now. Some harmless words that follow a name like `key:` or `code=` there are masked too.
+- `get_log` masked the user and password in a URL but not credential query values, in URL fields and header values. It masks both now. So does `list_audit_logs` for header values.
+- A credential in a percent-encoded URL nested inside another, such as `next=https%3A%2F%2F...%3Fapi_key%3D...`, is now masked on reads and in error text. It's read one level deep.
+- A failed write's error could keep the last word of a key you sent if a header's value ended in the same word, or if `%20` came right before it. Both are removed now.
 
 ## [0.17.1] - 2026-12-24
 

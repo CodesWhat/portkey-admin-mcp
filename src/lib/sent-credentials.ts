@@ -1,11 +1,12 @@
 import {
 	decodePercent,
+	encodedUrlSecrets,
 	isHeaderMapKey,
 	isPlainHeaderName,
 	isRedactedKey,
 	urlSecrets,
 } from "./credential-redaction.js";
-import { redactErrorText } from "./error-text-redaction.js";
+import { redactNamedCredentials } from "./error-text-redaction.js";
 import { REDACTED_VALUE, redactStringValues } from "./redact-values.js";
 
 // Error text can repeat a credential from the request body with no name beside
@@ -40,7 +41,7 @@ const WITHHELD =
 /** A text, and what the pattern scrubber makes of it when that differs. */
 function* asEchoed(text: string): Generator<string> {
 	yield text;
-	const scrubbed = redactErrorText(text);
+	const scrubbed = redactNamedCredentials(text);
 	if (scrubbed !== text) yield scrubbed;
 }
 
@@ -73,7 +74,7 @@ function isPlainHeader(name: string, value: string): boolean {
 	return (
 		isPlainHeaderName(name) &&
 		!AUTH_SCHEME.test(value) &&
-		redactErrorText(value) === value
+		redactNamedCredentials(value) === value
 	);
 }
 
@@ -86,6 +87,12 @@ interface SentValues {
 	anywhere: string[];
 	/** Plain-word tails of ordinary header values, removed only as whole words. */
 	asWords: string[];
+	/**
+	 * Removed after the others, so that one of these can't take part of a match
+	 * away from them: tails of a credential first seen as another's tail, and
+	 * the credentials of percent-encoded URLs.
+	 */
+	after: string[];
 }
 
 interface SentNode {
@@ -109,16 +116,19 @@ interface SentNode {
 function sentValues(sent: unknown): SentValues | undefined {
 	const anywhere = new Set<string>();
 	const asWords = new Set<string>();
+	const after = new Set<string>();
 	// Header values whose word tails may be in `asWords`, to redo if also sent as
 	// a credential.
 	const plainSecrets = new Set<string>();
+	// Secrets already spelled out as credentials.
+	const inFull = new Set<string>();
 	let chars = 0;
 	let over = false;
 	const keep = (texts: Iterable<string>, into: Set<string>) => {
 		for (const text of texts) {
 			chars += text.length;
 			if (
-				anywhere.size + asWords.size > MAX_SENT_VALUES ||
+				anywhere.size + asWords.size + after.size > MAX_SENT_VALUES ||
 				chars > MAX_SENT_CHARS
 			) {
 				over = true;
@@ -127,17 +137,31 @@ function sentValues(sent: unknown): SentValues | undefined {
 			into.add(text);
 		}
 	};
-	const add = (secret: string, plain = false) => {
-		if (secret === "") return;
-		if (anywhere.has(secret) && (plain || !plainSecrets.has(secret))) return;
-		if (plain) plainSecrets.add(secret);
-		else plainSecrets.delete(secret);
-		keep(spellings(secret), anywhere);
+	const spellOut = (secret: string, plain: boolean, into: Set<string>) => {
+		keep(spellings(secret), into);
 		if (over) return;
 		for (const tail of tails(secret)) {
-			keep([tail], plain && isPlainWord(tail) ? asWords : anywhere);
+			keep([tail], plain && isPlainWord(tail) ? asWords : into);
 			if (over) return;
 		}
+	};
+	const add = (secret: string, plain = false) => {
+		if (secret === "") return;
+		if (anywhere.has(secret) && (plain || !plainSecrets.has(secret))) {
+			// It may be here only as another secret's tail, with its own tails
+			// still to add.
+			if (!plain && !inFull.has(secret)) {
+				inFull.add(secret);
+				spellOut(secret, false, after);
+			}
+			return;
+		}
+		if (plain) plainSecrets.add(secret);
+		else {
+			plainSecrets.delete(secret);
+			inFull.add(secret);
+		}
+		spellOut(secret, plain, anywhere);
 	};
 	const stack: SentNode[] = [
 		{
@@ -162,6 +186,12 @@ function sentValues(sent: unknown): SentValues | undefined {
 				add(part);
 				add(decodePercent(part));
 			}
+			for (const part of encodedUrlSecrets(value, key)) {
+				if (part === "" || inFull.has(part)) continue;
+				inFull.add(part);
+				spellOut(part, false, after);
+				spellOut(decodePercent(part), false, after);
+			}
 		} else if (value && typeof value === "object") {
 			const isList = Array.isArray(value);
 			for (const [name, inner] of Object.entries(value)) {
@@ -178,21 +208,61 @@ function sentValues(sent: unknown): SentValues | undefined {
 			}
 		}
 	}
-	if (over || anywhere.size + asWords.size > MAX_SENT_VALUES) return;
+	if (over || anywhere.size + asWords.size + after.size > MAX_SENT_VALUES) {
+		return;
+	}
 	return {
 		anywhere: [...anywhere],
 		asWords: [...asWords].filter((text) => !anywhere.has(text)),
+		after: [...after].filter((text) => !anywhere.has(text)),
 	};
 }
 
-function wholeWord(value: string): RegExp {
+// Where a whole word can start: after anything but a letter, digit or `_`, and
+// after `%20` and the like, whose hex digits aren't part of the word. They are
+// tried in turn, so a match the second finds can't take one from the first.
+const WORD_STARTS = [
+	String.raw`(?<![\p{L}\p{N}_])`,
+	String.raw`(?<=%[\dA-Fa-f]{2})`,
+];
+
+function wholeWord(value: string, start: string): RegExp {
 	const spellings = [value, encodeURIComponent(value)]
 		.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
 		.join("|");
-	return new RegExp(
-		`(?<![\\p{L}\\p{N}_])(?:${spellings})(?![\\p{L}\\p{N}_])`,
-		"gu",
+	return new RegExp(`${start}(?:${spellings})(?![\\p{L}\\p{N}_])`, "gu");
+}
+
+/**
+ * `text` without the values, longest first. Short ones and `asWords` are removed
+ * only where they stand as whole words.
+ */
+function removeValues(
+	text: string,
+	anywhere: string[],
+	asWords: string[],
+): string {
+	anywhere.sort((a, b) => b.length - a.length);
+	let scrubbed = redactStringValues(
+		text,
+		anywhere.filter((value) => value.length >= WHOLE_WORD_BELOW),
 	);
+	const words = [
+		...anywhere.filter((value) => value.length < WHOLE_WORD_BELOW),
+		...asWords,
+	].sort((a, b) => b.length - a.length);
+	for (const start of WORD_STARTS) {
+		for (const value of words) {
+			// A pattern per value costs far more than a look for its two spellings.
+			if (
+				scrubbed.includes(value) ||
+				scrubbed.includes(encodeURIComponent(value))
+			) {
+				scrubbed = scrubbed.replace(wholeWord(value, start), REDACTED_VALUE);
+			}
+		}
+	}
+	return scrubbed;
 }
 
 /**
@@ -207,28 +277,10 @@ export function scrubSentCredentials(
 	const withheld = `${WITHHELD}${status === undefined ? "" : ` (HTTP ${status})`}.`;
 	try {
 		const values = sentValues(sent);
-		if (values?.anywhere.length === 0) return text;
+		if (values?.anywhere.length === 0 && values.after.length === 0) return text;
 		if (!values || text.length > MAX_SCRUBBED_TEXT) return withheld;
-		const { anywhere, asWords } = values;
-		anywhere.sort((a, b) => b.length - a.length);
-		let scrubbed = redactStringValues(
-			text,
-			anywhere.filter((value) => value.length >= WHOLE_WORD_BELOW),
-		);
-		const words = [
-			...anywhere.filter((value) => value.length < WHOLE_WORD_BELOW),
-			...asWords,
-		].sort((a, b) => b.length - a.length);
-		for (const value of words) {
-			// A pattern per value costs far more than a look for its two spellings.
-			if (
-				scrubbed.includes(value) ||
-				scrubbed.includes(encodeURIComponent(value))
-			) {
-				scrubbed = scrubbed.replace(wholeWord(value), REDACTED_VALUE);
-			}
-		}
-		return scrubbed;
+		const { anywhere, asWords, after } = values;
+		return removeValues(removeValues(text, anywhere, asWords), after, []);
 	} catch {
 		// A value that can't be spelled out, such as a lone surrogate.
 		return withheld;

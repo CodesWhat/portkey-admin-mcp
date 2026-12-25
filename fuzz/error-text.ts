@@ -15,8 +15,9 @@ import { assertNoSecretWindows } from "./lib/secret-windows.js";
 //   - No planted secret survives, in any form, and no 8-character window of
 //     one does either (a window the surrounding text already holds is skipped).
 //   - The output is never longer than the input plus 10 characters for each
-//     `:`, `=` and `@` and each `bearer` in it. Each mask replaces a match
-//     that holds one of those, and adds at most the marker's length.
+//     `:`, `=`, `@`, `%3D` and `%40` and each `bearer` in it. Each mask replaces
+//     a match that holds or follows one of those, and adds at most the marker's
+//     length.
 //   - It never throws, on a planted text or on arbitrary text.
 //   - Text from an alphabet with no `=`, `:` or `@` and no `bearer` comes back
 //     unchanged.
@@ -112,7 +113,10 @@ function overheadAllowance(source: string): number {
 	for (const ch of source) {
 		if (ch === ":" || ch === "=" || ch === "@") marks++;
 	}
-	marks += source.toLowerCase().split("bearer").length - 1;
+	const lowered = source.toLowerCase();
+	for (const mark of ["bearer", "%3d", "%40"]) {
+		marks += lowered.split(mark).length - 1;
+	}
 	return marks * MARKER_LENGTH;
 }
 
