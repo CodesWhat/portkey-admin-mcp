@@ -43,6 +43,12 @@ const BEARER_VALUE = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 // The scheme is read back from its `://`. Scanning forward for one takes time
 // quadratic in the length of a run such as `a.a.a.`.
 const URL_USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi;
+// The userinfo after any `://`, whatever comes before it, up to the last `@` of
+// the authority. Only for the second pass: see `userinfoSpans`. An authority
+// ends at `/`, so no two matches scan the same characters.
+const ANY_USERINFO = /:\/\/([^\s/?#]+)@/g;
+// The rest of a bare value after a marker's `]`.
+const BARE_HERE = new RegExp(`[^${DELIMITER}]+`, "y");
 
 function normalizeName(name: string): string {
 	return name.toLowerCase().replace(/[_\-.\s]/g, "");
@@ -85,7 +91,20 @@ function namedValueSpans(text: string): Span[] {
 		const from = quoted ? start + 1 : start;
 		let to = start + value.length - (quoted ? 1 : 0);
 		// A bare value stops at `]`, which can be the end of an earlier marker.
-		if (value.endsWith("[REDACTED") && text.startsWith("]", to)) to += 1;
+		if (value.endsWith("[REDACTED") && text.startsWith("]", to)) {
+			to += 1;
+			// In `detail: password://a@b` the first pass read the name as a URL
+			// scheme and masked only the userinfo. The rest is the value too. After
+			// `api_key=https://u:p@h`, what follows the `@` is a real host.
+			const asScheme = found[3] === ":" && value.startsWith("//");
+			while (asScheme && text.startsWith("@", to)) {
+				BARE_HERE.lastIndex = to;
+				to += BARE_HERE.exec(text)?.[0].length ?? 0;
+				NAME_ONLY.lastIndex = to;
+				if (!text.endsWith("[REDACTED", to) || !text.startsWith("]", to)) break;
+				to += 1;
+			}
+		}
 		MASKED_HERE.lastIndex = from;
 		const masked =
 			MASKED_HERE.test(text) && (!quoted || MASKED_HERE.lastIndex === to);
@@ -102,6 +121,21 @@ function unmaskedUrlSpans(text: string): Span[] {
 		MASKED_HERE.lastIndex = start;
 		return !(SCHEME_ALONE.test(secret) && MASKED_HERE.test(text));
 	});
+}
+
+/**
+ * Userinfo the first pass leaves after a scheme that isn't standard, such as
+ * `my_db://`. It runs after `scrubExact`, which has to see a secret that holds
+ * `://` or `@` whole.
+ */
+function userinfoSpans(text: string): Span[] {
+	const spans: Span[] = [];
+	for (const match of text.matchAll(ANY_USERINFO)) {
+		const userinfo = match[1] ?? "";
+		const start = match.index + "://".length;
+		if (userinfo !== REDACTED) spans.push([start, start + userinfo.length]);
+	}
+	return spans;
 }
 
 /**
@@ -226,7 +260,11 @@ export function redactErrorText(
 	const first = redactNamedCredentials(text);
 	const named = scrubExact(first);
 	const masked = /[:=%]/.test(named)
-		? maskSpans(named, [...namedValueSpans(named), ...unmaskedUrlSpans(named)])
+		? maskSpans(named, [
+				...namedValueSpans(named),
+				...unmaskedUrlSpans(named),
+				...userinfoSpans(named),
+			])
 		: named;
 	return first === text
 		? masked

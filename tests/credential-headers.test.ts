@@ -7,6 +7,8 @@ import {
 	findRedactedMarkers,
 	isCredentialHeaderName,
 	isRedactedKey,
+	redactAuditQueryParams,
+	redactAuditRequestBody,
 	redactAuditRequestHeaders,
 	redactCredentialHeaders,
 	redactCredentials,
@@ -2399,6 +2401,189 @@ describe("MT42 scheme part of the custom_host userinfo rule", () => {
 		assert.equal(
 			hostOf("s3://user:pass@host:8080/v1"),
 			`s3://${MASK}@host:8080/v1`,
+		);
+	});
+});
+
+describe("a path or URL in a log that opens with a host", () => {
+	it("loses its user and password", () => {
+		assert.deepEqual(
+			redactLogHeaders({
+				path: "//u:p4ss@h/x",
+				url: ["//u:p4ss@h/x?api_key=kkkk"],
+			}),
+			{
+				path: "//[REDACTED]@h/x",
+				url: ["//[REDACTED]@h/x?api_key=[REDACTED]"],
+			},
+		);
+	});
+
+	it("is otherwise unchanged", () => {
+		const log = { path: "//h.example/x", url: "//h.example:8080/a@b" };
+		assert.deepEqual(redactLogHeaders(log), log);
+	});
+});
+
+describe("a list of hosts in a log or audit record", () => {
+	const sent = "u:p4ss@h.example:8080";
+	const shown = "[REDACTED]@h.example:8080";
+
+	for (const key of ["hosts", "custom_hosts", "customHosts", "host"]) {
+		it(`is masked under ${key} by every read`, () => {
+			for (const [value, masked] of [
+				[sent, shown],
+				[
+					[sent, "h2.example"],
+					[shown, "h2.example"],
+				],
+			]) {
+				const record = { [key]: value };
+				const out = { [key]: masked };
+				assert.deepEqual(redactLogHeaders(record), out);
+				assert.deepEqual(redactAuditQueryParams(record), out);
+				assert.equal(
+					redactAuditQueryParams(JSON.stringify(record)),
+					JSON.stringify(out),
+				);
+				assert.equal(
+					redactAuditRequestBody(JSON.stringify(record), "/v1/configs", ""),
+					JSON.stringify(out),
+				);
+			}
+		});
+	}
+
+	it("isn't widened to config reads or the write guard", () => {
+		const config = { hosts: [sent] };
+		assert.deepEqual(redactCredentials(config), config);
+	});
+
+	it("is otherwise unchanged", () => {
+		const record = { hosts: ["h.example", "h2.example:1"], custom_hosts: [] };
+		assert.deepEqual(redactLogHeaders(record), record);
+		const raw = JSON.stringify(record);
+		assert.equal(redactAuditRequestBody(raw, "/v1/configs", ""), raw);
+	});
+});
+
+describe("search text under a log's query", () => {
+	it("stays readable when it only opens like JSON", () => {
+		for (const query of ["[urgent] why did it fail", "{name} is empty"]) {
+			assert.deepEqual(redactLogHeaders({ query }), { query });
+		}
+	});
+
+	it("still loses a URL's credentials", () => {
+		assert.deepEqual(
+			redactLogHeaders({ query: "[a] https://h/x?api_key=kkkk" }),
+			{ query: "[a] https://h/x?api_key=[REDACTED]" },
+		);
+	});
+
+	it("is withheld when it is cut-off JSON or real parameters", () => {
+		const cut = '{"api_key": "kkkk';
+		assert.deepEqual(redactLogHeaders({ query: cut }), {
+			query: "[REDACTED]",
+		});
+		assert.deepEqual(redactLogHeaders({ query_params: "[a] b" }), {
+			query_params: "[REDACTED]",
+		});
+	});
+});
+
+describe("query parameters given as a list", () => {
+	const listed = [
+		{ name: "api_key", value: "kkkk-1" },
+		{ key: "password", value: "kkkk-2" },
+		["sig", "kkkk-3"],
+		{ name: "url", value: "https://u:p4ss@h/x", note: "n" },
+		["custom_host", "u:p4ss@h"],
+		{ name: "page", value: "2" },
+		{ name: "api_key_id", value: "5" },
+		["api_key", ""],
+		["ids", ["a", "b"]],
+	];
+	const masked = [
+		{ name: "api_key", value: "[REDACTED]" },
+		{ key: "password", value: "[REDACTED]" },
+		["sig", "[REDACTED]"],
+		{ name: "url", value: "https://[REDACTED]@h/x", note: "n" },
+		["custom_host", "[REDACTED]@h"],
+		{ name: "page", value: "2" },
+		{ name: "api_key_id", value: "5" },
+		["api_key", ""],
+		["ids", ["a", "b"]],
+	];
+
+	it("is masked by the audit read", () => {
+		assert.deepEqual(redactAuditQueryParams(listed), masked);
+		assert.equal(
+			redactAuditQueryParams(JSON.stringify(listed)),
+			JSON.stringify(masked),
+		);
+	});
+
+	for (const key of ["query_params", "queryParams", "query"]) {
+		it(`is masked in a gateway log under ${key}`, () => {
+			assert.deepEqual(redactLogHeaders({ request: { [key]: listed } }), {
+				request: { [key]: masked },
+			});
+			assert.deepEqual(redactLogHeaders({ [key]: JSON.stringify(listed) }), {
+				[key]: JSON.stringify(masked),
+			});
+			assert.deepEqual(
+				redactLogHeaders({ [key]: { api_key: "kkkk", page: "2" } }),
+				{ [key]: { api_key: "[REDACTED]", page: "2" } },
+			);
+			assert.deepEqual(redactLogHeaders({ [key]: "api_key=kkkk&page=2" }), {
+				[key]: "api_key=[REDACTED]&page=2",
+			});
+		});
+	}
+
+	it("leaves ordinary lists as they were", () => {
+		for (const value of [
+			{ ids: ["a", "b"] },
+			{ filters: [["a", "b"]], ids: ["api_key", "b"] },
+			["a", "b"],
+			["api_key", "b"],
+		]) {
+			assert.deepEqual(redactAuditQueryParams(value), value);
+			const raw = JSON.stringify(value);
+			assert.equal(redactAuditQueryParams(raw), raw);
+			assert.deepEqual(redactLogHeaders({ query_params: value }), {
+				query_params: value,
+			});
+		}
+	});
+
+	it("is cut off at the depth cap", () => {
+		let value: unknown = [{ name: "api_key", value: "kkkk" }];
+		for (let i = 0; i < 100; i++) value = { a: value };
+		for (const out of [
+			redactAuditQueryParams(value),
+			redactLogHeaders({ query: value }),
+		]) {
+			assert.ok(!JSON.stringify(out).includes("kkkk"));
+		}
+	});
+});
+
+describe("an API key ID in a log path or URL", () => {
+	it("stays readable, as the audit read shows it", () => {
+		const log = {
+			path: "/v1/x?api_key_id=5",
+			url: "https://h.example/x?api_key_ids=5,6",
+			custom_host: "https://h.example/x?api_key_id=5",
+		};
+		assert.deepEqual(redactLogHeaders(log), log);
+	});
+
+	it("doesn't unmask the key itself", () => {
+		assert.deepEqual(
+			redactLogHeaders({ path: "/v1/x?api_key_id=5&api_key=kkkk" }),
+			{ path: "/v1/x?api_key_id=5&api_key=[REDACTED]" },
 		);
 	});
 });

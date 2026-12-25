@@ -1846,3 +1846,87 @@ describe("a user and password in a URL in error text", () => {
 		}
 	});
 });
+
+describe("a user and password after an odd scheme in error text", () => {
+	it("is masked", () => {
+		for (const scheme of ["my_db", "_https", "9", "9a", ""]) {
+			assert.equal(
+				redactErrorText(`cannot reach ${scheme}://u:p4ss@h.example/x`),
+				`cannot reach ${scheme}://${MASK}@h.example/x`,
+			);
+		}
+	});
+
+	it("is masked up to the last @ of the authority", () => {
+		for (const scheme of ["my_db", "https"]) {
+			assert.equal(
+				redactErrorText(`${scheme}://u:p4@ss@h.example/x`),
+				`${scheme}://${MASK}@h.example/x`,
+			);
+		}
+	});
+
+	it("gets no second marker", () => {
+		for (const text of [
+			`my_db://${MASK}@h`,
+			`https://${MASK}@h`,
+			`my_db://u:p4ss@h and https://u:p4ss@h`,
+		]) {
+			const out = redactErrorText(text);
+			assert.ok(!out.includes("p4ss"), out);
+			assert.ok(!out.includes(`${MASK}${MASK}`), out);
+			assert.equal(redactErrorText(out), out);
+		}
+	});
+
+	it("leaves an address with no :// before it", () => {
+		for (const text of [
+			"mail ops@example.com",
+			"see my_db://h.example/x or mail ops@example.com",
+			"see my_db://h.example then ops@example.com",
+		]) {
+			assert.equal(redactErrorText(text), text);
+		}
+	});
+
+	it("doesn't cut a sent secret that another step removes whole", () => {
+		for (const secret of ["Hk7Lq2_5://Zt9pXa@Qm4", "Hk7Lq2@Zt9pXaQm4"]) {
+			assert.equal(
+				redactErrorText(`rejected my_db://${secret} now`, (text) =>
+					text.replaceAll(secret, MASK),
+				),
+				`rejected my_db://${MASK} now`,
+			);
+		}
+	});
+
+	it("is found in linear time", () => {
+		for (const text of [
+			`_://${"a".repeat(200_000)}`,
+			"_://u".repeat(40_000),
+			"://".repeat(70_000),
+			`_://${"@".repeat(200_000)}`,
+			`detail: password:${"//a@".repeat(50_000)}`,
+			`detail: ${"password://a@b ".repeat(10_000)}`,
+			`detail: password://a@${"b://c@".repeat(30_000)}d`,
+		]) {
+			const started = performance.now();
+			redactErrorText(text);
+			assert.ok(performance.now() - started < 1000, text.slice(0, 20));
+		}
+	});
+});
+
+describe("a credential name read as a URL scheme after a harmless name", () => {
+	it("has its whole value masked", () => {
+		for (const [text, masked] of [
+			["detail: password://a@b", `detail: password:${MASK}`],
+			["detail=secret://a@Zt9pXaQm4/x now", `detail=secret:${MASK} now`],
+			["note: password://a@b://c@Zt9pXaQm4", `note: password:${MASK}`],
+			["detail: api-key://a@Zt9pXaQm4, then", `detail: api-key:${MASK}, then`],
+		] as const) {
+			assert.equal(redactErrorText(text), masked);
+			assert.equal(redactErrorText(masked), masked);
+		}
+	});
+});

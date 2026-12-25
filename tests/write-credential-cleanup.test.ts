@@ -373,6 +373,23 @@ const WRITES: Write[] = [
 		ordinary: "cannot reach llm.example.com:8080",
 	},
 	{
+		label: "insert_log, a custom host header that joins two hosts",
+		tool: "insert_log",
+		args: {
+			request_headers: {
+				"x-portkey-custom-host":
+					"made-up-log-user-186:made-up-log-pass-187@a.example.com, made-up-log-user-188:made-up-log-pass-189@b.example.com",
+			},
+		},
+		secrets: [
+			"made-up-log-user-186",
+			"made-up-log-pass-187",
+			"made-up-log-user-188",
+			"made-up-log-pass-189",
+		],
+		ordinary: "cannot reach a.example.com or b.example.com",
+	},
+	{
 		label: "insert_log, a config ID header",
 		tool: "insert_log",
 		args: {

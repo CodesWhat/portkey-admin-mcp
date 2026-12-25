@@ -362,8 +362,12 @@ export function insertLogSecrets(
 		]) {
 			if (isCredentialHeaderName(name)) secret.push(value);
 			// Can hold a user and password with no scheme before them.
-			else if (name.toLowerCase() === "x-portkey-custom-host")
-				custom_host.push(value);
+			else if (name.toLowerCase() === "x-portkey-custom-host") {
+				// A comma can join two hosts, and only the first one's credentials
+				// are found in the whole value. A password can hold a comma, so the
+				// whole value stays too.
+				custom_host.push(value, ...value.split(",").map((part) => part.trim()));
+			}
 			// The config header: an ID, or inline JSON.
 			else if (!isPlainHeaderName(name)) configs.push(parsedConfig(value));
 			else plain.push(value);
