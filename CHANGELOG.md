@@ -26,6 +26,8 @@ release until that reference and the release notes say so.
 - A prompt tool's `parameters` or `input_schema` could show a value held under an `auth` key, for example inside `default` or `examples`, on a read and in a failed write's error and log line. It's masked now. A parameter named `auth` keeps its schema.
 - When Portkey answered a successful request with something that wasn't JSON, the error quoted the start of it. If that was a key you'd sent, part of it showed in the error and the log. The error now gives the request and HTTP status without any of the body.
 - `update_log_export` with nothing to change sent an empty update and reported success. It's refused now.
+- `create_virtual_key` refused `aws_auth_type: "serviceRole"` on its own, and AWS, Vertex service account or Azure Entra credentials passed only through `secret_mappings`. It now sends them, and Portkey checks the rest.
+- `create_virtual_key` accepted an incomplete AWS credential, such as an access key ID with no secret. It now refuses it before sending anything and names what's missing. A blank value counts as missing for AWS auth. If an `aws_auth_type` in the wrong case gets refused, the error gives the right spelling.
 
 ## [0.17.1] - 2026-12-24
 
