@@ -22,6 +22,7 @@ release until that reference and the release notes say so.
 
 ### Changed
 
+- Rewrote the descriptions of the usage-limit list and create tools, both SCIM mapping tool sets and the two guardrail MCP-server write tools, so it's clearer which one to call. Behaviour is unchanged.
 - Masked output shows a null or empty credential as it is stored, not as `[REDACTED]`. This applies to every tool that masks credentials. Inside header maps such as `custom_headers`, every value still reads as `[REDACTED]`, null and empty ones included.
 - Masking now also covers `extra_headers`, the `user:password@` part of any URL, and the values of credential query parameters such as `api-key`, `sig`, `code`, `token` and `key`, whether `&` or `;` separates them. This covers configs, integration configurations, guardrails, secret references, API key `model_config`, audit log request bodies, and the URL fields of MCP integrations and MCP servers. A URL masked this way is refused if you send it back unchanged.
 

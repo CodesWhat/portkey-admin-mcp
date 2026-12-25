@@ -371,7 +371,7 @@ export function registerOrganisationTools(
 		"list_scim_group_mappings",
 		{
 			description:
-				"List SCIM group to workspace role mappings through the organisation auth settings API, with page, page_size and workspace, group and role filters. Use this with an organisation API key that has the organisation_auth.read scope. list_scim_workspace_mappings lists SCIM group to workspace mappings through the older /scim/workspaces route instead. Use this one when you also need to change a mapping's role with update_scim_group_mapping, which the /scim/workspaces tools cannot do; mapping ids are not interchangeable between the two sets of tools. Returns total_count and the current page.",
+				"List SCIM group to workspace role mappings through the organisation auth settings API (organisation API key, organisation_auth.read scope). Pick this over list_scim_workspace_mappings (older /scim/workspaces route) when you'll change a role; a mapping id from one set doesn't work in the other. Filter by workspace, group or role; returns total_count and the current page.",
 			inputSchema: ListScimGroupMappingsRequestSchema.shape,
 		},
 		async (params) =>
@@ -381,7 +381,7 @@ export function registerOrganisationTools(
 		"create_scim_group_mapping",
 		{
 			description:
-				"Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
+				"Map a SCIM group to a workspace role (admin, manager or member) through the organisation auth settings API (organisation API key, organisation_auth.update scope). Prefer it to create_scim_workspace_mapping (older /scim/workspaces route) since the role can be updated later; a mapping id from one set doesn't work in the other. This changes who gets access automatically. Provide scim_group_id or scim_group_name; a new name is created. Reposting returns the existing mapping.",
 			inputSchema: CreateScimGroupMappingRequestSchema,
 			annotations: { idempotentHint: true },
 		},
@@ -392,7 +392,7 @@ export function registerOrganisationTools(
 		"update_scim_group_mapping",
 		{
 			description:
-				"Change the role an existing SCIM group mapping grants, which changes workspace access for every member of that group. Only the role changes; the workspace and group stay as they are. Inspect list_scim_group_mappings first. There is no equivalent in the /scim/workspaces tools, which can only create and delete. Repeating the same role is safe. Returns the mapping. Requires an organisation API key with the organisation_auth.update scope.",
+				"Change a SCIM group mapping's role through the organisation auth settings API (organisation API key, organisation_auth.update scope). The /scim/workspaces tools can't update, and a mapping id from that set doesn't work here; get the id from list_scim_group_mappings. This changes access for every group member; workspace and group stay as they are. Repeating a role is safe. Returns the mapping.",
 			inputSchema: UPDATE_SCIM_GROUP_MAPPING_INPUT,
 			annotations: POLICY_WRITE_ANNOTATIONS,
 		},
@@ -405,7 +405,7 @@ export function registerOrganisationTools(
 		"delete_scim_group_mapping",
 		{
 			description:
-				"Delete a SCIM group mapping by id through the organisation auth settings API, so the group stops granting that workspace role. Other mappings for the same SCIM group are not affected, and the SCIM group and workspace are not deleted. Inspect list_scim_group_mappings first. delete_scim_workspace_mapping does the same through the older /scim/workspaces route using a mapping_id from list_scim_workspace_mappings; use the tool that matches where the id came from. Requires an organisation API key with the organisation_auth.update scope.",
+				"Delete a SCIM group mapping through the organisation auth settings API (organisation API key, organisation_auth.update scope), so the group stops granting that workspace role. Use it for ids from list_scim_group_mappings; a mapping id from the /scim/workspaces set doesn't work here (use delete_scim_workspace_mapping). Other mappings, the SCIM group and the workspace are not deleted.",
 			inputSchema: SCIM_MAPPING_LOOKUP,
 		},
 		async ({ id }) =>

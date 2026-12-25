@@ -1832,7 +1832,7 @@
 		},
 		{
 			"name": "list_scim_group_mappings",
-			"description": "List SCIM group to workspace role mappings through the organisation auth settings API, with page, page_size and workspace, group and role filters. Use this with an organisation API key that has the organisation_auth.read scope. list_scim_workspace_mappings lists SCIM group to workspace mappings through the older /scim/workspaces route instead. Use this one when you also need to change a mapping's role with update_scim_group_mapping, which the /scim/workspaces tools cannot do; mapping ids are not interchangeable between the two sets of tools. Returns total_count and the current page.",
+			"description": "List SCIM group to workspace role mappings through the organisation auth settings API (organisation API key, organisation_auth.read scope). Pick this over list_scim_workspace_mappings (older /scim/workspaces route) when you'll change a role; a mapping id from one set doesn't work in the other. Filter by workspace, group or role; returns total_count and the current page.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1875,7 +1875,7 @@
 		},
 		{
 			"name": "create_scim_group_mapping",
-			"description": "Map a SCIM group onto a workspace with a role (admin, manager or member) through the organisation auth settings API, changing who gets workspace access automatically. Provide scim_group_id or scim_group_name; a name that does not exist yet is created. Posting the same mapping again returns the existing mapping. create_scim_workspace_mapping does the same through the older /scim/workspaces route; prefer this one with an organisation API key that has the organisation_auth.update scope, since its mappings can be updated with update_scim_group_mapping. Returns the mapping.",
+			"description": "Map a SCIM group to a workspace role (admin, manager or member) through the organisation auth settings API (organisation API key, organisation_auth.update scope). Prefer it to create_scim_workspace_mapping (older /scim/workspaces route) since the role can be updated later; a mapping id from one set doesn't work in the other. This changes who gets access automatically. Provide scim_group_id or scim_group_name; a new name is created. Reposting returns the existing mapping.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1913,7 +1913,7 @@
 		},
 		{
 			"name": "update_scim_group_mapping",
-			"description": "Change the role an existing SCIM group mapping grants, which changes workspace access for every member of that group. Only the role changes; the workspace and group stay as they are. Inspect list_scim_group_mappings first. There is no equivalent in the /scim/workspaces tools, which can only create and delete. Repeating the same role is safe. Returns the mapping. Requires an organisation API key with the organisation_auth.update scope.",
+			"description": "Change a SCIM group mapping's role through the organisation auth settings API (organisation API key, organisation_auth.update scope). The /scim/workspaces tools can't update, and a mapping id from that set doesn't work here; get the id from list_scim_group_mappings. This changes access for every group member; workspace and group stay as they are. Repeating a role is safe. Returns the mapping.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -1941,7 +1941,7 @@
 		},
 		{
 			"name": "delete_scim_group_mapping",
-			"description": "Delete a SCIM group mapping by id through the organisation auth settings API, so the group stops granting that workspace role. Other mappings for the same SCIM group are not affected, and the SCIM group and workspace are not deleted. Inspect list_scim_group_mappings first. delete_scim_workspace_mapping does the same through the older /scim/workspaces route using a mapping_id from list_scim_workspace_mappings; use the tool that matches where the id came from. Requires an organisation API key with the organisation_auth.update scope.",
+			"description": "Delete a SCIM group mapping through the organisation auth settings API (organisation API key, organisation_auth.update scope), so the group stops granting that workspace role. Use it for ids from list_scim_group_mappings; a mapping id from the /scim/workspaces set doesn't work here (use delete_scim_workspace_mapping). Other mappings, the SCIM group and the workspace are not deleted.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2332,7 +2332,7 @@
 		},
 		{
 			"name": "list_scim_workspace_mappings",
-			"description": "List identity-provider SCIM group mappings that automatically grant Portkey workspace roles. Use it to audit provisioned access or obtain mapping_id before delete_scim_workspace_mapping; filter by workspace, group, or role and page through large directories. This reads mappings only and does not query individual workspace members. This is the older /scim/workspaces route. With an organisation API key that has the organisation_auth.read scope, list_scim_group_mappings reads the organisation auth settings API instead, with page/page_size paging and ids that update_scim_group_mapping accepts. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "List SCIM group to workspace role mappings through the older /scim/workspaces route, using the server's Portkey API key (no specific scope is documented). With organisation_auth.read, prefer list_scim_group_mappings (organisation auth settings API), whose roles can be updated; a mapping id from one set doesn't work in the other. Use this to audit access or get mapping_id for delete_scim_workspace_mapping; filter by workspace, group or role. It doesn't list workspace members. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2374,7 +2374,7 @@
 		},
 		{
 			"name": "create_scim_workspace_mapping",
-			"description": "Map one identity-provider SCIM group to a Portkey workspace role so current and future group members receive access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the Portkey SCIM group before the IdP provisions it. Use list_scim_groups to discover existing groups and list_workspaces for the workspace ID. This changes access provisioning and is distinct from add_workspace_member, which grants one user directly. This is the older /scim/workspaces route and its mappings cannot be updated, only deleted; create_scim_group_mapping is the organisation auth settings equivalent, usable with an organisation API key that has the organisation_auth.update scope, and its mappings can be changed with update_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Map a SCIM group to a workspace role through the older /scim/workspaces route, using the server's Portkey API key (no specific scope is documented). With organisation_auth.update, prefer create_scim_group_mapping (organisation auth settings API), since mappings made here can't be updated; a mapping id from one set doesn't work in the other. Current and future group members get access automatically. Provide exactly one of scim_group_id or scim_group_name; a name can pre-create the group before the IdP provisions it. Find groups with list_scim_groups and workspaces with list_workspaces. To grant one user, use add_workspace_member. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -2411,7 +2411,7 @@
 		},
 		{
 			"name": "delete_scim_workspace_mapping",
-			"description": "Delete a SCIM group-to-workspace mapping by mapping_id and stop future group updates from affecting that workspace. Existing provisioned members remain in the workspace and must be managed separately. Inspect list_scim_workspace_mappings first; this does not delete the identity-provider group or the Portkey workspace. Use it with a mapping_id from list_scim_workspace_mappings; ids from list_scim_group_mappings belong to delete_scim_group_mapping. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"description": "Delete a SCIM group to workspace mapping through the older /scim/workspaces route, using the server's Portkey API key (no specific scope is documented). Use it for a mapping_id from list_scim_workspace_mappings; a mapping id from the organisation auth settings set doesn't work here (use delete_scim_group_mapping). Later group updates stop affecting the workspace; provisioned members remain. The IdP group and workspace are not deleted. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11205,7 +11205,7 @@
 		},
 		{
 			"name": "replace_guardrail_mcp_servers",
-			"description": "Replace the complete MCP-server mapping set for one guardrail. Requires a guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. Read list_guardrail_mcp_servers first. Repeating the same complete map is safe.",
+			"description": "Replace the complete MCP-server mapping set for one guardrail with target mcp_tools. Any existing server omitted from mcp_servers is removed, and an empty object clears all mappings. To add or update one server and keep the rest, use upsert_guardrail_mcp_server. Read list_guardrail_mcp_servers first. Repeating the same map is safe.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11261,7 +11261,7 @@
 		},
 		{
 			"name": "upsert_guardrail_mcp_server",
-			"description": "Create or replace one guardrail mapping for one MCP server without changing mappings for other servers. Requires a guardrail with target mcp_tools. run_on defaults to both input and output. Use list_guardrail_mcp_servers to inspect the current mapping set first. Repeating the same mapping is safe.",
+			"description": "Add or update one MCP-server mapping on a guardrail with target mcp_tools, leaving other servers' mappings unchanged. To set the whole list and remove links left out, use replace_guardrail_mcp_servers. run_on defaults to both input and output. Use list_guardrail_mcp_servers to inspect the current set first. Repeating the same mapping is safe.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11752,7 +11752,7 @@
 		},
 		{
 			"name": "list_usage_limits",
-			"description": "List cumulative cost or token usage-limit policies with current conditions, grouping, reset schedule, status, and scope. Filter by workspace, policy type, status, and pagination.",
+			"description": "List cumulative cost or token budget policies; returns total and each policy's id, limit, conditions, grouping, reset schedule, status and scope. Use list_rate_limits for per-minute to per-week throttles, and list_usage_limit_entities for one policy's usage per grouped value. Filter by workspace, type or status; pages start at 0.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -11825,7 +11825,7 @@
 		},
 		{
 			"name": "create_usage_limit",
-			"description": "Create a cumulative cost or token usage-limit policy with non-empty conditions and grouping. A periodic reset can be weekly, monthly, or omitted for a cumulative lifetime limit.",
+			"description": "Create a cumulative cost or token budget policy and return its id. For request or token throttling use create_rate_limit; for one API key's own budget use create_api_key or update_api_key. Conditions and group_by must be non-empty; type and group_by can't be updated later. Reset is weekly, monthly, or omitted for a lifetime limit.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
