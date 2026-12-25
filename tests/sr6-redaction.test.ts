@@ -1447,10 +1447,8 @@ describe("a sent secret the first pattern pass cuts", () => {
 	for (const [secret, text, shown] of cut) {
 		it(`leaves none of ${secret} in ${text}`, () => {
 			const sent = { client_secret: secret };
-			const out = redactErrorText(
-				`${text.replace("$", secret)}, then ${text.replace("$", secret)}`,
-				exact(sent),
-			);
+			const filled = text.split("$").join(secret);
+			const out = redactErrorText(`${filled}, then ${filled}`, exact(sent));
 			assert.ok(out.includes(shown), out);
 			for (const part of ["q7", "zx9", "w9", "zz", "w1"]) {
 				assert.ok(!out.includes(part), out);
