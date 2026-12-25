@@ -17,11 +17,12 @@ import type {
 	ApiKey,
 	ApiKeyRateLimit,
 	ApiKeyUsageLimits,
+	UpdateApiKeyRequest,
 	VirtualKey,
 	VirtualKeyRateLimit,
 	VirtualKeyUsageLimits,
 } from "../services/keys.service.js";
-import { jsonResult, withoutNullValues } from "./utils.js";
+import { jsonResult, scrubWriteErrors, withoutNullValues } from "./utils.js";
 
 const virtualKeySecretMappingSchema = z.object({
 	target_field: z
@@ -551,6 +552,20 @@ function formatVirtualKey(key: VirtualKey): {
 }
 
 /**
+ * A key's defaults with the config override flag it really has. The API returns
+ * the flag at the top level, as 0, 1 or null, and can hold a stale false under
+ * `defaults` for a key with nothing set, which sent back would lock the config.
+ * The nested value only counts when there's no top-level field.
+ */
+function defaultsWithOverride(apiKey: ApiKey): ApiKey["defaults"] {
+	const { allow_config_override: flag, defaults } = apiKey;
+	if (flag === undefined) return defaults;
+	const { allow_config_override: _nested, ...rest } = defaults ?? {};
+	if (flag === null) return defaults ? rest : null;
+	return { ...rest, allow_config_override: Boolean(flag) };
+}
+
+/**
  * list_api_keys omits reset_usage to keep list payloads lean; get_api_key
  * surfaces it between expires_at and created_at. Both share the same
  * usage_limits/rate_limits mapping via formatKeyUsageLimits/formatKeyRateLimits
@@ -589,7 +604,7 @@ function formatApiKeySummary(apiKey: ApiKey): {
 		scopes: apiKey.scopes,
 		usage_limits: formatKeyUsageLimits(apiKey.usage_limits),
 		rate_limits: formatKeyRateLimits(apiKey.rate_limits),
-		defaults: apiKey.defaults,
+		defaults: defaultsWithOverride(apiKey),
 		alert_emails: apiKey.alert_emails,
 		expires_at: apiKey.expires_at,
 		allowed_ips: apiKey.allowed_ips,
@@ -638,7 +653,7 @@ function formatApiKey(
 		scopes: apiKey.scopes,
 		usage_limits: formatKeyUsageLimits(apiKey.usage_limits),
 		rate_limits: formatKeyRateLimits(apiKey.rate_limits),
-		defaults: apiKey.defaults,
+		defaults: defaultsWithOverride(apiKey),
 		alert_emails: apiKey.alert_emails,
 		expires_at: apiKey.expires_at,
 		reset_usage: apiKey.reset_usage,
@@ -956,11 +971,11 @@ export function registerKeysTools(
 			const defaults =
 				Object.keys(suppliedDefaults).length > 0
 					? {
-							...withoutNullValues((await readKey()).defaults),
+							...withoutNullValues(defaultsWithOverride(await readKey())),
 							...suppliedDefaults,
 						}
 					: undefined;
-			const result = await service.keys.updateApiKey(params.id, {
+			const body: UpdateApiKeyRequest = {
 				name: params.name,
 				description: params.description,
 				scopes: params.scopes,
@@ -981,7 +996,10 @@ export function registerKeysTools(
 				...(params.rotation_policy !== undefined
 					? { rotation_policy: params.rotation_policy }
 					: {}),
-			});
+			};
+			const result = await scrubWriteErrors(body, () =>
+				service.keys.updateApiKey(params.id, body),
+			);
 
 			return jsonResult({
 				message: `Successfully updated API key "${params.id}"`,

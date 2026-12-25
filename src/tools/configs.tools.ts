@@ -5,12 +5,10 @@ import {
 	diffRedactedForResult,
 	redactCredentials,
 } from "../lib/credential-redaction.js";
-import { FetchError } from "../lib/fetch.js";
 import { CurrentPageSchema, PageSizeSchema } from "../lib/schemas.js";
-import { scrubSentCredentials } from "../lib/sent-credentials.js";
 import type { ConfigDetails } from "../services/configs.service.js";
 import type { PortkeyService } from "../services/index.js";
-import { jsonResult } from "./utils.js";
+import { jsonResult, scrubWriteErrors } from "./utils.js";
 
 // Objects and nested targets stay loosely typed to keep tools/list small.
 const looseObject = z.record(z.string(), z.unknown());
@@ -298,26 +296,6 @@ function buildUpdateConfigBody(
 		body.config = mergeConfigDetails(currentConfig ?? {}, config);
 	}
 	return body;
-}
-
-// The error is never changed in place: a timeout is a DOMException, whose
-// message has no setter.
-async function scrubWriteErrors<T>(
-	body: unknown,
-	write: () => Promise<T>,
-): Promise<T> {
-	try {
-		return await write();
-	} catch (error) {
-		const raw = error instanceof Error ? error.message : String(error);
-		const scrubbed = scrubSentCredentials(raw, body);
-		if (scrubbed === raw) throw error;
-		// A new error, since the old one's stack, response and cause hold the text.
-		if (error instanceof FetchError) {
-			throw new FetchError(scrubbed, error.status);
-		}
-		throw new Error(scrubbed);
-	}
 }
 
 const createConfigSchema = z

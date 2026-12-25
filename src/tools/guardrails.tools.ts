@@ -49,6 +49,7 @@ const guardrailFeedbackFields = {
 const guardrailFeedbackSchema = z.looseObject({
 	feedback: z
 		.looseObject(guardrailFeedbackFields)
+		.nullable()
 		.optional()
 		.describe("Feedback to record for this outcome"),
 	...guardrailFeedbackFields,
@@ -68,9 +69,11 @@ const guardrailActionSchema = z.looseObject({
 		.optional()
 		.describe("Whether to run checks one after another"),
 	on_success: guardrailFeedbackSchema
+		.nullable()
 		.optional()
 		.describe("Feedback configuration for successful checks"),
 	on_fail: guardrailFeedbackSchema
+		.nullable()
 		.optional()
 		.describe("Feedback configuration for failed checks"),
 	on_fail_action: z
@@ -101,10 +104,12 @@ const guardrailMcpServerMappingConfigShape = {
 		.describe("Guardrail phases to run for this MCP server"),
 	mcp_integration_capability_ids: z
 		.array(z.string().uuid())
+		.nullable()
 		.optional()
 		.describe("MCP integration capability UUIDs covered by this mapping"),
 	capability_ids: z
 		.array(z.string().uuid())
+		.nullable()
 		.optional()
 		.describe(
 			"Alias for mcp_integration_capability_ids, the name reads return",
@@ -140,16 +145,17 @@ function buildGuardrailMcpServerMapping(
 		);
 	}
 	const sorted = (ids: string[]): string => JSON.stringify([...ids].sort());
+	// A null list is one that was left out.
 	if (
-		mcp_integration_capability_ids !== undefined &&
-		capability_ids !== undefined &&
+		mcp_integration_capability_ids &&
+		capability_ids &&
 		sorted(mcp_integration_capability_ids) !== sorted(capability_ids)
 	) {
 		throw new Error(
 			"capability_ids and mcp_integration_capability_ids differ. Send one of them.",
 		);
 	}
-	const ids = mcp_integration_capability_ids ?? capability_ids;
+	const ids = mcp_integration_capability_ids ?? capability_ids ?? undefined;
 	return {
 		run_on,
 		...(ids === undefined ? {} : { mcp_integration_capability_ids: ids }),

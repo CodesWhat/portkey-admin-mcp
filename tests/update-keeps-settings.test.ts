@@ -6,6 +6,7 @@
  * the way they do for a caller.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer } from "../src/lib/mcp-server.js";
@@ -26,6 +27,7 @@ let originalFetch: typeof globalThis.fetch;
 let calls: Call[];
 let storedRecord: unknown;
 let readFailure: boolean;
+let writeFailure: string | undefined;
 
 beforeEach(() => {
 	process.env.PORTKEY_API_KEY = "test-key-update-keeps-settings";
@@ -34,6 +36,7 @@ beforeEach(() => {
 	calls = [];
 	storedRecord = {};
 	readFailure = false;
+	writeFailure = undefined;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		const body =
@@ -49,6 +52,12 @@ beforeEach(() => {
 				);
 			}
 			return Response.json(storedRecord);
+		}
+		if (writeFailure !== undefined) {
+			return Response.json(
+				{ error: { message: writeFailure } },
+				{ status: 400 },
+			);
 		}
 		if (method === "POST") {
 			return Response.json(
@@ -153,6 +162,12 @@ function workspaceRecord(defaults: Json | null = workspaceDefaults()): Json {
 	};
 }
 
+/** What a write sends back of them: everything but the `object` type tag. */
+function writtenDefaults(): Json {
+	const { object: _object, ...written } = workspaceDefaults();
+	return written;
+}
+
 const DEFAULT_EDITS: Array<[string, unknown]> = [
 	["is_default", 1],
 	["metadata", { env: "staging" }],
@@ -168,7 +183,7 @@ describe("update_workspace keeps the other defaults", () => {
 			await ok("update_workspace", { workspace_id: "ws-1", [field]: value });
 
 			assert.deepEqual(sentBody(), {
-				defaults: { ...workspaceDefaults(), [field]: value },
+				defaults: { ...writtenDefaults(), [field]: value },
 			});
 			assert.equal(reads().length, 1);
 		});
@@ -185,7 +200,7 @@ describe("update_workspace keeps the other defaults", () => {
 			await ok("update_workspace", { workspace_id: "ws-1", [field]: empty });
 
 			assert.deepEqual(sentBody(), {
-				defaults: { ...workspaceDefaults(), [field]: empty },
+				defaults: { ...writtenDefaults(), [field]: empty },
 			});
 		});
 	}
@@ -206,7 +221,7 @@ describe("update_workspace keeps the other defaults", () => {
 			output_guardrails: shown.output_guardrails,
 			user_api_key_config: shown.user_api_key_config,
 		});
-		assert.deepEqual(sentBody(), { defaults: workspaceDefaults() });
+		assert.deepEqual(sentBody(), { defaults: writtenDefaults() });
 	});
 
 	it("shows every default in list_workspaces and the create result", async () => {
@@ -276,6 +291,80 @@ describe("update_workspace keeps the other defaults", () => {
 			defaults: { user_api_key_config: null },
 		});
 	});
+
+	for (const [label, topLevel, nested, sent] of [
+		["the top-level flag over a stale stored one", 1, 0, { is_default: 1 }],
+		["a top-level 0 over a stored 1", 0, 1, { is_default: 0 }],
+		["no flag when the top-level one is null", null, 1, {}],
+		[
+			"the stored flag when there's no top-level one",
+			undefined,
+			1,
+			{
+				is_default: 1,
+			},
+		],
+		["no flag the stored defaults didn't hold", 1, undefined, {}],
+		["no flag stored as null", 1, null, {}],
+	] as const) {
+		it(`sends ${label}`, async () => {
+			storedRecord = {
+				...workspaceRecord({
+					...(nested === undefined ? {} : { is_default: nested }),
+					object: "workspace",
+				}),
+				is_default: topLevel,
+			};
+			await ok("update_workspace", { workspace_id: "ws-1", metadata: {} });
+
+			assert.deepEqual(sentBody(), { defaults: { ...sent, metadata: {} } });
+		});
+	}
+
+	it("scrubs a stored credential that a failed write repeats", async () => {
+		storedRecord = workspaceRecord({
+			metadata: { env: "prod" },
+			a_future_default: { client_secret: "stored-value-4411" },
+		});
+		writeFailure = "rejected stored-value-4411";
+		const result = await callTool("update_workspace", {
+			workspace_id: "ws-1",
+			input_guardrails: [],
+		});
+
+		assert.equal(result.isError, true, result.text);
+		assert.match(result.text, /rejected/);
+		assert.ok(!result.text.includes("stored-value-4411"), result.text);
+	});
+
+	it("scrubs a sent credential that a failed create repeats", async () => {
+		writeFailure = "rejected sent-value-5522";
+		const result = await callTool("create_workspace", {
+			name: "New",
+			metadata: { api_key: "sent-value-5522" },
+		});
+
+		assert.equal(result.isError, true, result.text);
+		assert.match(result.text, /rejected/);
+		assert.ok(!result.text.includes("sent-value-5522"), result.text);
+	});
+
+	for (const [tool, base] of [
+		["update_workspace", { workspace_id: "ws-1" }],
+		["create_workspace", { name: "New" }],
+	] as const) {
+		it(`${tool} gives advice that fits the field holding the mask`, async () => {
+			const result = await callTool(tool, { ...base, description: MARKER });
+
+			assert.equal(result.isError, true, result.text);
+			assert.match(
+				result.text,
+				/Refusing to send \[REDACTED\] at description\./,
+			);
+			assert.match(result.text, /leave that argument out/);
+			assert.ok(!result.text.includes("metadata"), result.text);
+		});
+	}
 
 	it("doesn't write when the read fails", async () => {
 		readFailure = true;
@@ -545,6 +634,8 @@ describe("guardrail feedback is written back as stored", () => {
 				on_fail: { ...nulls },
 			},
 		],
+		["null outcomes", { on_success: null, on_fail: null }],
+		["a null feedback object", { on_fail: { feedback: null } }],
 		[
 			"object metadata under feedback",
 			{ on_fail: { feedback: { value: -1, metadata: { reason: "x" } } } },
@@ -693,6 +784,32 @@ describe("MCP-server mappings keep their capability scope", () => {
 		});
 	}
 
+	for (const { tool, args, sent } of MAPPING_WRITERS) {
+		for (const name of ["capability_ids", "mcp_integration_capability_ids"]) {
+			it(`${tool} treats a null ${name} as left out`, async () => {
+				await ok(tool, args({ run_on: ["input"], [name]: null }));
+				assert.deepEqual(sentBody(), sent({ run_on: ["input"] }));
+			});
+		}
+
+		it(`${tool} takes the list when the other name is null`, async () => {
+			for (const entry of [
+				{
+					capability_ids: [CAPABILITY_ID],
+					mcp_integration_capability_ids: null,
+				},
+				{
+					capability_ids: null,
+					mcp_integration_capability_ids: [CAPABILITY_ID],
+				},
+			]) {
+				calls = [];
+				await ok(tool, args({ run_on: ["input"], ...entry }));
+				assert.deepEqual(sentBody(), sent(WRITTEN_MAPPING));
+			}
+		});
+	}
+
 	it("round trips list_guardrail_mcp_servers into a replace", async () => {
 		storedRecord = [mapping(), mapping(OTHER_SERVER_ID)];
 		const listed = (await ok("list_guardrail_mcp_servers", {
@@ -741,6 +858,29 @@ function keyRecord(defaults: Json | null = keyDefaults()): Json {
 		defaults,
 		alert_emails: [],
 		expires_at: null,
+	};
+}
+
+/** The GET response recorded from the API: nothing set, nested flag false. */
+function recordedKey(): Json {
+	return JSON.parse(
+		readFileSync(
+			new URL("./fixtures/responses/api-keys-get.json", import.meta.url),
+			"utf8",
+		),
+	) as Json;
+}
+
+function overrideRecord(
+	flag: number | boolean | null | undefined,
+	nested: boolean | undefined,
+): Json {
+	return {
+		...keyRecord({
+			config_id: "pc-1",
+			...(nested === undefined ? {} : { allow_config_override: nested }),
+		}),
+		...(flag === undefined ? {} : { allow_config_override: flag }),
 	};
 }
 
@@ -808,6 +948,75 @@ describe("update_api_key keeps the other defaults", () => {
 		assert.deepEqual(sentBody(), {
 			defaults: { metadata: { env: "staging" } },
 		});
+	});
+
+	it("leaves an unset override alone, as recorded from the API", async () => {
+		storedRecord = recordedKey();
+		await ok("update_api_key", { id: KEY_ID, default_config_id: "pc-2" });
+
+		assert.deepEqual(sentBody(), { defaults: { config_id: "pc-2" } });
+	});
+
+	for (const [label, flag, nested, sent] of [
+		["a top-level 0 with nothing nested", 0, undefined, false],
+		["a top-level 1 with nothing nested", 1, undefined, true],
+		["a top-level 0 over a nested true", 0, true, false],
+		["a top-level 1 over a nested false", 1, false, true],
+		["a top-level boolean", true, false, true],
+		["a top-level null over a nested value", null, false, undefined],
+		["the nested value without a top-level field", undefined, false, false],
+	] as const) {
+		it(`sends the override from ${label}`, async () => {
+			storedRecord = overrideRecord(flag, nested);
+			await ok("update_api_key", { id: KEY_ID, default_config_id: "pc-2" });
+
+			assert.deepEqual(sentBody(), {
+				defaults: {
+					config_id: "pc-2",
+					...(sent === undefined ? {} : { allow_config_override: sent }),
+				},
+			});
+		});
+
+		it(`shows the override from ${label}`, async () => {
+			const record = overrideRecord(flag, nested);
+			const expected = {
+				config_id: "pc-1",
+				...(sent === undefined ? {} : { allow_config_override: sent }),
+			};
+			storedRecord = record;
+			const one = await ok("get_api_key", { id: KEY_ID });
+			assert.deepEqual(one.defaults, expected);
+
+			storedRecord = { total: 1, data: [record] };
+			const listed = await ok("list_api_keys", {});
+			assert.deepEqual((listed.api_keys as Json[])[0]?.defaults, expected);
+		});
+	}
+
+	it("lets the caller's override win over the stored one", async () => {
+		storedRecord = overrideRecord(0, undefined);
+		await ok("update_api_key", {
+			id: KEY_ID,
+			default_allow_config_override: true,
+		});
+
+		assert.deepEqual(sentBody(), {
+			defaults: { config_id: "pc-1", allow_config_override: true },
+		});
+	});
+
+	it("scrubs a stored credential that a failed write repeats", async () => {
+		storedRecord = keyRecord({ metadata: { api_key: "stored-value-6633" } });
+		writeFailure = "rejected stored-value-6633";
+		const result = await callTool("update_api_key", {
+			id: KEY_ID,
+			default_config_id: "pc-2",
+		});
+
+		assert.equal(result.isError, true, result.text);
+		assert.match(result.text, /rejected/);
+		assert.ok(!result.text.includes("stored-value-6633"), result.text);
 	});
 
 	it("reads once when the usage limit is merged too", async () => {

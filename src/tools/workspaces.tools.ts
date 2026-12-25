@@ -12,14 +12,21 @@ import {
 import type { PortkeyService } from "../services/index.js";
 import type {
 	CreateScimWorkspaceMappingRequest,
+	CreateWorkspaceRequest,
 	SingleWorkspaceResponse,
+	UpdateWorkspaceRequest,
 	Workspace,
 	WorkspaceDefaults,
 	WorkspaceRateLimit,
 	WorkspaceUsageLimit,
 	WorkspaceUser,
 } from "../services/workspaces.service.js";
-import { formatFullName, jsonResult, withoutNullValues } from "./utils.js";
+import {
+	formatFullName,
+	jsonResult,
+	scrubWriteErrors,
+	withoutNullValues,
+} from "./utils.js";
 
 const scimWorkspaceMappingBaseShape = {
 	workspace_id: z
@@ -311,10 +318,9 @@ const WORKSPACES_TOOL_SCHEMAS = {
 	},
 } as const;
 
-// Metadata goes out as one object, so there's no way to keep one key of it by
-// leaving that key out.
-const MASKED_DEFAULTS_HINT =
-	"metadata is sent whole, so leaving a key out removes it: send the real value, or leave metadata out altogether.";
+// The marker can be in any argument, and some of them go out as one value.
+const MASKED_WORKSPACE_HINT =
+	"Send the real value, or leave that argument out. An object or list argument is sent whole, so leaving out part of it removes that part.";
 
 // Every stored default, minus the `object` type tag. user_api_key_config is a
 // config slug or UUID, but its name reads as an API key to the redactor, so it
@@ -333,6 +339,21 @@ function formatWorkspaceDefaults(
 			? {}
 			: { user_api_key_config: redactCredentials(user_api_key_config) }),
 	};
+}
+
+// The stored defaults, ready to write back: no nulls and no `object` type tag,
+// which isn't a setting. The top-level is_default is the one that counts, so it
+// replaces a stored copy, and never adds one.
+function storedWorkspaceDefaults(
+	workspace: SingleWorkspaceResponse,
+): Record<string, unknown> {
+	const stored = withoutNullValues(workspace.defaults);
+	delete stored.object;
+	if ("is_default" in stored && workspace.is_default !== undefined) {
+		if (workspace.is_default === null) delete stored.is_default;
+		else stored.is_default = workspace.is_default;
+	}
+	return stored;
 }
 
 interface WorkspaceProjectionFields {
@@ -566,8 +587,8 @@ export function registerWorkspacesTools(
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.createWorkspace,
 		},
 		async (params) => {
-			assertNoRedactedMarkers(params, MASKED_DEFAULTS_HINT);
-			const workspace = await service.workspaces.createWorkspace({
+			assertNoRedactedMarkers(params, MASKED_WORKSPACE_HINT);
+			const body: CreateWorkspaceRequest = {
 				name: params.name,
 				slug: params.slug,
 				description: params.description,
@@ -585,7 +606,10 @@ export function registerWorkspacesTools(
 				...(params.rate_limits !== undefined
 					? { rate_limits: params.rate_limits }
 					: {}),
-			});
+			};
+			const workspace = await scrubWriteErrors(body, () =>
+				service.workspaces.createWorkspace(body),
+			);
 			return jsonResult({
 				message: `Successfully created workspace "${params.name}"`,
 				workspace: formatWorkspaceSummary(workspace),
@@ -602,7 +626,7 @@ export function registerWorkspacesTools(
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.updateWorkspace,
 		},
 		async (params) => {
-			assertNoRedactedMarkers(params, MASKED_DEFAULTS_HINT);
+			assertNoRedactedMarkers(params, MASKED_WORKSPACE_HINT);
 			const {
 				workspace_id,
 				is_default,
@@ -629,17 +653,20 @@ export function registerWorkspacesTools(
 			const merged =
 				Object.keys(defaults).length > 0
 					? {
-							...withoutNullValues(
-								(await service.workspaces.getWorkspace(workspace_id)).defaults,
+							...storedWorkspaceDefaults(
+								await service.workspaces.getWorkspace(workspace_id),
 							),
 							...defaults,
 						}
 					: undefined;
 
-			const result = await service.workspaces.updateWorkspace(workspace_id, {
+			const body: UpdateWorkspaceRequest = {
 				...rest,
 				...(merged ? { defaults: merged } : {}),
-			});
+			};
+			const result = await scrubWriteErrors(body, () =>
+				service.workspaces.updateWorkspace(workspace_id, body),
+			);
 			return jsonResult({
 				message: "Successfully updated workspace",
 				success: result.success,
