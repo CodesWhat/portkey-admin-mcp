@@ -44,6 +44,8 @@ export function redactGuardrailChecks(checks: unknown): unknown {
 	});
 }
 
+type Path = ReadonlyArray<string | number>;
+
 // Where a model request or response holds a JSON schema: `response_format`,
 // vLLM's `guided_json`, Gemini's `generationConfig`, Anthropic's `output_format`
 // and `output_config`, and the Responses API's `text.format`, also inside the
@@ -59,19 +61,28 @@ const OUTPUT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
 	["response", "text", "format", "schema"],
 ];
 
-/** `value` without what sits at `path`, which goes into `taken`. */
+/**
+ * `value` without what sits at `path`, which goes into `taken`. Only the objects
+ * and lists on the way are copied, so `value` is left as it was.
+ */
 function takePath(
 	value: unknown,
-	[key = "", ...rest]: readonly string[],
+	[key = "", ...rest]: Path,
 	taken: unknown[],
 ): unknown {
-	if (!isObject(value) || !Object.hasOwn(value, key)) return value;
-	if (rest.length > 0) {
-		return { ...value, [key]: takePath(value[key], rest, taken) };
+	if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) {
+		return value;
 	}
-	const { [key]: found, ...others } = value;
-	taken.push(found);
-	return others;
+	const copy = (Array.isArray(value) ? [...value] : { ...value }) as Record<
+		string | number,
+		unknown
+	>;
+	if (rest.length > 0) copy[key] = takePath(copy[key], rest, taken);
+	else {
+		taken.push(copy[key]);
+		delete copy[key];
+	}
+	return copy;
 }
 
 /**
@@ -89,8 +100,6 @@ export function splitOutputSchemas(value: unknown): {
 	);
 	return { settings, schemas: schemaSecrets(taken) };
 }
-
-type Path = ReadonlyArray<string | number>;
 
 // A config's `override_params` and `default_params` are parts of a model
 // request. Only the schema inside `response_format` is read as one there, and
@@ -247,14 +256,12 @@ export function redactConfigRecord(record: { config?: unknown }): unknown {
  * walked as schemas, so their ordinary words aren't cut.
  */
 export function configSecrets(config: unknown): unknown {
-	const sent = structuredClone(config);
 	const schemas: unknown[] = [];
+	let sent = config;
 	for (const path of configSchemaPaths(config)) {
-		const key = path.at(-1) as string;
-		const holder = holderOf(sent, path);
-		if (holder && isObject(holder[key])) {
-			schemas.push(holder[key]);
-			delete holder[key];
+		// A schema sent as a JSON string stays, for the rules for any string.
+		if (isObject(holderOf(config, path)?.[path.at(-1) as string])) {
+			sent = takePath(sent, path, schemas);
 		}
 	}
 	return { sent, schemas: schemaSecrets(schemas) };

@@ -1609,3 +1609,240 @@ describe("a config's JSON schemas in a failed write", () => {
 		);
 	});
 });
+
+// A host written with no scheme, which only its member name marks as one.
+const SCHEMELESS = "svcuser:zqx-1-made-up-val@llm.example";
+const SCHEMELESS_SECRETS = ["svcuser", "zqx-1-made-up-val"];
+const HOST_ERROR = "could not resolve the upstream host";
+
+const HOST_SCHEMAS: Array<[string, Json]> = [
+	["a custom_host", { type: "object", custom_host: SCHEMELESS }],
+	["a host", { type: "object", host: SCHEMELESS }],
+	[
+		"a custom_host under a header map",
+		{ type: "object", headers: { custom_host: SCHEMELESS } },
+	],
+	[
+		"a list of custom hosts under a header map",
+		{ type: "object", headers: { custom_host: [SCHEMELESS] } },
+	],
+	[
+		"a custom_host under a credential name",
+		{
+			type: "object",
+			properties: {
+				password: { type: "string", custom_host: SCHEMELESS },
+			},
+		},
+	],
+	[
+		"a custom_host in a credential's default",
+		{
+			type: "object",
+			properties: {
+				password: {
+					type: "string",
+					default: { custom_host: SCHEMELESS },
+				},
+			},
+		},
+	],
+];
+
+const logged = (body: Json): [string, Json] => [
+	"insert_log",
+	{
+		request_url: "https://a.example",
+		request_method: "POST",
+		response_status: 200,
+		request_body: body,
+	},
+];
+const toolOf = (parameters: Json) => [
+	{ type: "function", function: { name: "f", parameters } },
+];
+
+/** Every write that walks a JSON schema as a schema. */
+const HOST_WRITES: Array<[string, (schema: Json) => [string, Json]]> = [
+	[
+		"create_config",
+		(s) => [
+			"create_config",
+			{ name: "n", targets: [{ override_params: { guided_json: s } }] },
+		],
+	],
+	[
+		"update_config of a stored config",
+		(s) => {
+			storedRecord = {
+				slug: "pc-1",
+				config: { override_params: { guided_json: s } },
+			};
+			return ["update_config", { slug: "pc-1", cache_mode: "simple" }];
+		},
+	],
+	[
+		"a guardrail write",
+		(s) => [
+			"create_guardrail",
+			{
+				name: "hook",
+				checks: [{ id: "default.jsonSchema", parameters: { schema: s } }],
+				actions: { deny: true },
+			},
+		],
+	],
+	[
+		"a prompt's tools",
+		(s) => ["update_prompt", { prompt_id: "p1", tools: toolOf(s) }],
+	],
+	[
+		"a prompt's functions",
+		(s) => [
+			"update_prompt",
+			{ prompt_id: "p1", functions: [{ name: "f", parameters: s }] },
+		],
+	],
+	[
+		"a prompt's response_format",
+		(s) => [
+			"update_prompt",
+			{
+				prompt_id: "p1",
+				parameters: {
+					response_format: {
+						type: "json_schema",
+						json_schema: { name: "a", schema: s },
+					},
+				},
+			},
+		],
+	],
+	[
+		"a completion's tools",
+		(s) => [
+			"run_prompt_completion",
+			{
+				prompt_id: "p1",
+				variables: {},
+				metadata: { client_id: "c", app: "a", env: "dev" },
+				hyperparameters: { tools: toolOf(s) },
+			},
+		],
+	],
+	["a logged guided_json", (s) => logged({ guided_json: s })],
+	[
+		"a logged response_format",
+		(s) =>
+			logged({
+				response_format: {
+					type: "json_schema",
+					json_schema: { name: "a", schema: s },
+				},
+			}),
+	],
+	["a logged tool", (s) => logged({ tools: toolOf(s) })],
+];
+
+describe("a host with no scheme inside a schema", () => {
+	for (const [write, build] of HOST_WRITES) {
+		for (const [label, hostSchema] of HOST_SCHEMAS) {
+			it(`${write} removes the password of ${label}`, async () => {
+				const [tool, args] = build(hostSchema);
+
+				await assertRemoved(tool, args, SCHEMELESS_SECRETS, HOST_ERROR);
+			});
+		}
+
+		// Only a host member marks such a string as a host, so nothing else is cut.
+		it(`${write} leaves the same words elsewhere`, async () => {
+			const [tool, args] = build({
+				type: "object",
+				description: SCHEMELESS,
+				custom_host: "llm.example",
+			});
+
+			await assertReadable(
+				tool,
+				args,
+				"llm.example refused svcuser with zqx-1-made-up-val",
+			);
+		});
+	}
+});
+
+// A URL member's query is read with no scheme too, again because of its name.
+describe("a query credential in a schema's URL member under a credential name", () => {
+	const query = "/v1?api_key=made-up-query-361";
+	const under = (member: Json) => ({
+		type: "object",
+		properties: { password: { type: "string", ...member } },
+	});
+	const schemas: Array<[string, Json]> = [
+		["a url", under({ url: query })],
+		["an endpoint", under({ endpoint: query })],
+		["a redirect_uri", { type: "object", headers: { redirect_uri: query } }],
+	];
+	for (const [write, build] of HOST_WRITES) {
+		for (const [label, urlSchema] of schemas) {
+			it(`${write} removes the one in ${label}`, async () => {
+				const [tool, args] = build(urlSchema);
+
+				await assertRemoved(tool, args, ["made-up-query-361"], HOST_ERROR);
+			});
+		}
+	}
+});
+
+// The read takes this string for a URL, which a `description` name alone would not.
+describe("a query credential in a schema string with an encoded URL", () => {
+	it("is still removed", async () => {
+		await assertRemoved(
+			"create_guardrail",
+			{
+				name: "hook",
+				checks: [
+					{
+						id: "default.jsonSchema",
+						parameters: {
+							schema: {
+								type: "object",
+								description:
+									"?api_key=made-up-query-351&next=https%3A%2F%2Fa.example",
+							},
+						},
+					},
+				],
+				actions: { deny: true },
+			},
+			["made-up-query-351"],
+			HOST_ERROR,
+		);
+	});
+});
+
+describe("a deeply nested stored config", () => {
+	it("is still written by update_config", async () => {
+		let deep: Json = { type: "string" };
+		for (let level = 0; level < 1500; level += 1) {
+			deep = { type: "object", properties: { child: deep } };
+		}
+		const config = {
+			targets: [{ provider: "openai" }],
+			override_params: { guided_json: deep },
+		};
+		storedRecord = { slug: "pc-1", config };
+
+		const result = await callTool("update_config", {
+			slug: "pc-1",
+			cache_mode: "simple",
+		});
+
+		assert.equal(result.isError, false, result.text.slice(0, 300));
+		const put = calls.find((call) => call.method === "PUT");
+		assert.equal(
+			JSON.stringify(put?.body?.config),
+			JSON.stringify({ ...config, cache: { mode: "simple" } }),
+		);
+	});
+});

@@ -1739,19 +1739,28 @@ export function maskedSecrets(
 	redact: (value: unknown) => unknown,
 ): unknown {
 	const secret: unknown[] = [];
-	const url: string[] = [];
-	const collect = (sent: unknown, shown: unknown) => {
+	const url: unknown[] = [];
+	// Only its member name marks a host or a URL written with no scheme, so that
+	// name is kept. Any other value takes the rules of the list it goes into.
+	const named = (name: string, sent: unknown) =>
+		holdsWholeUrl(normalizeKey(name)) ? { [name]: sent } : sent;
+	const collect = (sent: unknown, shown: unknown, name: string) => {
 		if (sent === shown) return;
-		if (shown === REDACTED) secret.push(sent);
+		if (shown === REDACTED) secret.push(named(name, sent));
 		// A changed string that isn't the marker had a URL credential in it.
-		else if (typeof sent === "string") url.push(sent);
+		else if (typeof sent === "string") url.push(named(name, sent));
 		else if (sent && typeof sent === "object") {
 			for (const [key, value] of Object.entries(sent)) {
-				collect(value, (shown as Record<string, unknown>)[key]);
+				// A list's items keep its name, as the scrubber reads them.
+				collect(
+					value,
+					(shown as Record<string, unknown>)[key],
+					Array.isArray(sent) ? name : key,
+				);
 			}
 		}
 	};
-	for (const value of values) collect(value, redact(value));
+	for (const value of values) collect(value, redact(value), "");
 	return { secret, url };
 }
 
