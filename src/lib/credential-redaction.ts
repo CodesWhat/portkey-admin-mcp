@@ -15,7 +15,7 @@ export const REDACTED = "[REDACTED]";
  * can't overflow the stack, and nothing past the cap comes back unscrubbed.
  * Real logs and configs nest a few levels.
  */
-const MAX_REDACTION_DEPTH = 64;
+export const MAX_REDACTION_DEPTH = 64;
 
 const SENSITIVE_KEY =
 	/(?:secret|password|passwd|passphrase|credential|privatekey|apikey|accesskey|authorization|bearer|cookie|serviceaccountjson)/;
@@ -1719,10 +1719,14 @@ const CHECK_SCHEMA_DEPTH = 3;
 /**
  * A JSON schema that stands on its own, such as a guardrail check's or a model's
  * output schema. It reads like a tool's parameters, except that under a
- * credential name only schema members show.
+ * credential name only schema members show. `depth` is how far down the payload
+ * it sits, so the depth cap falls where the rest of the payload's does.
  */
-export function redactParameterSchema(schema: unknown): unknown {
-	return redactSchema(schema, false, CHECK_SCHEMA_DEPTH, true);
+export function redactParameterSchema(
+	schema: unknown,
+	depth = CHECK_SCHEMA_DEPTH,
+): unknown {
+	return redactSchema(schema, false, depth, true);
 }
 
 /**

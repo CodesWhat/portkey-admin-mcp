@@ -1,4 +1,6 @@
 import {
+	isRedactedKey,
+	MAX_REDACTION_DEPTH,
 	maskedSecrets,
 	redactCredentials,
 	redactParameterSchema,
@@ -18,6 +20,9 @@ export function schemaSecrets(schemas: unknown[]): unknown {
 	return maskedSecrets(schemas, redactParameterSchema);
 }
 
+// Where a JSON schema check's parameters hold the schema.
+const CHECK_SCHEMA_KEYS = ["schema", "jsonSchema"];
+
 /**
  * A guardrail's checks as a read shows them. A check's JSON schema is read as a
  * schema, so a property named like a credential can be written back.
@@ -29,7 +34,7 @@ export function redactGuardrailChecks(checks: unknown): unknown {
 		const check: unknown = checks[index];
 		if (!isObject(check) || !isObject(check.parameters)) return shown;
 		const { parameters } = shown as { parameters: Record<string, unknown> };
-		for (const key of ["schema", "jsonSchema"]) {
+		for (const key of CHECK_SCHEMA_KEYS) {
 			// A schema sent as a JSON string is left to the rules for any string.
 			if (isObject(check.parameters[key])) {
 				parameters[key] = redactParameterSchema(check.parameters[key]);
@@ -83,6 +88,176 @@ export function splitOutputSchemas(value: unknown): {
 		value,
 	);
 	return { settings, schemas: schemaSecrets(taken) };
+}
+
+type Path = ReadonlyArray<string | number>;
+
+// A config's `override_params` and `default_params` are parts of a model
+// request. Only the schema inside `response_format` is read as one there, and
+// `response` belongs to a stream event, not a request.
+const PARAMS_SCHEMA_PATHS: readonly Path[] = [
+	["response_format", "json_schema", "schema"],
+	["response_format", "schema"],
+	...OUTPUT_SCHEMA_PATHS.filter(
+		([key]) => key !== "response_format" && key !== "response",
+	),
+];
+
+// The keys of an `input_guardrails` entry that the gateway reads as actions.
+// Each other key is a check, holding its parameters.
+const GUARDRAIL_ACTION_KEYS: ReadonlySet<string> = new Set([
+	"deny",
+	"on_fail",
+	"on_success",
+	"async",
+	"id",
+	"type",
+	"guardrail_version_id",
+	"sequential",
+]);
+
+/** The objects in a list, with their places in it. */
+function objectsIn(list: unknown): Array<[number, Record<string, unknown>]> {
+	if (!Array.isArray(list)) return [];
+	return [...list.entries()].filter(
+		(entry): entry is [number, Record<string, unknown>] => isObject(entry[1]),
+	);
+}
+
+/** Where a model request's tool and function definitions hold their schemas. */
+function toolSchemaPaths(params: Record<string, unknown>): Path[] {
+	const tools = objectsIn(params.tools).flatMap(([index, tool]) => [
+		["tools", index, "function", "parameters"],
+		["tools", index, "input_schema"],
+		// The Responses API's flat function tool.
+		...(tool.type === "function" ? [["tools", index, "parameters"]] : []),
+	]);
+	const functions = objectsIn(params.functions).map(([index]) => [
+		"functions",
+		index,
+		"parameters",
+	]);
+	return [...tools, ...functions];
+}
+
+/** Where the JSON schema checks of a list of hooks hold their schemas. */
+function hookSchemaPaths(hooks: unknown): Path[] {
+	return objectsIn(hooks).flatMap(([hookIndex, hook]) =>
+		objectsIn(hook.checks)
+			.filter(([, check]) => check.id === "default.jsonSchema")
+			.flatMap(([index]) =>
+				CHECK_SCHEMA_KEYS.map((key) => [
+					hookIndex,
+					"checks",
+					index,
+					"parameters",
+					key,
+				]),
+			),
+	);
+}
+
+/** The same for `input_guardrails` and `output_guardrails` entries. */
+function guardrailSchemaPaths(guardrails: unknown): Path[] {
+	return objectsIn(guardrails).flatMap(([index, guardrail]) =>
+		Object.entries(guardrail).flatMap(([name, check]) => {
+			// A check under a credential name is masked whole.
+			if (GUARDRAIL_ACTION_KEYS.has(name) || isRedactedKey(name)) return [];
+			if (!isObject(check)) return [];
+			// The gateway adds `default.` to a check name with no dot.
+			const id = check.id ?? name;
+			if (id !== "jsonSchema" && id !== "default.jsonSchema") return [];
+			return CHECK_SCHEMA_KEYS.map((key) => [index, name, key]);
+		}),
+	);
+}
+
+/** Every place a config, or one of its targets, can hold a JSON schema. */
+function configSchemaPaths(node: unknown, at: Path = []): Path[] {
+	// A read masks whatever is past the depth cap.
+	if (!isObject(node) || at.length >= MAX_REDACTION_DEPTH) return [];
+	const under = (key: string, paths: Path[]) =>
+		paths.map((path) => [...at, key, ...path]);
+	return [
+		...["override_params", "default_params"].flatMap((key) => {
+			const params = node[key];
+			if (!isObject(params)) return [];
+			return under(key, [...PARAMS_SCHEMA_PATHS, ...toolSchemaPaths(params)]);
+		}),
+		...["before_request_hooks", "after_request_hooks"].flatMap((key) =>
+			under(key, hookSchemaPaths(node[key])),
+		),
+		...["input_guardrails", "output_guardrails"].flatMap((key) =>
+			under(key, guardrailSchemaPaths(node[key])),
+		),
+		...objectsIn(node.targets).flatMap(([index, target]) =>
+			configSchemaPaths(target, [...at, "targets", index]),
+		),
+	];
+}
+
+/** The object in `root` that holds the last step of `path`, if there is one. */
+function holderOf(
+	root: unknown,
+	path: Path,
+): Record<string, unknown> | undefined {
+	let node = root;
+	for (const step of path.slice(0, -1)) {
+		if (!node || typeof node !== "object" || !Object.hasOwn(node, step)) return;
+		node = (node as Record<string | number, unknown>)[step];
+	}
+	return isObject(node) ? node : undefined;
+}
+
+/**
+ * Puts each of `stored`'s JSON schemas, read as a schema, into its masked copy
+ * `shown`. `depth` is how far down the payload the config sits.
+ */
+function showSchemas(shown: unknown, stored: unknown, depth: number): void {
+	for (const path of configSchemaPaths(stored)) {
+		const key = path.at(-1) as string;
+		const schema = holderOf(stored, path)?.[key];
+		const holder = holderOf(shown, path);
+		// What the read masked whole, at the depth cap, stays masked.
+		if (holder && isObject(schema) && isObject(holder[key])) {
+			holder[key] = redactParameterSchema(schema, depth + path.length);
+		}
+	}
+}
+
+/**
+ * A config as a read shows it. Its JSON schemas are read as schemas, so a
+ * property named like a credential can be written back.
+ */
+export function redactConfig(config: unknown): unknown {
+	const shown = redactCredentials(config);
+	showSchemas(shown, config, 0);
+	return shown;
+}
+
+/** `redactConfig` for a config record, such as a dry run's request body. */
+export function redactConfigRecord(record: { config?: unknown }): unknown {
+	const shown = redactCredentials(record) as { config?: unknown };
+	showSchemas(shown.config, record.config, 1);
+	return shown;
+}
+
+/**
+ * What a config write must keep out of errors and logs. Its JSON schemas are
+ * walked as schemas, so their ordinary words aren't cut.
+ */
+export function configSecrets(config: unknown): unknown {
+	const sent = structuredClone(config);
+	const schemas: unknown[] = [];
+	for (const path of configSchemaPaths(config)) {
+		const key = path.at(-1) as string;
+		const holder = holderOf(sent, path);
+		if (holder && isObject(holder[key])) {
+			schemas.push(holder[key]);
+			delete holder[key];
+		}
+	}
+	return { sent, schemas: schemaSecrets(schemas) };
 }
 
 /**

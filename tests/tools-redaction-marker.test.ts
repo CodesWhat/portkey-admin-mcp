@@ -1042,3 +1042,464 @@ describe("organisation auth settings writes reject the redaction marker", () => 
 		assert.deepEqual(calls[0]?.body, settings);
 	});
 });
+
+type Node = Record<string, unknown>;
+
+/** A schema whose credential-named properties hold no values. */
+const plainSchema = {
+	type: "object",
+	properties: {
+		password: { type: "string", minLength: 8, description: "Login" },
+		api_key: { type: "string" },
+	},
+	required: ["password"],
+};
+
+/** The same property with a made-up credential everywhere a value can sit. */
+const loadedSchema = {
+	type: "object",
+	properties: {
+		password: {
+			type: "string",
+			default: "made-up-default-301",
+			const: "made-up-const-302",
+			examples: ["made-up-example-303"],
+			value: "made-up-unknown-304",
+		},
+		api_key: ["made-up-not-a-schema-305"],
+	},
+};
+
+const maskedSchema = {
+	type: "object",
+	properties: {
+		password: {
+			type: "string",
+			default: REDACTED,
+			const: REDACTED,
+			examples: [REDACTED],
+			value: REDACTED,
+		},
+		api_key: REDACTED,
+	},
+};
+
+const tools = (tool: Node) => ({ override_params: { tools: [tool] } });
+const hook = (id: string, parameters: Node) => [
+	{ id: "h", type: "guardrail", checks: [{ id, parameters }] },
+];
+const override = (params: Node) => ({ override_params: params });
+
+/** Every place a config or target holds a JSON schema. */
+const SCHEMA_PLACES: Array<[string, (schema: unknown) => Node]> = [
+	[
+		"override_params.response_format.json_schema.schema",
+		(schema) =>
+			override({
+				response_format: {
+					type: "json_schema",
+					json_schema: { name: "a", schema },
+				},
+			}),
+	],
+	[
+		"override_params.response_format.schema",
+		(schema) => override({ response_format: { type: "json_object", schema } }),
+	],
+	[
+		"override_params.tools[0].function.parameters",
+		(parameters) =>
+			tools({ type: "function", function: { name: "f", parameters } }),
+	],
+	[
+		"override_params.tools[0].parameters",
+		(parameters) => tools({ type: "function", name: "f", parameters }),
+	],
+	[
+		"override_params.tools[0].input_schema",
+		(input_schema) => tools({ name: "f", input_schema }),
+	],
+	[
+		"override_params.functions[0].parameters",
+		(parameters) => override({ functions: [{ name: "f", parameters }] }),
+	],
+	["override_params.guided_json", (guided_json) => override({ guided_json })],
+	[
+		"override_params.generationConfig.responseSchema",
+		(responseSchema) => override({ generationConfig: { responseSchema } }),
+	],
+	[
+		"override_params.generationConfig.responseJsonSchema",
+		(responseJsonSchema) =>
+			override({ generationConfig: { responseJsonSchema } }),
+	],
+	[
+		"override_params.output_format.schema",
+		(schema) => override({ output_format: { type: "json_schema", schema } }),
+	],
+	[
+		"override_params.output_config.format.schema",
+		(schema) => override({ output_config: { format: { schema } } }),
+	],
+	[
+		"override_params.text.format.schema",
+		(schema) => override({ text: { format: { schema } } }),
+	],
+	[
+		"default_params.response_format.json_schema.schema",
+		(schema) => ({
+			default_params: { response_format: { json_schema: { schema } } },
+		}),
+	],
+	[
+		"default_params.tools[0].function.parameters",
+		(parameters) => ({
+			default_params: { tools: [{ function: { parameters } }] },
+		}),
+	],
+	[
+		"before_request_hooks[0].checks[0].parameters.schema",
+		(schema) => ({
+			before_request_hooks: hook("default.jsonSchema", { schema }),
+		}),
+	],
+	[
+		"after_request_hooks[0].checks[0].parameters.jsonSchema",
+		(jsonSchema) => ({
+			after_request_hooks: hook("default.jsonSchema", { jsonSchema }),
+		}),
+	],
+	[
+		'input_guardrails[0]["default.jsonSchema"].schema',
+		(schema) => ({
+			input_guardrails: [{ "default.jsonSchema": { schema }, deny: true }],
+		}),
+	],
+	[
+		"output_guardrails[0].jsonSchema.schema",
+		(schema) => ({
+			output_guardrails: ["guardrail-slug", { jsonSchema: { schema } }],
+		}),
+	],
+	[
+		"output_guardrails[0].mine.schema",
+		(schema) => ({
+			output_guardrails: [{ mine: { id: "default.jsonSchema", schema } }],
+		}),
+	],
+];
+
+// What a read shows beside the schemas, all of it masked as it always was.
+const storedNeighbours = {
+	provider: "openai",
+	api_key: "made-up-provider-key-311",
+	virtual_key: "vk-slug-312",
+	custom_host: "https://u:made-up-host-313@llm.example/v1",
+	forward_headers: ["x-session"],
+	custom_headers: { "x-auth": "made-up-header-314" },
+	metadata: {
+		password: { type: "made-up-metadata-315" },
+		properties: { password: { type: "made-up-metadata-316" } },
+	},
+};
+const shownNeighbours = {
+	provider: "openai",
+	api_key: REDACTED,
+	virtual_key: "vk-slug-312",
+	custom_host: `https://${REDACTED}@llm.example/v1`,
+	forward_headers: ["x-session"],
+	custom_headers: { "x-auth": REDACTED },
+	metadata: {
+		password: REDACTED,
+		properties: { password: REDACTED },
+	},
+};
+
+const storedConfigRecord = (config: unknown) => ({
+	id: "cfg-1",
+	slug: "pc-demo",
+	name: "demo",
+	status: "active",
+	config,
+});
+
+/** `config` as get_config shows it, checked against list_config_versions. */
+async function readConfig(config: unknown): Promise<Node> {
+	getResponse = storedConfigRecord(JSON.stringify(config));
+	const got = parseToolResult(
+		await configTool("get_config")({ slug: "pc-demo" }),
+	).config as Node;
+
+	getResponse = {
+		total: 1,
+		data: [{ version_id: "v1", config: JSON.stringify(config) }],
+	};
+	const listed = parseToolResult(
+		await configTool("list_config_versions")({ slug: "pc-demo" }),
+	);
+	const [version] = listed.versions as Array<{ config: Node }>;
+	assert.deepEqual(version?.config, got);
+	return got;
+}
+
+const nested = (target: Node, neighbours: Node) => ({
+	...neighbours,
+	strategy: { mode: "fallback" },
+	targets: [{ strategy: { mode: "loadbalance" }, targets: [target] }],
+});
+
+describe("a config's JSON schemas on read", () => {
+	for (const [label, at] of SCHEMA_PLACES) {
+		it(`shows a credential-named property in ${label} and writes it back`, async () => {
+			const stored = nested(at(plainSchema), at(plainSchema));
+			const shown = await readConfig(stored);
+			assert.deepEqual(shown, stored);
+
+			for (const write of ["update_config", "create_config"]) {
+				calls = [];
+				getResponse = storedConfigRecord(stored);
+				writeResponse = { id: "cfg-1", version_id: "v2" };
+				await configTool(write)({
+					slug: "pc-demo",
+					name: "demo",
+					targets: shown.targets,
+				});
+				const sent = calls.find((call) => call.method !== "GET")?.body as {
+					config: Node;
+				};
+				assert.deepEqual(sent.config.targets, stored.targets);
+			}
+		});
+
+		it(`masks the values in ${label} and refuses them on write`, async () => {
+			const shown = await readConfig(
+				nested(
+					{ ...at(loadedSchema), ...storedNeighbours },
+					{ ...at(loadedSchema), ...storedNeighbours },
+				),
+			);
+
+			assert.deepEqual(
+				shown,
+				nested(
+					{ ...at(maskedSchema), ...shownNeighbours },
+					{ ...at(maskedSchema), ...shownNeighbours },
+				),
+			);
+			assert.ok(!JSON.stringify(shown).includes("made-up-"));
+			calls = [];
+			for (const dry_run of [false, true]) {
+				await assert.rejects(
+					configTool("update_config")({
+						slug: "pc-demo",
+						targets: [at(maskedSchema)],
+						dry_run,
+					}),
+					/Refusing to send \[REDACTED\]/,
+				);
+			}
+			assert.equal(calls.length, 0);
+		});
+
+		it(`reads ${label} the same way in a dry run`, async () => {
+			const stored = nested(at(loadedSchema), storedNeighbours);
+			getResponse = storedConfigRecord(stored);
+			const dry = parseToolResult(
+				await configTool("update_config")({
+					slug: "pc-demo",
+					targets: [at(plainSchema)],
+					dry_run: true,
+				}),
+			) as {
+				would_send: { config: Node };
+				current: { config: Node };
+				changes: Array<{ path: string; before?: unknown; after?: unknown }>;
+			};
+			const masked = nested(at(maskedSchema), shownNeighbours);
+
+			assert.deepEqual(dry.current.config, masked);
+			assert.deepEqual(dry.would_send.config, {
+				...shownNeighbours,
+				strategy: { mode: "fallback" },
+				targets: [at(plainSchema)],
+			});
+			assert.ok(!JSON.stringify(dry).includes("made-up-"));
+			// The nested target goes, and the schema comes in one level up, so each
+			// change holds what `current` or `would_send` holds at its path.
+			const [was] = masked.targets as Node[];
+			const [now] = dry.would_send.config.targets as Node[];
+			for (const change of dry.changes) {
+				assert.ok(change.path.startsWith("config.targets[0]"), change.path);
+			}
+			assert.deepEqual(
+				dry.changes.find(
+					(change) => change.path === "config.targets[0].targets",
+				),
+				{
+					path: "config.targets[0].targets",
+					op: "remove",
+					before: was?.targets,
+				},
+			);
+			const added = Object.keys(now ?? {})[0] as string;
+			assert.deepEqual(
+				dry.changes.find(
+					(change) => change.path === `config.targets[0].${added}`,
+				)?.after,
+				now?.[added],
+			);
+		});
+	}
+
+	it("lists a changed schema value and keyword as the reads show them", async () => {
+		const target = (value: string, minLength: number) =>
+			override({
+				response_format: {
+					json_schema: {
+						schema: {
+							properties: {
+								password: { type: "string", minLength, default: value },
+								auth: { type: "string", default: value },
+							},
+						},
+					},
+				},
+			});
+		getResponse = storedConfigRecord({
+			targets: [target("made-up-old-321", 8)],
+		});
+		const dry = parseToolResult(
+			await configTool("update_config")({
+				slug: "pc-demo",
+				targets: [target("made-up-new-322", 12)],
+				dry_run: true,
+			}),
+		);
+		const AT =
+			"config.targets[0].override_params.response_format.json_schema.schema.properties";
+
+		assert.deepEqual(dry.changes, [
+			{
+				path: `${AT}.auth.default`,
+				op: "replace",
+				before: REDACTED,
+				after: REDACTED,
+			},
+			{
+				path: `${AT}.password.default`,
+				op: "replace",
+				before: REDACTED,
+				after: REDACTED,
+			},
+			{ path: `${AT}.password.minLength`, op: "replace", before: 8, after: 12 },
+		]);
+	});
+
+	// Nothing here is a known place for a schema, so it reads as any value does.
+	const credential = { password: { type: "made-up-lookalike-331" } };
+	const lookalike = { type: "object", properties: credential };
+	const hidden = { type: "object", properties: { password: REDACTED } };
+	const NOT_SCHEMAS: Array<[string, (value: unknown) => Node]> = [
+		["a schema key of its own", (schema) => ({ schema })],
+		["a parameters key of its own", (parameters) => ({ parameters })],
+		["override_params.schema", (schema) => override({ schema })],
+		["override_params.parameters", (parameters) => override({ parameters })],
+		[
+			"response_format.json_schema with no schema member",
+			(json_schema) => override({ response_format: { json_schema } }),
+		],
+		[
+			"a tool's parameters with no function type",
+			(parameters) => tools({ name: "f", parameters }),
+		],
+		[
+			"another type of tool's parameters",
+			(parameters) => tools({ type: "mcp", parameters }),
+		],
+		["a tool's inputSchema", (inputSchema) => tools({ inputSchema })],
+		[
+			"function_declarations",
+			(parameters) => tools({ function_declarations: [{ parameters }] }),
+		],
+		[
+			"a logged stream event's response",
+			(schema) => override({ response: { text: { format: { schema } } } }),
+		],
+		[
+			"metadata",
+			(schema) => ({
+				metadata: { response_format: { json_schema: { schema } } },
+			}),
+		],
+		[
+			"another check's schema",
+			(schema) => ({
+				before_request_hooks: hook("default.webhook", { schema }),
+			}),
+		],
+		[
+			"a raw check with no plugin name",
+			(schema) => ({
+				before_request_hooks: hook("jsonSchema", { schema }),
+			}),
+		],
+		[
+			"another guardrail check's schema",
+			(schema) => ({
+				input_guardrails: [{ "default.webhook": { schema } }],
+			}),
+		],
+		[
+			"a guardrail key renamed by its id",
+			(schema) => ({
+				input_guardrails: [{ jsonSchema: { id: "default.webhook", schema } }],
+			}),
+		],
+		[
+			"a guardrail action",
+			(schema) => ({
+				input_guardrails: [{ on_fail: { id: "default.jsonSchema", schema } }],
+			}),
+		],
+		[
+			"a mutator",
+			(schema) => ({ input_mutators: [{ jsonSchema: { schema } }] }),
+		],
+	];
+	for (const [label, at] of NOT_SCHEMAS) {
+		it(`keeps ${label} masked`, async () => {
+			const stored = nested(at(lookalike), at(lookalike));
+
+			assert.deepEqual(
+				await readConfig(stored),
+				nested(at(hidden), at(hidden)),
+			);
+		});
+	}
+
+	it("keeps a guardrail check under a credential name masked whole", async () => {
+		const shown = await readConfig({
+			input_guardrails: [
+				{ api_key: { id: "default.jsonSchema", schema: lookalike } },
+			],
+		});
+
+		assert.deepEqual(shown, { input_guardrails: [{ api_key: REDACTED }] });
+	});
+
+	it("leaves a schema sent as a JSON string as it was", async () => {
+		const stored = override({ guided_json: JSON.stringify(loadedSchema) });
+
+		assert.deepEqual(await readConfig(stored), stored);
+	});
+
+	it("keeps a schema nested past the depth cap masked", async () => {
+		let target: Node = override({ guided_json: loadedSchema });
+		for (let level = 0; level < 40; level += 1) target = { targets: [target] };
+
+		const shown = JSON.stringify(await readConfig(target));
+
+		assert.ok(!shown.includes("made-up-"));
+		assert.ok(!shown.includes("properties"));
+	});
+});

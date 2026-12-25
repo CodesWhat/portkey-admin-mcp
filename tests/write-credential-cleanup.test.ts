@@ -20,6 +20,8 @@ let originalFetch: typeof globalThis.fetch;
 let calls: Call[];
 let writeFailure: string | undefined;
 let networkFailure: string | undefined;
+/** When set, a GET succeeds with this, so only the write after it fails. */
+let storedRecord: Json | undefined;
 
 beforeEach(() => {
 	process.env.PORTKEY_API_KEY = "test-key-write-credential-cleanup";
@@ -28,6 +30,7 @@ beforeEach(() => {
 	calls = [];
 	writeFailure = undefined;
 	networkFailure = undefined;
+	storedRecord = undefined;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		const body =
@@ -36,6 +39,7 @@ beforeEach(() => {
 				: (JSON.parse(String(init.body)) as Json);
 		calls.push({ method, path: new URL(String(input)).pathname, body });
 		if (networkFailure !== undefined) throw new TypeError(networkFailure);
+		if (method === "GET" && storedRecord) return Response.json(storedRecord);
 		if (writeFailure !== undefined) {
 			return Response.json(
 				{ error: { message: writeFailure } },
@@ -105,7 +109,8 @@ async function failing(
 		assert.equal(result.isError, true, result.text);
 		text = result.text;
 	});
-	assert.equal(calls.length, 1, `${name} should send one request`);
+	const reads = storedRecord ? 1 : 0;
+	assert.equal(calls.length, reads + 1, `${name} should send one write`);
 	return { text, logged };
 }
 
@@ -1467,5 +1472,140 @@ describe("create_virtual_key's generic refusal", () => {
 		assert.match(text, /secret_mappings targeting/);
 		assert.match(text, /model_config\.vertexServiceAccountJson/);
 		assert.match(text, /model_config\.azureEntraClientSecret/);
+	});
+});
+
+/** A config's JSON schemas, in each kind of place one can be. */
+const CONFIG_SCHEMAS: Array<[string, (schema: Json) => Json]> = [
+	[
+		"response_format",
+		(s) => ({
+			override_params: {
+				response_format: { json_schema: { schema: s } },
+			},
+		}),
+	],
+	[
+		"tool parameters",
+		(s) => ({
+			override_params: {
+				tools: [{ type: "function", function: { parameters: s } }],
+			},
+		}),
+	],
+	[
+		"functions",
+		(s) => ({ default_params: { functions: [{ parameters: s }] } }),
+	],
+	[
+		"hook check",
+		(s) => ({
+			before_request_hooks: [
+				{
+					id: "h",
+					checks: [{ id: "default.jsonSchema", parameters: { schema: s } }],
+				},
+			],
+		}),
+	],
+	[
+		"guardrail shorthand",
+		(s) => ({ output_guardrails: [{ jsonSchema: { schema: s } }] }),
+	],
+];
+
+describe("a config's JSON schemas in a failed write", () => {
+	for (const [place, at] of CONFIG_SCHEMAS) {
+		const writes: Array<[string, (schema: Json) => [string, Json]]> = [
+			[
+				"create_config",
+				(s) => ["create_config", { name: "new", targets: [at(s)] }],
+			],
+			[
+				"update_config with targets",
+				(s) => {
+					storedRecord = { slug: "pc-1", config: {} };
+					return [
+						"update_config",
+						{ slug: "pc-1", targets: [{ targets: [at(s)] }] },
+					];
+				},
+			],
+			[
+				"update_config of a stored config",
+				(s) => {
+					storedRecord = { slug: "pc-1", config: at(s) };
+					return ["update_config", { slug: "pc-1", cache_mode: "simple" }];
+				},
+			],
+		];
+		for (const [write, build] of writes) {
+			it(`${write} leaves the error readable with a ${place}`, async () => {
+				const [tool, args] = build(schema("made-up-schema-default-341"));
+
+				await assertReadable(tool, args, SCHEMA_ERROR);
+			});
+
+			it(`${write} still removes the values in a ${place}`, async () => {
+				const [tool, args] = build(loaded());
+
+				await assertRemoved(tool, args, LOADED_SECRETS, SCHEMA_ERROR);
+			});
+		}
+	}
+
+	it("still removes the credentials beside and inside a schema", async () => {
+		const secrets = [
+			"made-up-target-key-342",
+			"made-up-header-343",
+			"made-up-url-password-344",
+			"made-up-host-password-345",
+		];
+		const [key, header, password, host] = secrets;
+
+		await assertRemoved(
+			"create_config",
+			{
+				name: "new",
+				targets: [
+					{
+						api_key: key,
+						custom_headers: { "x-auth": header },
+						custom_host: `https://u:${host}@llm.example`,
+						override_params: {
+							guided_json: {
+								type: "object",
+								description: `see https://u:${password}@docs.example`,
+							},
+						},
+					},
+				],
+			},
+			secrets,
+			SCHEMA_ERROR,
+		);
+	});
+
+	it("removes a guardrail check's strings under a credential name", async () => {
+		await assertRemoved(
+			"create_config",
+			{
+				name: "new",
+				targets: [
+					{
+						input_guardrails: [
+							{
+								api_key: {
+									id: "default.jsonSchema",
+									schema: { description: "made-up-named-check-346" },
+								},
+							},
+						],
+					},
+				],
+			},
+			["made-up-named-check-346"],
+			SCHEMA_ERROR,
+		);
 	});
 });

@@ -19,6 +19,11 @@ release until that reference and the release notes say so.
 - A failed write's error could lose ordinary words if a logged body held Gemini's `logprobsResult`, llama.cpp's `completion_probabilities`, or vLLM's `prompt_logprobs` or `stop_token_ids`.
 - It could also lose them to a JSON schema in `output_format`, `output_config.format`, `generationConfig.responseSchema`, `generationConfig.responseJsonSchema`, `guided_json` or a Responses API stream event.
 - Errors and log lines now also drop non-schema values under a credential-like name in guardrail and model output schemas.
+- `get_config` and `list_config_versions` masked a property like `password` in a config's JSON schemas, so you couldn't write the config back. The property's schema is readable now. Its `default`, `const` and `examples` are still masked. So is anything there that isn't a schema keyword.
+- That covers `response_format`, tool, function and other output schemas in `override_params` and `default_params`, and `default.jsonSchema` checks in guardrails and hooks, in nested targets too. A schema sent as a JSON string, or kept anywhere else, reads as before.
+- In those config schemas, a property named `auth` now has its values masked, so send the real ones if you write it back. So are the strings under an `auth` key, apart from `type`. Under a property named `headers`, an empty list or object that isn't schema is masked too.
+- An `update_config` dry run now masks and shows the same things in `changes` as in `current` and `would_send`. A change inside a masked value is listed once, at that spot. A whole added or removed header map now lists its header names, with each value masked.
+- A failed config write's error and log line could lose ordinary words from those schemas. They're left in now. The values the read masks are still removed.
 
 ## [0.17.2] - 2026-12-25
 
