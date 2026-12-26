@@ -1432,8 +1432,8 @@ describe("sent secrets in an error's code, slug and type", () => {
 });
 
 describe("a sent secret the first pattern pass cuts", () => {
-	const exact = (sent: unknown) => (text: string) =>
-		scrubSentCredentials(text, sent);
+	const exact = (sent: unknown) => (text: string, piecesOnly?: boolean) =>
+		scrubSentCredentials(text, sent, undefined, piecesOnly);
 	const cut: Array<[secret: string, text: string, shown: string]> = [
 		["made-up-cut&q7;zx9", "bad client_secret=$ here", `client_secret=${MASK}`],
 		["made-up-cut,q7", "bad password: $ here", `password: ${MASK}`],
@@ -1520,6 +1520,58 @@ describe("a sent secret the first pattern pass cuts", () => {
 		assert.ok(!logged.includes("zx9"), logged);
 	});
 
+	it("drops the scheme left in front of a secret that holds ://", () => {
+		for (const secret of ["ab://cd", "ab://cd&q7", "ab://ef://cd"]) {
+			const out = redactErrorText(
+				`cannot reach ws://u:${secret}@host`,
+				exact({ client_secret: secret }),
+			);
+			assert.equal(out, `cannot reach ws://u:${MASK}@host`);
+		}
+	});
+
+	it("drops it in front of a rest too long to be a leftover", () => {
+		const secret = `ab://${"c".repeat(80)}`;
+		const out = redactErrorText(
+			`cannot reach ws://u:${secret}@host`,
+			exact({ client_secret: secret }),
+		);
+		assert.equal(out, `cannot reach ws://u:${MASK}@host`);
+	});
+
+	it("keeps a scheme whose marker has no @ after it", () => {
+		const out = redactErrorText(
+			"cannot reach ws://u:ab://cd@host or ab://made-up-other-q7",
+			exact({ client_secret: "ab://cd", api_key: "made-up-other-q7" }),
+		);
+		assert.equal(out, `cannot reach ws://u:${MASK}@host or ab://${MASK}`);
+	});
+
+	it("keeps the scheme of a URL when the secret isn't userinfo", () => {
+		const secret = "https://h.example/x?api_key=made-up-q7";
+		assert.equal(
+			redactErrorText(
+				`bad secret=${secret}; try https://u:p4ss@other.example`,
+				exact({ client_secret: secret }),
+			),
+			`bad secret=${MASK}; try https://${MASK}@other.example`,
+		);
+	});
+
+	it("handles many secrets that hold :// quickly", () => {
+		const secrets = Array.from({ length: 400 }, (_, i) => `ab://${i}&q`);
+		const sent = { credentials: secrets };
+		for (const text of [
+			secrets.map((s) => `ws://u:${s}@h`).join(" "),
+			`ab://${MASK}`.repeat(4000) + secrets[0],
+			"ab://".repeat(12_000),
+		]) {
+			const started = performance.now();
+			redactErrorText(text.slice(0, 60_000), exact(sent));
+			assert.ok(performance.now() - started < 3000);
+		}
+	});
+
 	it("handles many echoes of many secrets quickly", () => {
 		const secrets = Array.from(
 			{ length: 400 },
@@ -1535,6 +1587,63 @@ describe("a sent secret the first pattern pass cuts", () => {
 			redactErrorText(text.slice(0, 60_000), exact(sent));
 			assert.ok(performance.now() - started < 3000);
 		}
+	});
+});
+
+// A read takes a `;` as part of the value unless a name with no space follows.
+// An upstream can split there all the same and echo one piece.
+describe("a sent URL with a space in a name after ;", () => {
+	const a = "made-up-first-q7";
+	const b = "made-up-second-q8";
+	const c = "made-up-third-q9";
+	const urls: Array<[url: string, pieces: string[]]> = [
+		[`https://h/x?sig=${a}; path=/v1`, [a, `${a}; path=/v1`]],
+		[`https://h/x?sig=${a}; api_key=${b}`, [a, b, `${a}; api_key=${b}`]],
+		[`https://h/x?sig=${a};api key=${b}`, [a, b, `${a};api key=${b}`]],
+		[`https://h/x?sig=${a};p q=1`, [a, `${a};p q=1`]],
+		[`https://h/x?next=%3Fsig%3D${a}; path=/v1`, [a, `${a}; path=/v1`]],
+		[
+			`https://h/x?next=%3Fsig%3D${a};api key=${b}`,
+			[a, b, `${a};api key=${b}`],
+		],
+		[`https://h/x?next=%3Fsig%3D${a};p q=1`, [a, `${a};p q=1`]],
+		// The end of the whole value is also the end of one nested in it.
+		[
+			`https://h/x?password=${a}; q=%3Fsig%3D${b};${c}`,
+			[a, `${b};${c}`, `${a}; q=%3Fsig%3D${b};${c}`],
+		],
+		// Nothing but the whole value names these.
+		[`https://h/x?sig=; p q=${a}`, [`; p q=${a}`]],
+	];
+	for (const [url, pieces] of urls) {
+		for (const key of ["custom_host", "url"]) {
+			it(`leaves nothing of an echo of ${url} sent as ${key}`, () => {
+				for (const piece of pieces) {
+					assert.equal(
+						redactErrorText(`bad signature ${piece}`, (text, piecesOnly) =>
+							scrubSentCredentials(text, { [key]: url }, undefined, piecesOnly),
+						),
+						`bad signature ${MASK}`,
+						piece,
+					);
+				}
+			});
+		}
+	}
+});
+
+// `q9z` is too short to be known as a tail, so only `removeLeftovers` finds it.
+describe("a sent URL removed whole", () => {
+	it("still drops the rest the first pattern pass cut off a piece", () => {
+		const url =
+			"https://h/x?api_key=made-up-first-q7;q9z; q=%3Fkey%3Dmade-up-second-q8";
+		const out = redactErrorText(
+			`bad signature ${url.slice(url.indexOf("api_key"))}`,
+			(text, piecesOnly) =>
+				scrubSentCredentials(text, { url }, undefined, piecesOnly),
+		);
+		assert.ok(!out.includes("q9z"), out);
+		assert.ok(!out.includes("made-up-"), out);
 	});
 });
 

@@ -1128,6 +1128,27 @@ const SCHEMA_PLACES: Array<[string, (schema: unknown) => Node]> = [
 	],
 	["override_params.guided_json", (guided_json) => override({ guided_json })],
 	[
+		"override_params.structured_outputs.json",
+		(json) => override({ structured_outputs: { json } }),
+	],
+	[
+		"default_params.structured_outputs.json",
+		(json) => ({ default_params: { structured_outputs: { json } } }),
+	],
+	[
+		"override_params.generationConfig.responseFormat.text.schema",
+		(schema) =>
+			override({ generationConfig: { responseFormat: { text: { schema } } } }),
+	],
+	[
+		"default_params.generationConfig.responseFormat.text.schema",
+		(schema) => ({
+			default_params: {
+				generationConfig: { responseFormat: { text: { schema } } },
+			},
+		}),
+	],
+	[
 		"override_params.generationConfig.responseSchema",
 		(responseSchema) => override({ generationConfig: { responseSchema } }),
 	],
@@ -1496,6 +1517,14 @@ describe("a config's JSON schemas on read", () => {
 		assert.deepEqual(await readConfig(stored), stored);
 	});
 
+	it("leaves a structured_outputs.json sent as a JSON string as it was", async () => {
+		const stored = override({
+			structured_outputs: { json: JSON.stringify(loadedSchema) },
+		});
+
+		assert.deepEqual(await readConfig(stored), stored);
+	});
+
 	it("keeps a schema nested past the depth cap masked", async () => {
 		let target: Node = override({ guided_json: loadedSchema });
 		for (let level = 0; level < 40; level += 1) target = { targets: [target] };
@@ -1569,6 +1598,32 @@ describe("a list of hosts or URLs with no scheme", () => {
 		});
 		assert.deepEqual(redactToolDefinition({ parameters: plain }), {
 			parameters: plain,
+		});
+	});
+
+	it("is masked under a property named for one in a tool's schema", () => {
+		const url = "h.example?api_key=made-up-list-373";
+		const hidden = `h.example?api_key=${REDACTED}`;
+		for (const keyword of ["properties", "dependentRequired", "$defs"]) {
+			const parameters = (list: string[]) => ({
+				[keyword]: { endpoint: list },
+			});
+
+			assert.deepEqual(
+				redactToolDefinition({ parameters: parameters([url]) }),
+				{ parameters: parameters([hidden]) },
+			);
+		}
+		// Schema words and the names they list aren't URLs with a credential.
+		const words = {
+			type: "object",
+			required: ["endpoint", "url"],
+			properties: { endpoint: { type: "string", enum: ["a", "b"] } },
+			dependentRequired: { url: ["region", "@type"], host: ["@id"] },
+			dependencies: { headers: ["authorization"] },
+		};
+		assert.deepEqual(redactToolDefinition({ parameters: words }), {
+			parameters: words,
 		});
 	});
 

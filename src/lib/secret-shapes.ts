@@ -47,9 +47,9 @@ export function redactGuardrailChecks(checks: unknown): unknown {
 type Path = ReadonlyArray<string | number>;
 
 // Where a model request or response holds a JSON schema: `response_format`,
-// vLLM's `guided_json`, Gemini's `generationConfig`, Anthropic's `output_format`
-// and `output_config`, and the Responses API's `text.format`, also inside the
-// `response` of a stream event.
+// vLLM's `structured_outputs` and the older `guided_json`, Gemini's
+// `generationConfig`, Anthropic's `output_format` and `output_config`, and the
+// Responses API's `text.format`, also inside the `response` of a stream event.
 const OUTPUT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
 	["response_format"],
 	["guided_json"],
@@ -59,6 +59,13 @@ const OUTPUT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
 	["output_config", "format", "schema"],
 	["text", "format", "schema"],
 	["response", "text", "format", "schema"],
+];
+
+// These take only an object as a schema. A string there, which vLLM allows,
+// keeps the rules for any string.
+const OBJECT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
+	["structured_outputs", "json"],
+	["generationConfig", "responseFormat", "text", "schema"],
 ];
 
 /** The object in `root` that holds the last step of `path`, if there is one. */
@@ -121,7 +128,14 @@ export function splitOutputSchemas(value: unknown): {
 	schemas: unknown;
 } {
 	const taken: unknown[] = [];
-	const settings = takePaths(value, OUTPUT_SCHEMA_PATHS, taken);
+	const objects = OBJECT_SCHEMA_PATHS.filter((path) =>
+		isObject(holderOf(value, path)?.[path.at(-1) as string]),
+	);
+	const settings = takePaths(
+		value,
+		[...OUTPUT_SCHEMA_PATHS, ...objects],
+		taken,
+	);
 	return { settings, schemas: schemaSecrets(taken) };
 }
 
@@ -134,6 +148,8 @@ const PARAMS_SCHEMA_PATHS: readonly Path[] = [
 	...OUTPUT_SCHEMA_PATHS.filter(
 		([key]) => key !== "response_format" && key !== "response",
 	),
+	// A config's walks take only objects at any path.
+	...OBJECT_SCHEMA_PATHS,
 ];
 
 // The keys of an `input_guardrails` entry that the gateway reads as actions.

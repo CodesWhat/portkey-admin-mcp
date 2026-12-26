@@ -7,8 +7,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+	maskedSecrets,
+	redactCredentials,
+} from "../src/lib/credential-redaction.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
-import { configSecrets } from "../src/lib/secret-shapes.js";
+import { configSecrets, schemaSecrets } from "../src/lib/secret-shapes.js";
+import { scrubSentCredentials } from "../src/lib/sent-credentials.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -929,6 +934,13 @@ const SCHEMA_WRITES: Array<
 				(s) => ({ generationConfig: { responseJsonSchema: s } }),
 			],
 			["guided_json", (s) => ({ guided_json: s })],
+			["structured_outputs.json", (s) => ({ structured_outputs: { json: s } })],
+			[
+				"generationConfig.responseFormat.text.schema",
+				(s) => ({
+					generationConfig: { responseFormat: { text: { schema: s } } },
+				}),
+			],
 			[
 				"response.text.format.schema",
 				(s) => ({
@@ -1530,6 +1542,18 @@ const CONFIG_SCHEMAS: Array<[string, (schema: Json) => Json]> = [
 		"guardrail shorthand",
 		(s) => ({ output_guardrails: [{ jsonSchema: { schema: s } }] }),
 	],
+	[
+		"structured_outputs.json",
+		(s) => ({ override_params: { structured_outputs: { json: s } } }),
+	],
+	[
+		"responseFormat schema",
+		(s) => ({
+			default_params: {
+				generationConfig: { responseFormat: { text: { schema: s } } },
+			},
+		}),
+	],
 ];
 
 describe("a config's JSON schemas in a failed write", () => {
@@ -1899,6 +1923,91 @@ describe("a query credential in a schema value masked whole", () => {
 			await assertReadable(tool, args, "the batch mode is not on");
 		});
 	}
+});
+
+// A string where a schema goes keeps the rules for any string. vLLM takes
+// `structured_outputs.json` that way.
+describe("an output schema sent as a string", () => {
+	const value = "http:made-up-user-347:made-up-password-348@llm.example";
+	const places: Array<[string, Json]> = [
+		["structured_outputs.json", { structured_outputs: { json: value } }],
+		[
+			"responseFormat schema",
+			{ generationConfig: { responseFormat: { text: { schema: value } } } },
+		],
+	];
+	for (const [place, params] of places) {
+		const writes: Array<[string, Json]> = [
+			[
+				"create_config",
+				{ name: "new", targets: [{ override_params: params }] },
+			],
+			logged(params),
+			[
+				"run_prompt_completion",
+				{
+					prompt_id: "p1",
+					variables: {},
+					metadata: { client_id: "c", app: "a", env: "dev" },
+					hyperparameters: params,
+				},
+			],
+		];
+		for (const [tool, args] of writes) {
+			it(`${tool} still removes a URL password from a ${place}`, async () => {
+				await assertRemoved(
+					tool,
+					args,
+					["made-up-user-347", "made-up-password-348"],
+					SCHEMA_ERROR,
+				);
+			});
+		}
+	}
+});
+
+// Only a string that can hold a URL credential is also read as a URL, so a large
+// value masked whole doesn't use up the scrub budget.
+describe("a large schema value masked whole", () => {
+	const values = [
+		...Array<string>(30_000).fill("made-up-default-364"),
+		"h.example/x?api_key=made-up-query-365",
+		"made-up-user-366@h.example",
+		// No `=` or `@` in these, only the percent-encoded forms.
+		"h.example/x%3Fapi_key%3Dmade-up-query-367",
+		"h.example/y%3fapi_key%3dmade-up-query-369",
+		"https%3A%2F%2Fu%3Amade-up-password-368%40h",
+	];
+	const sent = { type: "object", properties: { password: values } };
+	const echo = [
+		"made-up-default-364",
+		"made-up-query-365",
+		"made-up-query-367",
+		"made-up-query-369",
+		"made-up-password-368",
+	];
+
+	it("leaves the error readable, without its secrets", () => {
+		const text = scrubSentCredentials(
+			`rejected ${echo.join(" and ")}; ${SCHEMA_ERROR}`,
+			schemaSecrets([sent]),
+		);
+
+		assertNoSecrets(text, echo, "the error");
+		assert.ok(text.endsWith(SCHEMA_ERROR), text);
+	});
+
+	// A userinfo is found in the whole value too, so only the list itself shows
+	// that `@` and `%40` are read.
+	it("reads as URLs only the strings that can hold a URL credential", () => {
+		const read = ["a=1", "u@h", "x%3Dy", "x%3dy", "u%40h"];
+		const { url } = maskedSecrets(
+			[{ password: [...read, "plain", "a%3Ab", ""] }],
+			redactCredentials,
+		) as { url: string[] };
+
+		assert.deepEqual(url.sort(), [...read].sort());
+	});
 });
 
 // configSecrets runs before every config write, so a large stored config can't

@@ -2,7 +2,7 @@
  * HTTP fetch utilities with timeout support
  */
 
-import { redactErrorText } from "./error-text-redaction.js";
+import { redactErrorText, type ScrubExact } from "./error-text-redaction.js";
 
 export class FetchError extends Error {
 	constructor(
@@ -198,7 +198,7 @@ function asString(value: unknown): string | undefined {
 export async function parseErrorResponse(
 	response: Response,
 	maxBytes = DEFAULT_MAX_UPSTREAM_BODY_BYTES,
-	scrubExact: (text: string) => string = (same) => same,
+	scrubExact: ScrubExact = (same) => same,
 ): Promise<PortkeyApiError> {
 	try {
 		const parsed = await readBoundedJson<unknown>(response, maxBytes);

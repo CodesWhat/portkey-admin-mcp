@@ -21,6 +21,10 @@ release until that reference and the release notes say so.
 
 ### Fixed
 
+- A config read masked a property like `password` in vLLM's `structured_outputs.json` and Gemini's `generationConfig.responseFormat.text.schema`, so you couldn't write the config back. It's readable now, and failed writes keep those schemas' ordinary words, as for the other output schemas below.
+- `get_log` withholds a `query` string that is cut-off JSON naming a credential further in, such as `[1, {"api_key": "...`. So is search text that opens the way JSON does and quotes a credential name right before `:` or `,`, such as `["timeout"] "code": 500`.
+- A secret that holds a `;` could show its end in a URL field, as in `?sig=abc;def ghi=tail`. A name after `;` can't hold a space now, so the whole value is masked. A failed write that echoes the whole value removes all of it too.
+- A failed write's error and log line could keep the `ab://` of a sent secret such as `ab://cd` that sat inside a URL's user and password. It's removed now.
 - `get_guardrail` masked a property like `password` in a check's `schema` or `jsonSchema`, so you couldn't write the check back. The property's schema is readable now, in dry runs too. Its `default`, `const` and `examples` are still masked. So is anything there that isn't a schema keyword. A schema sent as a JSON string reads as before.
 - In those schemas, a property named `auth` now has its `default`, `const` and `examples` masked, so send the real value if you write one back. An `auth` key anywhere else in them has its strings masked too, apart from `type`.
 - The `changes` list in an `update_guardrail` dry run now masks and shows the same things as `current` and `would_send`. A change inside a masked object or list is listed once, at that spot.
@@ -37,10 +41,10 @@ release until that reference and the release notes say so.
 - A failed guardrail write, prompt write, render, completion or `insert_log` call now removes the credentials in those lists from schemas too.
 - A failed write could repeat a query credential, such as an `?api_key=` value, from a schema value that's masked whole. That covers one under a `headers` property. It's removed now.
 - `get_log` showed the user and password in a path or URL that starts with `//`, such as `//user:password@host/path`. They're masked now.
-- `get_log` and `list_audit_logs` showed credentials under `hosts`, `custom_hosts` and `customHosts`. A string or list there is masked as `host` and `custom_host` are. In all of them, hosts joined by commas each lose their user and password.
-- They also showed credentials in query parameters given as a list, such as `[{"name": "api_key", "value": "..."}]` or `[["api_key", "..."]]`. `get_log` now masks `query_params`, `queryParams` and `query` as `list_audit_logs` masks query parameters.
+- `get_log` and `list_audit_logs` showed credentials under `hosts`, `custom_hosts` and `customHosts`. A string or list there is masked as `host` and `custom_host` are. In all of them, hosts joined by commas each lose their user and password. A bare name such as `@type` stays readable, except as a single `host` or `custom_host` string in an audit `request_body`.
+- They also showed credentials in query parameters given as a list, such as `[{"name": "api_key", "value": "..."}]`, `[["api_key", "..."]]` or `["api_key=..."]`. `get_log` now masks `query_params`, `queryParams` and `query` as `list_audit_logs` masks query parameters.
 - So an object under a log's `query` now has members such as `code` and `key` masked, and `headers` is masked whole. A `query` string that is search text stays readable, apart from credentials in URLs. One that is only `name=value`, such as `code=5`, is read as a parameter.
-- `get_log` masked `api_key_id` and `api_key_ids` in `path` and URL fields. They're IDs, so they're readable now, as in `list_audit_logs`.
+- `get_log` masked `api_key_id` and `api_key_ids` in `path`, URL fields and header values, and `list_audit_logs` in header values. They're IDs, so they're readable now.
 - If an `insert_log` custom host header joined two hosts with a comma, a failed call could leave the second password in the error and log line. Both are removed now.
 - Error text showed the user and password after an unusual scheme, such as `my_db://user:password@host`. It also showed the end of a password that holds an `@`, and the part after the `@` in text like `detail: password://a@b`. These are masked now, apart from a password that looks like a host name and a comma after its first `@`.
 
