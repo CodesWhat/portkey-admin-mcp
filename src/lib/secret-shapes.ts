@@ -53,14 +53,19 @@ type Path = ReadonlyArray<string | number>;
 const OUTPUT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
 	["response_format"],
 	["guided_json"],
-	["structured_outputs", "json"],
 	["generationConfig", "responseSchema"],
 	["generationConfig", "responseJsonSchema"],
-	["generationConfig", "responseFormat", "text", "schema"],
 	["output_format", "schema"],
 	["output_config", "format", "schema"],
 	["text", "format", "schema"],
 	["response", "text", "format", "schema"],
+];
+
+// These take only an object as a schema. A string there, which vLLM allows,
+// keeps the rules for any string.
+const OBJECT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
+	["structured_outputs", "json"],
+	["generationConfig", "responseFormat", "text", "schema"],
 ];
 
 /** The object in `root` that holds the last step of `path`, if there is one. */
@@ -123,14 +128,14 @@ export function splitOutputSchemas(value: unknown): {
 	schemas: unknown;
 } {
 	const taken: unknown[] = [];
-	// vLLM also takes `structured_outputs.json` as a JSON string, which keeps the
-	// rules for any string.
-	const paths = OUTPUT_SCHEMA_PATHS.filter(
-		(path) =>
-			path[0] !== "structured_outputs" ||
-			typeof holderOf(value, path)?.json !== "string",
+	const objects = OBJECT_SCHEMA_PATHS.filter((path) =>
+		isObject(holderOf(value, path)?.[path.at(-1) as string]),
 	);
-	const settings = takePaths(value, paths, taken);
+	const settings = takePaths(
+		value,
+		[...OUTPUT_SCHEMA_PATHS, ...objects],
+		taken,
+	);
 	return { settings, schemas: schemaSecrets(taken) };
 }
 
@@ -143,6 +148,8 @@ const PARAMS_SCHEMA_PATHS: readonly Path[] = [
 	...OUTPUT_SCHEMA_PATHS.filter(
 		([key]) => key !== "response_format" && key !== "response",
 	),
+	// A config's walks take only objects at any path.
+	...OBJECT_SCHEMA_PATHS,
 ];
 
 // The keys of an `input_guardrails` entry that the gateway reads as actions.

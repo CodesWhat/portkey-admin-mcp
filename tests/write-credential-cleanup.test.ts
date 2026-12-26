@@ -7,6 +7,10 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+	maskedSecrets,
+	redactCredentials,
+} from "../src/lib/credential-redaction.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
 import { configSecrets, schemaSecrets } from "../src/lib/secret-shapes.js";
 import { scrubSentCredentials } from "../src/lib/sent-credentials.js";
@@ -1921,28 +1925,44 @@ describe("a query credential in a schema value masked whole", () => {
 	}
 });
 
-// vLLM takes this as a JSON string too, which keeps the rules for any string.
-describe("a structured_outputs.json sent as a string", () => {
-	const json = "http:made-up-user-347:made-up-password-348@llm.example";
-	const stringWrites: Array<[string, Json]> = [
+// A string where a schema goes keeps the rules for any string. vLLM takes
+// `structured_outputs.json` that way.
+describe("an output schema sent as a string", () => {
+	const value = "http:made-up-user-347:made-up-password-348@llm.example";
+	const places: Array<[string, Json]> = [
+		["structured_outputs.json", { structured_outputs: { json: value } }],
 		[
-			"create_config",
-			{
-				name: "new",
-				targets: [{ override_params: { structured_outputs: { json } } }],
-			},
+			"responseFormat schema",
+			{ generationConfig: { responseFormat: { text: { schema: value } } } },
 		],
-		logged({ structured_outputs: { json } }),
 	];
-	for (const [tool, args] of stringWrites) {
-		it(`${tool} still removes a URL password from it`, async () => {
-			await assertRemoved(
-				tool,
-				args,
-				["made-up-user-347", "made-up-password-348"],
-				SCHEMA_ERROR,
-			);
-		});
+	for (const [place, params] of places) {
+		const writes: Array<[string, Json]> = [
+			[
+				"create_config",
+				{ name: "new", targets: [{ override_params: params }] },
+			],
+			logged(params),
+			[
+				"run_prompt_completion",
+				{
+					prompt_id: "p1",
+					variables: {},
+					metadata: { client_id: "c", app: "a", env: "dev" },
+					hyperparameters: params,
+				},
+			],
+		];
+		for (const [tool, args] of writes) {
+			it(`${tool} still removes a URL password from a ${place}`, async () => {
+				await assertRemoved(
+					tool,
+					args,
+					["made-up-user-347", "made-up-password-348"],
+					SCHEMA_ERROR,
+				);
+			});
+		}
 	}
 });
 
@@ -1953,14 +1973,17 @@ describe("a large schema value masked whole", () => {
 		...Array<string>(30_000).fill("made-up-default-364"),
 		"h.example/x?api_key=made-up-query-365",
 		"made-up-user-366@h.example",
-		"h.example/x?next=%3Fapi_key%3dmade-up-query-367",
-		"a.example/x?next=https%3A%2F%2Fu%3Amade-up-password-368%40h",
+		// No `=` or `@` in these, only the percent-encoded forms.
+		"h.example/x%3Fapi_key%3Dmade-up-query-367",
+		"h.example/y%3fapi_key%3dmade-up-query-369",
+		"https%3A%2F%2Fu%3Amade-up-password-368%40h",
 	];
 	const sent = { type: "object", properties: { password: values } };
 	const echo = [
 		"made-up-default-364",
 		"made-up-query-365",
 		"made-up-query-367",
+		"made-up-query-369",
 		"made-up-password-368",
 	];
 
@@ -1972,6 +1995,18 @@ describe("a large schema value masked whole", () => {
 
 		assertNoSecrets(text, echo, "the error");
 		assert.ok(text.endsWith(SCHEMA_ERROR), text);
+	});
+
+	// A userinfo is found in the whole value too, so only the list itself shows
+	// that `@` and `%40` are read.
+	it("reads as URLs only the strings that can hold a URL credential", () => {
+		const read = ["a=1", "u@h", "x%3Dy", "x%3dy", "u%40h"];
+		const { url } = maskedSecrets(
+			[{ password: [...read, "plain", "a%3Ab", ""] }],
+			redactCredentials,
+		) as { url: string[] };
+
+		assert.deepEqual(url.sort(), [...read].sort());
 	});
 });
 

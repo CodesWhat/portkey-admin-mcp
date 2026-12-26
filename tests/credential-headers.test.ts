@@ -15,6 +15,7 @@ import {
 	redactCredentials,
 	redactLogHeaders,
 	urlSecrets,
+	wholeUrlSecrets,
 } from "../src/lib/credential-redaction.js";
 
 // MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 39
@@ -2708,6 +2709,10 @@ describe("free text under a log's query", () => {
 			'[[["api_key","kkkk',
 			'{"a\\"b": 1, "api_key": "kkkk',
 			' \n{"n": 1, "api\\u005fkey" : "kkkk',
+			// Only the decoded spelling of these two names a credential.
+			'[1,{"\\u0070assword":"kk',
+			'[1, {"api_ke\\u0079": "kk',
+			'[1,{"\\u0061pi_key":"kk',
 			'[1, ["x-portkey-api-key", "kkkk',
 			'[null, {"api_key": "k',
 			'[-1.5e3 , {"api_key": "k',
@@ -2879,14 +2884,26 @@ describe("a name after ; in a URL field", () => {
 		}
 	});
 
-	it("is read the same way from a sent URL", () => {
-		assert.deepEqual(urlSecrets("https://h/x?sig=abc;def ghi=tail", "url"), [
-			"abc;def ghi=tail",
-		]);
-		assert.deepEqual(
-			encodedUrlSecrets("https://h/x?q=%3Fsig%3Dabc;def ghi=tail", "url"),
-			["abc;def ghi=tail"],
-		);
+	it("is read both ways from a sent URL", () => {
+		const url = "https://h/x?sig=abc;def ghi=tail";
+		assert.deepEqual(urlSecrets(url, "url"), ["abc"]);
+		assert.deepEqual(wholeUrlSecrets(url, "url"), ["abc;def ghi=tail"]);
+		const nested = "https://h/x?q=%3Fsig%3Dabc;def ghi=tail";
+		assert.deepEqual(encodedUrlSecrets(nested, "url"), ["abc"]);
+		assert.deepEqual(wholeUrlSecrets(nested, "url"), ["abc;def ghi=tail"]);
+	});
+
+	it("adds no second value when both ways agree", () => {
+		for (const url of [
+			"https://h/x?sig=abc",
+			"https://h/x?sig=abc;de=1",
+			"https://h/x?sig=abc;de",
+			"https://h/x?q=%3Fsig%3Dabc;de",
+		]) {
+			assert.deepEqual(wholeUrlSecrets(url, "url"), [], url);
+		}
+		// Free text ends a URL at a space, so there is one way to read it.
+		assert.deepEqual(wholeUrlSecrets("https://h/x?sig=abc;de f=1", "note"), []);
 	});
 });
 

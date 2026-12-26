@@ -273,17 +273,22 @@ function removeLeftovers(masked: string, secrets: Set<string>): string {
 	return out + masked.slice(copied);
 }
 
+/** Removes known secrets from a text. See `scrubSentCredentials`. */
+export type ScrubExact = (text: string, piecesOnly?: boolean) => string;
+
 /**
  * Mask credential values in free text. Text with none comes back unchanged.
  *
  * `scrubExact` removes known secrets between the two passes. It has to see a
  * secret before the second pass can mask part of it, or the rest would no longer
  * match. When the first pass changed the text, `scrubExact` also reads it as it
- * came, to find what that pass cut. See `removeLeftovers`.
+ * came, to find what that pass cut. See `removeLeftovers`. It asks for the
+ * pieces only there: a value removed whole would join two runs into one, and the
+ * rest of the shorter one would no longer be known.
  */
 export function redactErrorText(
 	text: string,
-	scrubExact: (text: string) => string = (same) => same,
+	scrubExact: ScrubExact = (same) => same,
 ): string {
 	const first = redactNamedCredentials(text);
 	const named = scrubExact(first);
@@ -296,5 +301,5 @@ export function redactErrorText(
 		: named;
 	return first === text
 		? masked
-		: removeLeftovers(masked, removedRuns(text, scrubExact(text)));
+		: removeLeftovers(masked, removedRuns(text, scrubExact(text, true)));
 }

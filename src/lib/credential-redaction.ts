@@ -549,6 +549,18 @@ const URL_FIELD_QUERY_PARAM: UrlPatterns = {
 		value: /(?:(?!%(?:26|23))[^&#;]|;(?![^?&#;=\s]+=))*/y,
 	},
 };
+// A sent URL field is split at any `;name=`, white space in the name or not, as
+// 0.17.2 split it: an upstream that parses it there echoes one piece. Reads
+// don't, or the end of a secret would show. `wholeUrlSecrets` adds what they
+// mask.
+const SENT_FIELD_QUERY_PARAM: UrlPatterns = {
+	name: URL_FIELD_QUERY_PARAM.name,
+	value: /[^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*/y,
+	encoded: {
+		name: URL_FIELD_QUERY_PARAM.encoded.name,
+		value: /(?:(?!%(?:26|23))[^&#;]|;(?![^?&#;=]+=))*/y,
+	},
+};
 // The userinfo of a percent-encoded nested URL. An encoder that writes `://`
 // this way writes `=` as `%3D`, so a written `=` isn't part of it.
 const ENCODED_USERINFO =
@@ -747,7 +759,7 @@ export function urlSecrets(value: string, key: string): string[] {
 	}
 	const isUrlField = holdsWholeUrl(normalized);
 	if (isUrlField || value.includes("://")) {
-		const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
+		const param = isUrlField ? SENT_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
 		for (const [, secret] of credentialQueryValues(value, param)) {
 			found.push(secret);
 		}
@@ -762,7 +774,7 @@ export function urlSecrets(value: string, key: string): string[] {
 export function encodedUrlSecrets(value: string, key: string): string[] {
 	const isUrlField = holdsWholeUrl(normalizeKey(key));
 	if (!isUrlField && !URL_MENTION.test(value)) return [];
-	const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
+	const param = isUrlField ? SENT_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
 	const found = credentialQueryValues(value, param.encoded).map(
 		([, secret]) => secret,
 	);
@@ -770,6 +782,21 @@ export function encodedUrlSecrets(value: string, key: string): string[] {
 		found.push(...userinfo.split(/%3A|:/i));
 	}
 	return found;
+}
+
+/**
+ * The query values of a sent URL field as a read masks them, plain and encoded,
+ * where that is more than `urlSecrets` and `encodedUrlSecrets` split off.
+ */
+export function wholeUrlSecrets(value: string, key: string): string[] {
+	if (!value.includes(";") || !holdsWholeUrl(normalizeKey(key))) return [];
+	const read = ({ encoded, ...plain }: UrlPatterns) =>
+		[
+			...credentialQueryValues(value, plain),
+			...credentialQueryValues(value, encoded),
+		].map(([, secret]) => secret);
+	const split = new Set(read(SENT_FIELD_QUERY_PARAM));
+	return read(URL_FIELD_QUERY_PARAM).filter((secret) => !split.has(secret));
 }
 
 /**
