@@ -1520,6 +1520,45 @@ describe("a sent secret the first pattern pass cuts", () => {
 		assert.ok(!logged.includes("zx9"), logged);
 	});
 
+	it("drops the scheme left in front of a secret that holds ://", () => {
+		for (const [secret, text, shown] of [
+			["ab://cd", "ws://u:$@host", `ws://u:${MASK}@host`],
+			["ab://cd&q7", "ws://u:$@host", `ws://u:${MASK}@host`],
+			["ab://ef://cd", "ws://u:$@host", `ws://u:${MASK}@host`],
+		] as const) {
+			const out = redactErrorText(
+				`cannot reach ${text.replace("$", secret)}`,
+				exact({ client_secret: secret }),
+			);
+			assert.equal(out, `cannot reach ${shown}`);
+		}
+	});
+
+	it("keeps the scheme of a URL when the secret isn't userinfo", () => {
+		const secret = "https://h.example/x?api_key=made-up-q7";
+		assert.equal(
+			redactErrorText(
+				`bad secret=${secret}; try https://u:p4ss@other.example`,
+				exact({ client_secret: secret }),
+			),
+			`bad secret=${MASK}; try https://${MASK}@other.example`,
+		);
+	});
+
+	it("handles many secrets that hold :// quickly", () => {
+		const secrets = Array.from({ length: 400 }, (_, i) => `ab://${i}&q`);
+		const sent = { credentials: secrets };
+		for (const text of [
+			secrets.map((s) => `ws://u:${s}@h`).join(" "),
+			`ab://${MASK}`.repeat(4000) + secrets[0],
+			"ab://".repeat(12_000),
+		]) {
+			const started = performance.now();
+			redactErrorText(text.slice(0, 60_000), exact(sent));
+			assert.ok(performance.now() - started < 3000);
+		}
+	});
+
 	it("handles many echoes of many secrets quickly", () => {
 		const secrets = Array.from(
 			{ length: 400 },

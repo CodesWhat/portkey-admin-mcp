@@ -47,14 +47,16 @@ export function redactGuardrailChecks(checks: unknown): unknown {
 type Path = ReadonlyArray<string | number>;
 
 // Where a model request or response holds a JSON schema: `response_format`,
-// vLLM's `guided_json`, Gemini's `generationConfig`, Anthropic's `output_format`
-// and `output_config`, and the Responses API's `text.format`, also inside the
-// `response` of a stream event.
+// vLLM's `structured_outputs` and the older `guided_json`, Gemini's
+// `generationConfig`, Anthropic's `output_format` and `output_config`, and the
+// Responses API's `text.format`, also inside the `response` of a stream event.
 const OUTPUT_SCHEMA_PATHS: ReadonlyArray<readonly string[]> = [
 	["response_format"],
 	["guided_json"],
+	["structured_outputs", "json"],
 	["generationConfig", "responseSchema"],
 	["generationConfig", "responseJsonSchema"],
+	["generationConfig", "responseFormat", "text", "schema"],
 	["output_format", "schema"],
 	["output_config", "format", "schema"],
 	["text", "format", "schema"],
@@ -121,7 +123,14 @@ export function splitOutputSchemas(value: unknown): {
 	schemas: unknown;
 } {
 	const taken: unknown[] = [];
-	const settings = takePaths(value, OUTPUT_SCHEMA_PATHS, taken);
+	// vLLM also takes `structured_outputs.json` as a JSON string, which keeps the
+	// rules for any string.
+	const paths = OUTPUT_SCHEMA_PATHS.filter(
+		(path) =>
+			path[0] !== "structured_outputs" ||
+			typeof holderOf(value, path)?.json !== "string",
+	);
+	const settings = takePaths(value, paths, taken);
 	return { settings, schemas: schemaSecrets(taken) };
 }
 

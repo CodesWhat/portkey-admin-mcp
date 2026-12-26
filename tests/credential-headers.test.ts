@@ -4,6 +4,7 @@ import fc from "fast-check";
 import {
 	assertNoRedactedMarkers,
 	diffRedacted,
+	encodedUrlSecrets,
 	findRedactedMarkers,
 	isCredentialHeaderName,
 	isRedactedKey,
@@ -13,6 +14,7 @@ import {
 	redactCredentialHeaders,
 	redactCredentials,
 	redactLogHeaders,
+	urlSecrets,
 } from "../src/lib/credential-redaction.js";
 
 // MT37 (first sharded run 49544165726 on dev/0.16 at ea88621) left 39
@@ -2700,12 +2702,191 @@ describe("free text under a log's query", () => {
 		}
 	});
 
+	it("is withheld when cut-off JSON names a credential further in", () => {
+		for (const query of [
+			'[1, {"api_key": "kkkk',
+			'[[["api_key","kkkk',
+			'{"a\\"b": 1, "api_key": "kkkk',
+			' \n{"n": 1, "api\\u005fkey" : "kkkk',
+			'[1, ["x-portkey-api-key", "kkkk',
+			'[null, {"api_key": "k',
+			'[-1.5e3 , {"api_key": "k',
+			'[true,{"api_key": "k',
+			'\u200B [ false , {"api_key": "k',
+			'["timeout"] "code": 500',
+		]) {
+			assert.deepEqual(
+				redactLogHeaders({ query }),
+				{ query: "[REDACTED]" },
+				query,
+			);
+		}
+	});
+
+	it("stays readable when it can't be the start of cut-off JSON", () => {
+		for (const query of [
+			'[warn] "code": 500',
+			'[x] "key", retry',
+			'[1] "code": 500',
+			'{name} "key": x',
+			'[nullable, "password": x',
+			'[1] how do I set "api_key" in nginx?',
+			'[1] why is {"api_key_id": 5} rejected',
+			'{"name"} is empty, "password" too',
+			'["a"] "bad \\x escape": 1',
+			'query { user(filter: {"a": 1}) { name } }',
+		]) {
+			assert.deepEqual(redactLogHeaders({ query }), { query }, query);
+		}
+	});
+
+	it("is scanned in linear time", () => {
+		const long = (unit: string) => unit.repeat(200_000 / unit.length);
+		const queries = ['"', '\\"', '"a', '\\"a', '" ', '"x",', "\\"].map(
+			(unit) => `["x"] ${long(unit)}`,
+		);
+		for (const unit of ["1", " "]) {
+			for (const open of ["", "[", "[1", "[-1.", "[1e"]) {
+				queries.push(`${open}${long(unit)}x`);
+			}
+		}
+		for (const query of queries) {
+			const started = performance.now();
+			redactLogHeaders({ query });
+			assert.ok(performance.now() - started < 2000, query.slice(0, 12));
+		}
+	});
+
 	it("keeps the strict reading under query_params and queryParams", () => {
 		for (const key of ["query_params", "queryParams"]) {
 			assert.deepEqual(redactLogHeaders({ [key]: "[INFO] failed" }), {
 				[key]: "[REDACTED]",
 			});
 		}
+	});
+});
+
+describe("an API key ID in a log's header value", () => {
+	it("stays readable, as it does elsewhere in the log", () => {
+		const headers = {
+			referer: "https://h.example/x?api_key_id=5",
+			"x-path": "/v1?api_key_ids=5,6",
+			"x-next": "/v1?next=https%3A%2F%2Fa.example%3Fapi_key_id%3D5",
+			"x-portkey-custom-host": "https://h.example/x?api_key_id=5",
+		};
+		for (const log of [{ headers }, { request: { headers: [headers] } }]) {
+			assert.deepEqual(redactLogHeaders(log), log);
+		}
+		assert.deepEqual(redactCredentialHeaders(headers), headers);
+	});
+
+	it("doesn't unmask the key itself", () => {
+		assert.deepEqual(
+			redactLogHeaders({
+				headers: {
+					referer: "https://h.example/x?api_key_id=5&api_key=kkkk",
+					"x-portkey-custom-host": "u:p@h.example/x?api_key_id=5&sig=kkkk",
+				},
+			}),
+			{
+				headers: {
+					referer: "https://h.example/x?api_key_id=5&api_key=[REDACTED]",
+					"x-portkey-custom-host":
+						"[REDACTED]@h.example/x?api_key_id=5&sig=[REDACTED]",
+				},
+			},
+		);
+	});
+
+	it("is still masked in a config read", () => {
+		const config = { note: "https://h.example/x?api_key_id=5" };
+		assert.deepEqual(redactCredentials(config), {
+			note: "https://h.example/x?api_key_id=[REDACTED]",
+		});
+	});
+});
+
+describe("a string in a list of query parameters", () => {
+	const sent = [
+		"api_key=kkkk",
+		"page=2&sig=kkkk",
+		"?password=kkkk",
+		"//u:p4ss@h.example/x?page=1",
+		"page=1",
+		"hello api_key=b",
+		"how do I rotate",
+	];
+	const shown = [
+		"api_key=[REDACTED]",
+		"page=2&sig=[REDACTED]",
+		"?password=[REDACTED]",
+		"//[REDACTED]@h.example/x?page=1",
+		"page=1",
+		"hello api_key=b",
+		"how do I rotate",
+	];
+
+	it("is read as parameters when it is one run of name=value", () => {
+		for (const key of ["query", "query_params", "queryParams"]) {
+			assert.deepEqual(redactLogHeaders({ [key]: sent }), { [key]: shown });
+		}
+		assert.deepEqual(redactAuditQueryParams(sent), shown);
+		assert.equal(
+			redactAuditQueryParams(JSON.stringify(sent)),
+			JSON.stringify(shown),
+		);
+		assert.deepEqual(redactAuditQueryParams(shown), shown);
+	});
+});
+
+describe("a bare @ name under a host key in a read", () => {
+	it("comes back as it was", () => {
+		const record = {
+			host: "@type",
+			custom_host: "@id",
+			hosts: ["@type", "@context"],
+		};
+		assert.deepEqual(redactLogHeaders(record), record);
+		assert.deepEqual(redactAuditQueryParams(record), record);
+		const raw = JSON.stringify({ hosts: record.hosts });
+		assert.equal(redactAuditRequestBody(raw, "/v1/configs", ""), raw);
+	});
+
+	it("doesn't unmask userinfo", () => {
+		assert.deepEqual(
+			redactLogHeaders({ hosts: ["@type", "u:p@h"], host: "@type@h" }),
+			{ hosts: ["@type", "[REDACTED]@h"], host: "[REDACTED]@h" },
+		);
+	});
+});
+
+describe("a name after ; in a URL field", () => {
+	it("holds no white space, so a secret keeps what follows", () => {
+		for (const [sent, shown] of [
+			["https://h/x?sig=abc;def ghi=tail", "https://h/x?sig=[REDACTED]"],
+			["https://h/x?sig=abc;de\tf=tail", "https://h/x?sig=[REDACTED]"],
+			[
+				"https://h/x?q=%3Fsig%3Dabc;def ghi=tail",
+				"https://h/x?q=%3Fsig%3D[REDACTED]",
+			],
+			[
+				"https://h/x?sig=abc;def=1&n=a b",
+				"https://h/x?sig=[REDACTED];def=1&n=a b",
+			],
+		] as const) {
+			assert.deepEqual(redactCredentials({ url: sent }), { url: shown });
+			assert.deepEqual(redactLogHeaders({ url: sent }), { url: shown });
+		}
+	});
+
+	it("is read the same way from a sent URL", () => {
+		assert.deepEqual(urlSecrets("https://h/x?sig=abc;def ghi=tail", "url"), [
+			"abc;def ghi=tail",
+		]);
+		assert.deepEqual(
+			encodedUrlSecrets("https://h/x?q=%3Fsig%3Dabc;def ghi=tail", "url"),
+			["abc;def ghi=tail"],
+		);
 	});
 });
 

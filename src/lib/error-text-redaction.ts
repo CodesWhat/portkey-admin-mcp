@@ -194,6 +194,9 @@ export function redactNamedCredentials(text: string): string {
 // for: `scrubExact` already knows a rest of 8 characters or more.
 const CUT_POINT = /[^A-Za-z0-9._~+/=-]/g;
 const LONGEST_LEFTOVER = 64;
+// A secret up to its last `://`, when only userinfo can follow. The first pass
+// cuts such a secret there.
+const URL_HEAD = /^.*:\/\/(?=[^\s/?#]*$)/s;
 
 /** The runs of `text` that `scrubbed` has the marker in place of. */
 function removedRuns(text: string, scrubbed: string): Set<string> {
@@ -221,24 +224,43 @@ function removedRuns(text: string, scrubbed: string): Set<string> {
  * but a name taken away before a pass would leave that name's value showing.
  * Running `scrubExact` first instead isn't safe either: a sent value can be a
  * credential's name, or the start of a longer key.
+ *
+ * With a secret such as `ab://cd` the first pass masks from the `://` on, so the
+ * `ab://` left in front of the marker goes too. See `URL_HEAD`.
  */
 function removeLeftovers(masked: string, secrets: Set<string>): string {
 	const leftovers = new Set<string>();
+	const heads = new Set<string>();
 	for (const secret of secrets) {
+		const head = URL_HEAD.exec(secret)?.[0];
+		if (head && head.length <= LONGEST_LEFTOVER) heads.add(head);
 		const end = secret.slice(-LONGEST_LEFTOVER);
 		for (const { index } of end.matchAll(CUT_POINT)) {
 			const rest = end.slice(index);
 			leftovers.add(rest).add(redactNamedCredentials(rest));
 		}
 	}
-	if (leftovers.size === 0) return masked;
-	const lengths = [...new Set([...leftovers].map((rest) => rest.length))];
-	lengths.sort((a, b) => b - a);
+	if (leftovers.size === 0 && heads.size === 0) return masked;
+	const longestFirst = (texts: Set<string>) =>
+		[...new Set([...texts].map((text) => text.length))].sort((a, b) => b - a);
+	const lengths = longestFirst(leftovers);
+	const headLengths = longestFirst(heads);
 	let out = "";
 	let copied = 0;
 	let at = masked.indexOf(REDACTED);
 	while (at !== -1) {
 		const after = at + REDACTED.length;
+		// Userinfo was masked, so an `@` follows its marker.
+		const head = headLengths.find(
+			(length) =>
+				masked.startsWith("@", after) &&
+				at - length >= copied &&
+				heads.has(masked.slice(at - length, at)),
+		);
+		if (head !== undefined) {
+			out += masked.slice(copied, at - head);
+			copied = at;
+		}
 		const found = lengths.find((length) =>
 			leftovers.has(masked.slice(after, after + length)),
 		);
