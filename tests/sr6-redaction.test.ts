@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
 	assertNoRedactedMarkers,
+	definitionSecrets,
+	redactAuditQueryParams,
 	redactAuditRequestBody,
 	redactAuditRequestHeaders,
 	redactAuditUri,
@@ -19,6 +21,7 @@ import {
 import { redactErrorText } from "../src/lib/error-text-redaction.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
 import { redactStringValues } from "../src/lib/redact-values.js";
+import { splitOutputSchemas } from "../src/lib/secret-shapes.js";
 import { scrubSentCredentials } from "../src/lib/sent-credentials.js";
 import { AuditService } from "../src/services/audit.service.js";
 import {
@@ -2078,4 +2081,303 @@ describe("a URL next to an address in quoted error text", () => {
 			assert.equal(redactErrorText(text), shown);
 		}
 	});
+});
+
+/** What each read of a log's `query` and an audit's `query_params` shows. */
+function queryReads(value: unknown): unknown[] {
+	const log = (record: Record<string, unknown>) =>
+		Object.values(redactLogHeaders(record) as Record<string, unknown>)[0];
+	return [
+		log({ query: value }),
+		log({ query_params: value }),
+		redactAuditQueryParams(value),
+	];
+}
+
+describe("cut-off JSON with a value before its name", () => {
+	it("is withheld from a log's search text", () => {
+		for (const text of [
+			'[1, {"value":"made-up-k9","name":"api_key"}',
+			'[1, {"value":"made-up-k9","na',
+			'{"a":1,"VALUE" : "made-up-k9"',
+		]) {
+			assert.deepEqual(
+				redactLogHeaders({ query: text }),
+				{ query: MASK },
+				text,
+			);
+		}
+	});
+
+	it("leaves search text as it was", () => {
+		for (const text of [
+			'[warn] the "value": field is missing',
+			'["value" errors] in prod',
+			'{name} has no "value"',
+			'[1, {"values":[1]',
+		]) {
+			assert.deepEqual(
+				redactLogHeaders({ query: text }),
+				{ query: text },
+				text,
+			);
+		}
+	});
+});
+
+describe("a flat list of query parameters", () => {
+	const lists: Array<[sent: unknown[], shown: unknown[]]> = [
+		[
+			["api_key", "made-up-k9"],
+			["api_key", MASK],
+		],
+		[
+			["model", "gpt", "api_key", "made-up-k9", "sig", 12345, "password", null],
+			["model", "gpt", "api_key", MASK, "sig", MASK, "password", null],
+		],
+		[
+			["custom_host", "u:made-up-k9@h.example", "page", true],
+			["custom_host", `${MASK}@h.example`, "page", true],
+		],
+		[
+			["host", "api_key=made-up-k9"],
+			["host", `api_key=${MASK}`],
+		],
+	];
+
+	it("masks the value after a credential name, as a list or a string", () => {
+		for (const [sent, shown] of lists) {
+			for (const out of queryReads(sent)) assert.deepEqual(out, shown);
+			for (const out of queryReads(JSON.stringify(sent))) {
+				assert.equal(out, JSON.stringify(shown));
+			}
+		}
+	});
+
+	it("leaves search terms and other lists as they were", () => {
+		for (const list of [
+			["code", "review"],
+			["Code", "review", "model", "gpt"],
+			["api_key", "rotation", "how"],
+			["api key", "rotation"],
+			["api_key?", "rotation"],
+			["api_key_id", "made-up-id"],
+			["model", "api_key"],
+		]) {
+			const text = JSON.stringify(list, null, 1);
+			for (const out of queryReads(list)) assert.deepEqual(out, list);
+			for (const out of queryReads(text)) assert.equal(out, text);
+		}
+		for (const out of queryReads(["api_key=made-up-k9", "model=x"])) {
+			assert.deepEqual(out, [`api_key=${MASK}`, "model=x"]);
+		}
+	});
+});
+
+describe("a user and password in a query value with no scheme", () => {
+	const cases: Array<[sent: string, shown: string]> = [
+		["?next=//user:pw9@h/x", `?next=//${MASK}@h/x`],
+		["/v1?next=//user:pw9@h", `/v1?next=//${MASK}@h`],
+		["?a=1&next=//u@x:p&w9@h/x", `?a=1&next=//${MASK}@h/x`],
+		["?next=%2F%2Fuser%3Apw9%40h%2Fx", `?next=%2F%2F${MASK}%40h%2Fx`],
+		["?next=%2f%2fuser%3apw9@h%2fx", `?next=%2f%2f${MASK}@h%2fx`],
+		["/v1?next%3D%2F%2Fu%40b%3Apw9%40h", `/v1?next%3D%2F%2F${MASK}%40h`],
+		["next=//user:pw9@h", `next=//${MASK}@h`],
+	];
+
+	it("is masked in log and audit reads", () => {
+		for (const [sent, shown] of cases) {
+			assert.equal(redactAuditUri(sent), shown);
+			for (const out of queryReads(sent)) assert.equal(out, shown, sent);
+			assert.deepEqual(
+				redactLogHeaders({
+					url: sent,
+					host: `h.example/${sent}`,
+					headers: { referer: sent },
+				}),
+				{ url: shown, host: `h.example/${shown}`, headers: { referer: shown } },
+			);
+			assert.equal(redactAuditUri(shown), shown);
+		}
+	});
+
+	it("is masked when it holds what reads as a credential parameter", () => {
+		for (const [sent, shown] of [
+			["?next=//user:pw9;code=x@h", `?next=//${MASK}`],
+			["?next=//a;api_key=p@ss", `?next=//${MASK}`],
+			["?api_key=//user:pw9@h", `?api_key=${MASK}`],
+		] as const) {
+			assert.equal(redactAuditUri(sent), shown);
+		}
+	});
+
+	it("leaves text with no userinfo there as it was", () => {
+		for (const text of [
+			"?next=//h&email=a@b.com",
+			"?next=//h/x@y",
+			"?next=//h?to=a@b.com",
+			"?next=%2F%2Fh%2Fa%40b",
+			"?next=%2F%2Fh%26email%3Da%40b.com",
+			"?next=%2F%2Fh&email=a%40b.com",
+			"?next=//a.example,ops@a.example",
+			"see //ops@b.com and a == b",
+		]) {
+			assert.equal(redactAuditUri(text), text);
+			for (const out of queryReads(text)) assert.equal(out, text);
+		}
+	});
+
+	it("stays as it was in config reads", () => {
+		const sent = "?next=//user:pw9@h/x";
+		assert.equal(redactUrlUserinfo(sent), sent);
+		assert.deepEqual(redactCredentials({ url: sent }), { url: sent });
+	});
+
+	it("handles long hostile input quickly", () => {
+		for (const unit of [
+			"=//",
+			"=//a@",
+			"=%2F%2F",
+			"%3D%2F%2Fa%40",
+			"&a",
+			"=//&",
+		]) {
+			for (const text of [
+				`?x${unit.repeat(200_000 / unit.length)}`,
+				`?x=//${unit.repeat(200_000 / unit.length)}`,
+			]) {
+				const started = performance.now();
+				redactAuditUri(text);
+				assert.ok(performance.now() - started < 1000, unit);
+			}
+		}
+	});
+});
+
+describe("a password in a schema URL with no slashes", () => {
+	const url = "http:user1:passw0rdLong@host.example";
+	const schema = (description: string) => ({
+		type: "object",
+		description,
+		properties: { a: { type: "string", description } },
+	});
+	const paths = [
+		["response_format"],
+		["guided_json"],
+		["generationConfig", "responseSchema"],
+		["generationConfig", "responseJsonSchema"],
+		["output_format", "schema"],
+		["output_config", "format", "schema"],
+		["text", "format", "schema"],
+		["response", "text", "format", "schema"],
+		["structured_outputs", "json"],
+		["generationConfig", "responseFormat", "text", "schema"],
+	];
+	const sentAt = (path: string[], value: unknown) =>
+		path.reduceRight((inner, step) => ({ [step]: inner }), value) as unknown;
+	const shownBy = (sent: unknown, error: string) =>
+		redactErrorText(error, (text, piecesOnly) =>
+			scrubSentCredentials(text, sent, 400, piecesOnly),
+		);
+	const senders: Array<[string, (description: string) => unknown]> = [
+		...paths.map((path): [string, (description: string) => unknown] => [
+			path.join("."),
+			(description) =>
+				splitOutputSchemas(sentAt(path, schema(description))).schemas,
+		]),
+		[
+			"a tool definition",
+			(description) =>
+				definitionSecrets({
+					tools: [{ function: { parameters: schema(description) } }],
+				}),
+		],
+	];
+
+	for (const [name, send] of senders) {
+		it(`leaves it out of an error for ${name}`, () => {
+			const out = shownBy(
+				send(`see ${url} now`),
+				`bad ${url} and passw0rdLong`,
+			);
+			assert.ok(!out.includes("passw0rdLong"), out);
+		});
+
+		it(`cuts no ordinary words for ${name}`, () => {
+			for (const description of [
+				"http: see ops@b.com",
+				"Set http:proxy first",
+			]) {
+				const error = `${description}. See the proxy and ops first`;
+				assert.equal(shownBy(send(description), error), error);
+			}
+		});
+	}
+});
+
+describe("a sent URL query value cut at a ;", () => {
+	const shownBy = (url: string, error: string) =>
+		redactErrorText(error, (text, piecesOnly) =>
+			scrubSentCredentials(text, { url }, undefined, piecesOnly),
+		);
+
+	it("masks each long piece on its own", () => {
+		for (const url of [
+			"https://a.example/x?sig=abcdEFGH1;defgHIJK2",
+			"https://a.example/x?next=%3Fsig%3DabcdEFGH1;defgHIJK2",
+			"https://a.example/x?u=https%3A%2F%2Fb.example%2F%3Fsig%3DabcdEFGH1%3BdefgHIJK2",
+		]) {
+			for (const piece of ["abcdEFGH1", "defgHIJK2"]) {
+				assert.equal(
+					shownBy(url, `bad ${piece} here`),
+					`bad ${MASK} here`,
+					url,
+				);
+			}
+		}
+	});
+
+	it("keeps a piece that only names a credential", () => {
+		for (const name of ["api_key=", "password:", "client_secret"]) {
+			const url = `https://a.example/x?sig=${name};defgHIJK2`;
+			assert.equal(
+				scrubSentCredentials(`bad ${name} here`, { url }),
+				`bad ${name} here`,
+			);
+		}
+	});
+
+	it("keeps short pieces and pieces of other credentials", () => {
+		const error = "bad retry, abcdEFGH1 here";
+		assert.equal(
+			shownBy("https://a.example/x?sig=retry;defgHIJK2", "bad retry"),
+			"bad retry",
+		);
+		assert.equal(
+			redactErrorText(error, (text) =>
+				scrubSentCredentials(text, { api_key: "abcdEFGH1;defgHIJK2" }),
+			),
+			error,
+		);
+	});
+});
+
+// Each echo is one that only the named spelling of the whole value covers. Its
+// pieces are too short to be known on their own.
+describe("the spellings of a whole URL value", () => {
+	const spellings: Array<[name: string, value: string, echo: string]> = [
+		["as written", ";p q=%41", ";p q=%41"],
+		["decoded", ";p q=%41", ";p q=A"],
+		// The long piece is removed first, and only this spelling has the rest.
+		["encoded again", ";p q=made-up-a", encodeURIComponent(";p q=made-up-a")],
+	];
+	for (const [name, value, echo] of spellings) {
+		it(`removes it ${name}`, () => {
+			const url = `https://h.example/x?sig=${value}`;
+			assert.equal(
+				scrubSentCredentials(`bad ${echo} here`, { url }),
+				`bad ${MASK} here`,
+			);
+		});
+	}
 });

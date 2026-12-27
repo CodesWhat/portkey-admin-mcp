@@ -710,6 +710,40 @@ function maskQueryCredentials(
 	return maskSpans(value, urlCredentialSpans(value, param, isSecretName));
 }
 
+// `//user:password@host` as a query value, with no scheme. The userinfo runs to
+// the last `@` before the authority ends. A `&` ends it only when `name=`
+// follows. No run crosses a `/`, so none reaches the next `=//`, and the scan
+// is linear.
+const QUERY_VALUE_USERINFO =
+	/(?<==\/\/)[^\s/?#"'<>&]*(?:&(?![^&=\s/?#"'<>]+=)[^\s/?#"'<>&]*)*(?=@)/g;
+// The same, percent-encoded. It ends at an encoded `/`, `?`, `#` or `&` too.
+const ENCODED_QUERY_VALUE_USERINFO =
+	/(?<=(?:=|%3D)%2F%2F)(?:(?!%(?:2F|3F|23|26))(?:[^\s/?#"'<>&]|&(?![^&=\s/?#"'<>]+=)))*(?=@|%40)/gi;
+
+/**
+ * Where the userinfo of a `//` URL written as a query value sits, for log and
+ * audit reads.
+ */
+function queryValueUserinfoSpans(value: string): Span[] {
+	const spans: Span[] = [];
+	for (const pattern of [QUERY_VALUE_USERINFO, ENCODED_QUERY_VALUE_USERINFO]) {
+		for (const { 0: userinfo, index } of value.matchAll(pattern)) {
+			const end = index + userinfo.length;
+			// A list of addresses, `a.com,ops@a.com`, holds no secret.
+			ENCODED_HOST_HERE.lastIndex = end + (value.startsWith("@", end) ? 1 : 3);
+			const host = ENCODED_HOST_HERE.exec(value)?.[0] ?? "";
+			if (userinfo !== "" && !holdsNoSecret("", userinfo, host)) {
+				spans.push([index, end]);
+			}
+		}
+	}
+	return spans;
+}
+
+function maskQueryValueUserinfo(value: string): string {
+	return maskSpans(value, queryValueUserinfoSpans(value));
+}
+
 /**
  * The userinfo and query credentials of any URL in a string that isn't a URL
  * field, such as a header value.
@@ -735,9 +769,11 @@ const QUERY_OR_FRAGMENT = /[?#]|%3F|%23/i;
  */
 function maskHeaderString(value: string): string {
 	const masked = maskEmbeddedUrls(value, isAuditQueryName);
-	return QUERY_OR_FRAGMENT.test(value) && !URL_MENTION.test(value)
-		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM, isAuditQueryName)
-		: masked;
+	return maskQueryValueUserinfo(
+		QUERY_OR_FRAGMENT.test(value) && !URL_MENTION.test(value)
+			? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM, isAuditQueryName)
+			: masked,
+	);
 }
 
 /**
@@ -847,7 +883,9 @@ const BARE_AT_NAME = /^@[\w-]*$/;
  */
 function redactReadHost(value: string): string {
 	if (BARE_AT_NAME.test(value)) return value;
-	return maskJoinedUserinfo(redactCustomHost(value, isAuditQueryName));
+	return maskQueryValueUserinfo(
+		maskJoinedUserinfo(redactCustomHost(value, isAuditQueryName)),
+	);
 }
 
 /**
@@ -1277,9 +1315,16 @@ const CUT_JSON_START =
 // and the length bound keeps that linear.
 const QUOTED_NAME = /(?="((?:[^"\\]|\\.){1,128})"\s*[:,])/g;
 
-/** True when text that can be cut-off JSON goes on to name a credential. */
+// A `value` member can come before its `name`, which may be cut off.
+const QUOTED_VALUE_MEMBER = /"value"\s*:/i;
+
+/**
+ * True when text that can be cut-off JSON goes on to name a credential, or
+ * holds a `value` member.
+ */
 function namesCredential(text: string): boolean {
 	if (!CUT_JSON_START.test(text)) return false;
+	if (QUOTED_VALUE_MEMBER.test(text)) return true;
 	for (const [, written = ""] of text.matchAll(QUOTED_NAME)) {
 		let name = written;
 		try {
@@ -1323,7 +1368,7 @@ function redactLogQuery(
 		}
 		return BARE_PARAMETERS.test(value)
 			? redactQueryString(value)
-			: maskEmbeddedUrls(value);
+			: maskQueryValueUserinfo(maskEmbeddedUrls(value));
 	}
 	return redactQueryParamsAt(value, depth, (params) =>
 		redactLogNode(params, depth),
@@ -1462,11 +1507,11 @@ export function redactAuditUri<T>(value: T): T {
 	const masked = value.startsWith("//")
 		? maskCustomHostUserinfo(value)
 		: maskUrlUserinfo(value);
-	return maskQueryCredentials(
-		masked,
-		URL_FIELD_QUERY_PARAM,
-		isAuditQueryName,
-	) as T;
+	// Found together: in `//user:pw;code=x@h` each one alone hides the other's end.
+	return maskSpans(masked, [
+		...urlCredentialSpans(masked, URL_FIELD_QUERY_PARAM, isAuditQueryName),
+		...queryValueUserinfoSpans(masked),
+	]) as T;
 }
 
 /** Parsed query parameters. `name` is the member `value` sits under. */
@@ -1554,10 +1599,43 @@ function redactQueryListEntry(entry: unknown, depth: number): unknown {
 	return redactQueryMember("", entry, depth);
 }
 
+// A name in a flat list, and not a run of parameters or a sentence.
+const FLAT_LIST_NAME = /^[^\s=?&]+$/;
+
+/** An even number of scalars, which can be name, value, name, value. */
+function isFlatPairList(params: readonly unknown[]): boolean {
+	return params.length % 2 === 0 && isScalarList(params);
+}
+
+/**
+ * A flat list of parameters, `["api_key","k"]`. The value after a credential or
+ * host name is read under that name. A bare `code` isn't taken as one here:
+ * `["code","review"]` is far more likely search terms, which stay readable.
+ */
+function redactFlatPairs(params: readonly unknown[], depth: number): unknown[] {
+	const shown = params.map((entry) => redactQueryListEntry(entry, depth));
+	for (let index = 0; index < params.length; index += 2) {
+		const name = params[index];
+		if (typeof name !== "string" || !FLAT_LIST_NAME.test(name)) continue;
+		const value = index + 1;
+		if (
+			isAuditQueryName(name) &&
+			normalizeKey(decodePercent(name)) !== "code"
+		) {
+			shown[value] = redactQueryMember(name, params[value], depth);
+		} else if (isReadHostKey(normalizeKey(name))) {
+			// Over what the item shows on its own, so nothing it masks comes back.
+			shown[value] = redactQueryMember(name, shown[value], depth);
+		}
+	}
+	return shown;
+}
+
 /** Parsed query parameters: an object of them, or a list. */
 function redactQueryParams(params: unknown, depth: number): unknown {
 	if (!Array.isArray(params)) return redactQueryMember("", params, depth);
 	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+	if (isFlatPairList(params)) return redactFlatPairs(params, depth + 1);
 	return params.map((entry) => redactQueryListEntry(entry, depth + 1));
 }
 
@@ -2008,7 +2086,14 @@ export function maskedSecrets(
 		}
 	};
 	const collect = (sent: unknown, shown: unknown, name: string) => {
-		if (sent === shown) return;
+		if (sent === shown) {
+			// A read leaves `http:user:pass@host` as it is, having no `://` to find,
+			// but an error can still repeat the password.
+			if (typeof sent === "string" && maskUrlUserinfo(sent) !== sent) {
+				url.push(named(name, sent));
+			}
+			return;
+		}
 		if (shown === REDACTED) {
 			secret.push(named(name, sent));
 			readAsUrls(sent);
