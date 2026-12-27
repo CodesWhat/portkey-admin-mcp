@@ -2381,3 +2381,162 @@ describe("the spellings of a whole URL value", () => {
 		});
 	}
 });
+
+describe("a piece of a URL value that ends in a credential name", () => {
+	const sentAs = (piece: string) => ({
+		url: `https://a.example/x?sig=${piece};defgHIJK2`,
+	});
+	const shownBy = (piece: string, error: string) =>
+		redactErrorText(error, (text, piecesOnly) =>
+			scrubSentCredentials(text, sentAs(piece), undefined, piecesOnly),
+		);
+
+	it("leaves the name to mask the value after it", () => {
+		for (const [piece, error] of [
+			["oauth2_token=", "detail:oauth2_token=made-up-h2"],
+			["db.password=", "detail: db.password=made-up-h2"],
+			["api_key%3D", "bad x?api_key%3Dmade-up-h2"],
+			["api_key%3D", "bad ?api_key%3D;made-up-h2"],
+			["x?api_key=", "bad x?api_key=made-up-h2"],
+			["%3Fsig%3D", "bad t=%3Fsig%3Dmade-up-h2"],
+			['"api_key": ', 'detail:"api_key": made-up-h2'],
+			['password="', 'detail: password="made-up-h2"'],
+		] as const) {
+			assert.ok(!shownBy(piece, error).includes("made-up-h2"), error);
+		}
+	});
+
+	it("keeps each name piece in the error", () => {
+		for (const piece of [
+			"x?api_key=",
+			"db.password :",
+			"my_code%3A",
+			"x-signature=",
+			"my client_secret",
+		]) {
+			// `my_code` is no credential name, so it is removed.
+			const shown = piece === "my_code%3A" ? MASK : piece.trim();
+			assert.equal(
+				scrubSentCredentials(`bad ${piece.trim()} here`, sentAs(piece)),
+				`bad ${shown} here`,
+				piece,
+			);
+		}
+	});
+
+	it("still removes base64 that ends in ==", () => {
+		assert.equal(
+			scrubSentCredentials(
+				"bad dGVzdHBhc3N3b3Jk== here",
+				sentAs("dGVzdHBhc3N3b3Jk=="),
+			),
+			`bad ${MASK} here`,
+		);
+	});
+
+	it("is checked in linear time", () => {
+		const url = `https://a.example/x?sig=${"a".repeat(100_000)}!;${" ".repeat(100_000)}=;b`;
+		const started = performance.now();
+		scrubSentCredentials("x", { url });
+		assert.ok(performance.now() - started < 1000);
+	});
+});
+
+describe("pieces of a sent URL value", () => {
+	it("are trimmed of white space", () => {
+		const url = "https://a.example/x?sig=aaaaAAAA1; bbbbBBBB2 ; ccccCCCC3";
+		for (const piece of ["bbbbBBBB2", "ccccCCCC3"]) {
+			assert.equal(
+				scrubSentCredentials(`bad '${piece}' here`, { url }),
+				`bad '${MASK}' here`,
+			);
+		}
+	});
+
+	it("come from a value only a read takes whole", () => {
+		assert.equal(
+			scrubSentCredentials("bad my name=b1c2 x", {
+				url: "https://a.example/x?sig=aaaa;my name=b1c2",
+			}),
+			`bad ${MASK} x`,
+		);
+	});
+});
+
+describe("a flat list whose names only end in key", () => {
+	it("stays readable", () => {
+		for (const list of [
+			["monkey", "banana"],
+			["hockey", "turkey"],
+		]) {
+			for (const out of queryReads(list)) assert.deepEqual(out, list);
+		}
+	});
+
+	it("still masks after a name whose last word is key", () => {
+		for (const name of [
+			"apikey",
+			"x-api-key",
+			"subscription_key",
+			"subscriptionKey",
+			"key",
+			"sig",
+			"x-amz-signature",
+			"password",
+		]) {
+			for (const out of queryReads([name, "made-up-k9"])) {
+				assert.deepEqual(out, [name, MASK], name);
+			}
+		}
+	});
+});
+
+describe("a value member outside an object", () => {
+	it("leaves search text readable", () => {
+		const text = '["timeout"] "value": 3';
+		assert.deepEqual(redactLogHeaders({ query: text }), { query: text });
+	});
+});
+
+describe("an address after a scheme in a description", () => {
+	it("cuts no words from errors", () => {
+		for (const [description, error] of [
+			["use http:proxy@corp", "the proxy at corp is down"],
+			["Reach us over https:\nsupport@acme.com", "support is down"],
+		] as const) {
+			const sent = splitOutputSchemas({
+				guided_json: { type: "object", description },
+			}).schemas;
+			assert.equal(
+				redactErrorText(error, (text, piecesOnly) =>
+					scrubSentCredentials(text, sent, 400, piecesOnly),
+				),
+				error,
+			);
+		}
+	});
+});
+
+describe("userinfo in a query value around a credential name", () => {
+	const sent = "?next=//user:pw9;code=x@h";
+	// The `code` value runs on over the host, so one mask covers both.
+	const shown = `?next=//${MASK}`;
+
+	it("is masked whole in a header, a host and search text", () => {
+		assert.deepEqual(
+			redactLogHeaders({
+				headers: { referer: `/v1${sent}`, origin: `https://a.example/${sent}` },
+				host: `h.example/${sent}`,
+				query: `see https://a.example/${sent}`,
+			}),
+			{
+				headers: {
+					referer: `/v1${shown}`,
+					origin: `https://a.example/${shown}`,
+				},
+				host: `h.example/${shown}`,
+				query: `see https://a.example/${shown}`,
+			},
+		);
+	});
+});

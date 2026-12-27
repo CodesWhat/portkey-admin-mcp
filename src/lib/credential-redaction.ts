@@ -740,8 +740,16 @@ function queryValueUserinfoSpans(value: string): Span[] {
 	return spans;
 }
 
-function maskQueryValueUserinfo(value: string): string {
-	return maskSpans(value, queryValueUserinfoSpans(value));
+/**
+ * Masks query credentials, when `param` says how to read them, and query value
+ * userinfo, for log and audit reads. They are found together: in
+ * `//user:pw;code=x@h` each one alone hides the other's end.
+ */
+function maskReadSpans(value: string, param: UrlPatterns | undefined): string {
+	return maskSpans(value, [
+		...(param ? urlCredentialSpans(value, param, isAuditQueryName) : []),
+		...queryValueUserinfoSpans(value),
+	]);
 }
 
 /**
@@ -768,11 +776,10 @@ const QUERY_OR_FRAGMENT = /[?#]|%3F|%23/i;
  * in the rest of the log.
  */
 function maskHeaderString(value: string): string {
-	const masked = maskEmbeddedUrls(value, isAuditQueryName);
-	return maskQueryValueUserinfo(
-		QUERY_OR_FRAGMENT.test(value) && !URL_MENTION.test(value)
-			? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM, isAuditQueryName)
-			: masked,
+	const hasQuery = URL_MENTION.test(value) || QUERY_OR_FRAGMENT.test(value);
+	return maskReadSpans(
+		maskUrlUserinfo(value),
+		hasQuery ? EMBEDDED_QUERY_PARAM : undefined,
 	);
 }
 
@@ -857,12 +864,9 @@ function maskCustomHostUserinfo(value: string): string {
 }
 
 /** A custom host with its userinfo and credential query values masked. */
-function redactCustomHost(
-	value: string,
-	isSecretName = isCredentialQueryName,
-): string {
+function redactCustomHost(value: string): string {
 	const masked = maskCustomHostUserinfo(value);
-	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM, isSecretName);
+	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM);
 }
 
 /** Masks userinfo after each comma too, where hosts are joined in one string. */
@@ -883,9 +887,8 @@ const BARE_AT_NAME = /^@[\w-]*$/;
  */
 function redactReadHost(value: string): string {
 	if (BARE_AT_NAME.test(value)) return value;
-	return maskQueryValueUserinfo(
-		maskJoinedUserinfo(redactCustomHost(value, isAuditQueryName)),
-	);
+	const masked = maskCustomHostUserinfo(value);
+	return maskJoinedUserinfo(maskReadSpans(masked, URL_FIELD_QUERY_PARAM));
 }
 
 /**
@@ -1316,7 +1319,7 @@ const CUT_JSON_START =
 const QUOTED_NAME = /(?="((?:[^"\\]|\\.){1,128})"\s*[:,])/g;
 
 // A `value` member can come before its `name`, which may be cut off.
-const QUOTED_VALUE_MEMBER = /"value"\s*:/i;
+const QUOTED_VALUE_MEMBER = /[{,]\s*"value"\s*:/i;
 
 /**
  * True when text that can be cut-off JSON goes on to name a credential, or
@@ -1368,7 +1371,10 @@ function redactLogQuery(
 		}
 		return BARE_PARAMETERS.test(value)
 			? redactQueryString(value)
-			: maskQueryValueUserinfo(maskEmbeddedUrls(value));
+			: maskReadSpans(
+					maskUrlUserinfo(value),
+					URL_MENTION.test(value) ? EMBEDDED_QUERY_PARAM : undefined,
+				);
 	}
 	return redactQueryParamsAt(value, depth, (params) =>
 		redactLogNode(params, depth),
@@ -1507,11 +1513,7 @@ export function redactAuditUri<T>(value: T): T {
 	const masked = value.startsWith("//")
 		? maskCustomHostUserinfo(value)
 		: maskUrlUserinfo(value);
-	// Found together: in `//user:pw;code=x@h` each one alone hides the other's end.
-	return maskSpans(masked, [
-		...urlCredentialSpans(masked, URL_FIELD_QUERY_PARAM, isAuditQueryName),
-		...queryValueUserinfoSpans(masked),
-	]) as T;
+	return maskReadSpans(masked, URL_FIELD_QUERY_PARAM) as T;
 }
 
 /** Parsed query parameters. `name` is the member `value` sits under. */
@@ -1608,9 +1610,27 @@ function isFlatPairList(params: readonly unknown[]): boolean {
 }
 
 /**
+ * True for a name that marks the next item of a flat list as a credential.
+ * Narrower than the query rule: a list can be search terms, so a bare `code`
+ * (`["code","review"]`) doesn't count, nor does a word that only ends in `key`
+ * (`["monkey","banana"]`). `["password","reset"]` can't be told from a real
+ * pair, so it is masked.
+ */
+function isFlatCredentialName(name: string): boolean {
+	if (!isAuditQueryName(name)) return false;
+	const decoded = decodePercent(name);
+	const normalized = normalizeKey(decoded);
+	return (
+		isRedactedKey(decoded) ||
+		normalized === "sig" ||
+		normalized.endsWith("signature") ||
+		keyWords(decoded).at(-1) === "key"
+	);
+}
+
+/**
  * A flat list of parameters, `["api_key","k"]`. The value after a credential or
- * host name is read under that name. A bare `code` isn't taken as one here:
- * `["code","review"]` is far more likely search terms, which stay readable.
+ * host name is read under that name.
  */
 function redactFlatPairs(params: readonly unknown[], depth: number): unknown[] {
 	const shown = params.map((entry) => redactQueryListEntry(entry, depth));
@@ -1618,10 +1638,7 @@ function redactFlatPairs(params: readonly unknown[], depth: number): unknown[] {
 		const name = params[index];
 		if (typeof name !== "string" || !FLAT_LIST_NAME.test(name)) continue;
 		const value = index + 1;
-		if (
-			isAuditQueryName(name) &&
-			normalizeKey(decodePercent(name)) !== "code"
-		) {
+		if (isFlatCredentialName(name)) {
 			shown[value] = redactQueryMember(name, params[value], depth);
 		} else if (isReadHostKey(normalizeKey(name))) {
 			// Over what the item shows on its own, so nothing it masks comes back.
@@ -2056,6 +2073,18 @@ export function redactParameterSchema(
 const MAY_HOLD_URL_CREDENTIAL = /[=@]|%3D|%40/i;
 
 /**
+ * True when a URL in the string has a `user:password`, with no white space. A
+ * name alone, as in `http:proxy@corp`, is more likely an address in prose.
+ */
+function holdsPassword(value: string): boolean {
+	let found = false;
+	maskUrlUserinfo(value, (userinfo) => {
+		found ||= userinfo.includes(":") && !/\s/.test(userinfo);
+	});
+	return found;
+}
+
+/**
  * What `redact` would mask in the values, for a write's error and log scrubbing.
  * Given them whole, it would also count the `type` and `description` of a
  * parameter named `password` as secret, and cut those words out of errors.
@@ -2089,7 +2118,7 @@ export function maskedSecrets(
 		if (sent === shown) {
 			// A read leaves `http:user:pass@host` as it is, having no `://` to find,
 			// but an error can still repeat the password.
-			if (typeof sent === "string" && maskUrlUserinfo(sent) !== sent) {
+			if (typeof sent === "string" && holdsPassword(sent)) {
 				url.push(named(name, sent));
 			}
 			return;

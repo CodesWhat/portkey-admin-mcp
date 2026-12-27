@@ -28,10 +28,10 @@ const SHORTEST_TAIL = 8;
 // app password, and no everyday word in an error is that long.
 const PLAIN_WORD = /^(?:[A-Z]?[a-z]+|[A-Z]+)$/;
 const SHORTEST_SECRET_WORD = 16;
-// A piece that is a name, such as `api_key=`. Removing it would leave the value
-// after it with nothing to mask it by.
-const NAME_AND_SEPARATOR = /^[a-z]+(?:[_-][a-z]+)*[=:]$/i;
-const BARE_NAME = /^[a-z]+(?:[_-][a-z]+)*$/i;
+// The `=` or `:` after a name, which can be percent-encoded.
+const SEPARATOR_AT_END = /(?:[=:]|%3[DA])$/i;
+const QUOTE = /["']/;
+const NAME_CHAR = /[\w.-]/;
 
 // The word that says how a credential is sent, which an upstream often leaves off.
 const AUTH_SCHEME =
@@ -42,6 +42,45 @@ const SCRUBBER_STOP = /[^A-Za-z0-9._~+/=-]/;
 
 const WITHHELD =
 	"The write failed. Its error text is withheld because there is too much to scrub from it safely";
+
+/**
+ * True when a piece ends in a credential name, with or without a separator, such
+ * as `x?api_key=`. Removing it would leave the value after it with nothing to
+ * mask it by. Before a separator, the names the pattern scrubber and the query
+ * rules go by count too. Read from the end by hand, which stays linear.
+ */
+function endsInName(piece: string): boolean {
+	let end = piece.length;
+	const skipQuote = () => {
+		if (QUOTE.test(piece.charAt(end - 1))) end -= 1;
+		while (piece.charAt(end - 1).trim() === "" && end > 0) end -= 1;
+	};
+	// A quote can open the value, and another close the name.
+	skipQuote();
+	// Each separator is at most three characters.
+	const separator = SEPARATOR_AT_END.exec(
+		piece.slice(Math.max(0, end - 3), end),
+	);
+	if (separator) {
+		end -= separator[0].length;
+		while (piece.charAt(end - 1).trim() === "" && end > 0) end -= 1;
+		skipQuote();
+	}
+	let start = end;
+	while (start > 0 && NAME_CHAR.test(piece.charAt(start - 1))) start -= 1;
+	// A `%3F` in front leaves its hex digits in the run.
+	if (piece.charAt(start - 1) === "%") start += 2;
+	const name = piece.slice(start, end);
+	if (isRedactedKey(name)) return true;
+	if (!separator) return false;
+	const normalized = name.toLowerCase().replace(/[_.-]/g, "");
+	return (
+		normalized === "sig" ||
+		normalized === "code" ||
+		normalized.endsWith("key") ||
+		normalized.endsWith("signature")
+	);
+}
 
 /** A text, and what the pattern scrubber makes of it when that differs. */
 function* asEchoed(text: string): Generator<string> {
@@ -187,11 +226,9 @@ function sentValues(sent: unknown): SentValues | undefined {
 	const addPieces = (part: string) => {
 		for (const form of [part, decodePercent(part)]) {
 			if (!form.includes(";")) continue;
-			for (const piece of form.split(";")) {
-				if (piece.length < SHORTEST_TAIL || NAME_AND_SEPARATOR.test(piece)) {
-					continue;
-				}
-				if (BARE_NAME.test(piece) && isRedactedKey(piece)) continue;
+			for (const written of form.split(";")) {
+				const piece = written.trim();
+				if (piece.length < SHORTEST_TAIL || endsInName(piece)) continue;
 				if (anywhere.has(piece) || after.has(piece)) continue;
 				if (split.has(piece)) continue;
 				keep([piece], split);
