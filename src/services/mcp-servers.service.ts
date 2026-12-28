@@ -18,6 +18,20 @@ export interface McpServer {
 	status: "active" | "archived";
 	created_at: string;
 	object: "mcp-server";
+	/** Single-server responses send it for system/service auth only. */
+	workspace_id?: string | null;
+	/** List responses only. */
+	workspace_name?: string | null;
+	/** List responses only. */
+	workspace_slug?: string | null;
+	/** List responses only. */
+	auth_type?: string;
+	/** Gateway URL for this server. List responses only. */
+	url?: string;
+	/** List responses only. */
+	organisation_id?: string;
+	/** List responses only. */
+	owner_id?: string;
 }
 
 export interface McpServerIntegrationDetails {

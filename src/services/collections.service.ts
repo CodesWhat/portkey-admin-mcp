@@ -11,6 +11,10 @@ export interface Collection {
 	description?: string;
 	parent_collection_id?: string | null;
 	child_collections?: ChildCollection[];
+	is_default?: boolean;
+	status?: "active" | "archived";
+	/** List responses only. */
+	collection_details?: CollectionDetails;
 	object: "collection";
 }
 

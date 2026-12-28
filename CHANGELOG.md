@@ -21,6 +21,13 @@ release until that reference and the release notes say so.
 
 ### Fixed
 
+- These reads dropped fields that Portkey returns, and now include them:
+  - `list_integrations`: tags.
+  - `list_mcp_servers`: workspace ID, name and slug, auth type, gateway URL, organisation ID and owner ID. `get_mcp_server`: workspace ID.
+  - `list_workspace_members`, `get_workspace_member` and the users in `get_workspace`: email, scopes, settings and workspace ID.
+  - `list_collections` and `get_collection`: default flag and status. The list also has the child collection and prompt counts.
+  - `list_mcp_server_capabilities` and `list_mcp_integration_capabilities`: total and enabled counts by type.
+  - `get_prompt_version`: the raw template flag.
 - A config read masked a property like `password` in vLLM's `structured_outputs.json` and Gemini's `generationConfig.responseFormat.text.schema`, so you couldn't write the config back. It's readable now, and failed writes keep those schemas' ordinary words, as for the other output schemas below.
 - `get_log` withholds a `query` string that is cut-off JSON naming a credential further in, such as `[1, {"api_key": "...`. So is search text that opens the way JSON does and quotes a credential name right before `:` or `,`, such as `["timeout"] "code": 500`.
 - A secret that holds a `;` could show its end in a URL field, as in `?sig=abc;def ghi=tail`. A name after `;` can't hold a space now, so the whole value is masked. A failed write that echoes the whole value removes all of it too.

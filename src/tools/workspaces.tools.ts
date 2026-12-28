@@ -410,6 +410,10 @@ function formatWorkspaceMember(user: WorkspaceUser): {
 	status: string;
 	created_at: string;
 	last_updated_at: string;
+	workspace_id?: string;
+	email?: string;
+	scopes?: string[];
+	settings?: unknown;
 } {
 	return {
 		id: user.id,
@@ -419,6 +423,10 @@ function formatWorkspaceMember(user: WorkspaceUser): {
 		status: user.status,
 		created_at: user.created_at,
 		last_updated_at: user.last_updated_at,
+		workspace_id: user.workspace_id,
+		email: user.email,
+		scopes: user.scopes,
+		settings: redactCredentials(user.settings),
 	};
 }
 
@@ -731,7 +739,7 @@ export function registerWorkspacesTools(
 		"list_workspace_members",
 		{
 			description:
-				"List every member in a workspace with organization role, workspace role, status, and timestamps. Use this to find a user_id before get_workspace_member, update_workspace_member, or remove_workspace_member.",
+				"List every member in a workspace with email, organization role, workspace role, scopes, settings, status, and timestamps. Use this to find a user_id before get_workspace_member, update_workspace_member, or remove_workspace_member.",
 			inputSchema: WORKSPACES_TOOL_SCHEMAS.listWorkspaceMembers,
 		},
 		async (params) => {
