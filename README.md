@@ -576,7 +576,7 @@ This example runs one long-lived container with in-memory rate limiting. Use
 npm run dev           # stdio with hot reload
 npm run dev:http      # HTTP with hot reload
 npm test              # unit + contract tests
-npm run test:coverage # unit + contract tests with the enforced 80% line floor
+npm run test:coverage # unit + contract tests with the enforced coverage floors
 npm run test:e2e      # MCP protocol tests
 npm run test:http     # HTTP endpoint smoke test
 npm run smoke         # credentialed read-only Portkey API smoke suite
@@ -591,8 +591,8 @@ network errors, and response-contract failures still fail the run.
 `PORTKEY_ORGANISATION_ID` is set. Set it to your organisation ID to exercise that route.
 
 The required CI and release gates measure every TypeScript source file and fail
-below 80% line coverage. The CI and Coverage workflow reports show the current
-line, branch, and function coverage.
+below 95% line, 89% branch or 95% function coverage. The CI and Coverage
+workflow reports show the current line, branch, and function coverage.
 
 The [CI workflow](https://github.com/CodesWhat/portkey-admin-mcp/actions/workflows/ci.yml)
 also runs the standalone Qlty CLI and publishes `quality-reports` artifacts for
