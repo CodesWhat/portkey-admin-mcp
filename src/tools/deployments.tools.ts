@@ -12,6 +12,10 @@ const deploymentTagsSchema = resourceTagsSchema;
 
 const authSettingsSchema = {
 	gateway_base_url: z.url().optional().describe("Self-hosted Gateway base URL"),
+	grouped_gateway_base_url: z
+		.url()
+		.optional()
+		.describe("Gateway base URL for grouped deployments"),
 	mcp_gateway_base_url: z.url().optional().describe("MCP Gateway base URL"),
 	is_dataservice_hosted: binaryFlagSchema
 		.optional()
@@ -146,6 +150,7 @@ function authSettingsFrom(
 ): Record<string, unknown> | undefined {
 	const keys = [
 		"gateway_base_url",
+		"grouped_gateway_base_url",
 		"mcp_gateway_base_url",
 		"is_dataservice_hosted",
 		"is_playground_proxy_allowed",

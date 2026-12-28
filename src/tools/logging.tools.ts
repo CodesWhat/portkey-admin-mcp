@@ -8,13 +8,14 @@ import { omitLogBodies } from "../lib/log-bodies.js";
 import { numberInput, optionalNumberInput } from "../lib/schemas.js";
 import type { PortkeyService } from "../services/index.js";
 import {
+	type InsertLogEntry,
 	insertLogSecrets,
 	type LogExportField,
 } from "../services/logging.service.js";
 import { CREATE_MARKER_HINT, jsonResult, scrubWriteErrors } from "./utils.js";
 
 // Schema for log export fields enum
-const logExportFieldSchema = z.enum([
+const LOG_EXPORT_FIELDS = [
 	"id",
 	"trace_id",
 	"created_at",
@@ -35,7 +36,10 @@ const logExportFieldSchema = z.enum([
 	"config",
 	"prompt_slug",
 	"metadata",
-]);
+	"api_key_id",
+] as const satisfies readonly LogExportField[];
+const logExportFieldSchema = z.enum(LOG_EXPORT_FIELDS);
+const REQUESTED_FIELDS_DESCRIPTION = `Fields to include in export: ${LOG_EXPORT_FIELDS.join(", ")}`;
 
 const getLogShape = {
 	log_id: z.string().describe("Gateway log ID to retrieve"),
@@ -156,6 +160,118 @@ function pickLogExportFilters(
 	return filters;
 }
 
+const INSERT_LOG_DEFAULTS = {
+	request_method: "post",
+	response_status: 200,
+	streaming_mode: false,
+} as const;
+
+// One log's fields, at the top level or as an item of entries.
+const insertLogShape = {
+	request_url: z.string().optional().describe("The endpoint URL being called"),
+	request_provider: z
+		.string()
+		.optional()
+		.describe("AI provider name (e.g., 'openai', 'anthropic')"),
+	request_method: z
+		.string()
+		.optional()
+		.default(INSERT_LOG_DEFAULTS.request_method)
+		.describe("HTTP method used (defaults to 'post')"),
+	request_headers: z
+		.record(z.string(), z.string())
+		.optional()
+		.describe("Request headers as key-value pairs"),
+	request_body: z
+		.record(z.string(), z.unknown())
+		.optional()
+		.describe("Request payload/body"),
+	// The default sits inside: tools/list drops one outside a preprocess.
+	response_status: numberInput(
+		z.number().optional().default(INSERT_LOG_DEFAULTS.response_status),
+	).describe("HTTP response status code (defaults to 200)"),
+	response_headers: z
+		.record(z.string(), z.string())
+		.optional()
+		.describe("Response headers as key-value pairs"),
+	response_body: z
+		.record(z.string(), z.unknown())
+		.optional()
+		.describe("Response payload/body"),
+	response_time: numberInput(z.number())
+		.optional()
+		.describe("Response latency in milliseconds"),
+	streaming_mode: z
+		.boolean()
+		.optional()
+		.default(INSERT_LOG_DEFAULTS.streaming_mode)
+		.describe("Whether the response was streamed"),
+	metadata_organization: z
+		.string()
+		.optional()
+		.describe("Organization identifier for the log"),
+	metadata_user: z.string().optional().describe("User identifier for the log"),
+	metadata_trace_id: z
+		.string()
+		.optional()
+		.describe("Trace ID for distributed tracing"),
+	metadata_span_id: z.string().optional().describe("Span ID for tracing"),
+	metadata_span_name: z.string().optional().describe("Span name for tracing"),
+	metadata_parent_span_id: z
+		.string()
+		.optional()
+		.describe("Parent span ID for tracing"),
+	metadata_custom: z
+		.record(z.string(), z.unknown())
+		.optional()
+		.describe("Additional custom metadata key-value pairs"),
+} as const;
+
+type InsertLogParams = z.infer<z.ZodObject<typeof insertLogShape>>;
+
+function toLogEntry(params: InsertLogParams): InsertLogEntry {
+	return {
+		request: {
+			url: params.request_url,
+			provider: params.request_provider,
+			method: params.request_method,
+			headers: params.request_headers,
+			body: params.request_body,
+		},
+		response: {
+			status: params.response_status,
+			headers: params.response_headers,
+			body: params.response_body,
+			response_time: params.response_time,
+			streamingMode: params.streaming_mode,
+		},
+		metadata: {
+			organization: params.metadata_organization,
+			user: params.metadata_user,
+			traceId: params.metadata_trace_id,
+			spanId: params.metadata_span_id,
+			spanName: params.metadata_span_name,
+			parentSpanId: params.metadata_parent_span_id,
+			...params.metadata_custom,
+		},
+	};
+}
+
+// The defaulted fields are filled in when omitted, so they count as given only
+// when they differ from the default.
+function assertNoTopLevelLogFields(params: InsertLogParams): void {
+	const defaults: Record<string, unknown> = INSERT_LOG_DEFAULTS;
+	const given = Object.keys(insertLogShape).filter((key) => {
+		const value = params[key as keyof InsertLogParams];
+		return value !== undefined && value !== defaults[key];
+	});
+	if (given.length > 0) {
+		throw new Error(
+			`Pass entries or the single-log fields, not both. Move ${given.join(", ")} into entries. Nothing was inserted.`,
+		);
+	}
+}
+
 export const LOGGING_TOOL_SCHEMAS = {
 	getLogExportFieldRestrictions: {
 		workspace_id: z
@@ -163,69 +279,14 @@ export const LOGGING_TOOL_SCHEMAS = {
 			.describe("Workspace ID whose export field restrictions should be read"),
 	},
 	insertLog: {
-		request_url: z
-			.string()
+		...insertLogShape,
+		entries: z
+			.array(z.strictObject(insertLogShape))
+			.min(1)
 			.optional()
-			.describe("The endpoint URL being called"),
-		request_provider: z
-			.string()
-			.optional()
-			.describe("AI provider name (e.g., 'openai', 'anthropic')"),
-		request_method: z
-			.string()
-			.optional()
-			.default("post")
-			.describe("HTTP method used (defaults to 'post')"),
-		request_headers: z
-			.record(z.string(), z.string())
-			.optional()
-			.describe("Request headers as key-value pairs"),
-		request_body: z
-			.record(z.string(), z.unknown())
-			.optional()
-			.describe("Request payload/body"),
-		// The default sits inside: tools/list drops one outside a preprocess.
-		response_status: numberInput(z.number().optional().default(200)).describe(
-			"HTTP response status code (defaults to 200)",
-		),
-		response_headers: z
-			.record(z.string(), z.string())
-			.optional()
-			.describe("Response headers as key-value pairs"),
-		response_body: z
-			.record(z.string(), z.unknown())
-			.optional()
-			.describe("Response payload/body"),
-		response_time: numberInput(z.number())
-			.optional()
-			.describe("Response latency in milliseconds"),
-		streaming_mode: z
-			.boolean()
-			.optional()
-			.default(false)
-			.describe("Whether the response was streamed"),
-		metadata_organization: z
-			.string()
-			.optional()
-			.describe("Organization identifier for the log"),
-		metadata_user: z
-			.string()
-			.optional()
-			.describe("User identifier for the log"),
-		metadata_trace_id: z
-			.string()
-			.optional()
-			.describe("Trace ID for distributed tracing"),
-		metadata_span_id: z.string().optional().describe("Span ID for tracing"),
-		metadata_span_name: z.string().optional().describe("Span name for tracing"),
-		metadata_parent_span_id: z
-			.string()
-			.optional()
-			.describe("Parent span ID for tracing"),
-		metadata_custom: z
-			.record(z.string(), z.unknown())
-			.optional()
-			.describe("Additional custom metadata key-value pairs"),
+			.describe(
+				"Several logs to insert in one call, each taking the same fields as a single log. Don't set those fields at the top level too.",
+			),
 	},
 	createLogExport: {
 		workspace_id: z.string().optional().describe("Workspace ID for the export"),
@@ -246,9 +307,7 @@ export const LOGGING_TOOL_SCHEMAS = {
 		...logExportFilterShape,
 		requested_fields: z
 			.array(logExportFieldSchema)
-			.describe(
-				"Fields to include in export: id, trace_id, created_at, request, response, is_success, ai_org, ai_model, req_units, res_units, total_units, request_url, cost, cost_currency, response_time, response_status_code, mode, config, prompt_slug, metadata",
-			),
+			.describe(REQUESTED_FIELDS_DESCRIPTION),
 	},
 	listLogExports: {
 		workspace_id: z
@@ -263,6 +322,9 @@ export const LOGGING_TOOL_SCHEMAS = {
 	},
 	cancelLogExport: {
 		export_id: z.string().describe("The unique ID of the log export to cancel"),
+	},
+	deleteLogExport: {
+		export_id: z.string().describe("The unique ID of the log export to delete"),
 	},
 	downloadLogExport: {
 		export_id: z
@@ -288,9 +350,7 @@ export const LOGGING_TOOL_SCHEMAS = {
 		requested_fields: z
 			.array(logExportFieldSchema)
 			.optional()
-			.describe(
-				"Fields to include in export: id, trace_id, created_at, request, response, is_success, ai_org, ai_model, req_units, res_units, total_units, request_url, cost, cost_currency, response_time, response_status_code, mode, config, prompt_slug, metadata",
-			),
+			.describe(REQUESTED_FIELDS_DESCRIPTION),
 	},
 } as const;
 
@@ -354,43 +414,24 @@ export function registerLoggingTools(
 		"insert_log",
 		{
 			description:
-				"Insert log records for requests that bypassed the gateway. This writes request, response, and trace metadata into Portkey immediately, and the call will fail if request_provider does not match a configured integration. Use the span fields to stitch trace hierarchies together.",
+				"Insert log records for requests that bypassed the gateway. This writes request, response, and trace metadata into Portkey immediately, and the call will fail if request_provider does not match a configured integration. Use the span fields to stitch trace hierarchies together, and entries to insert several logs in one call.",
 			inputSchema: LOGGING_TOOL_SCHEMAS.insertLog,
 		},
 		async (params) => {
-			const entry = {
-				request: {
-					url: params.request_url,
-					provider: params.request_provider,
-					method: params.request_method,
-					headers: params.request_headers,
-					body: params.request_body,
-				},
-				response: {
-					status: params.response_status,
-					headers: params.response_headers,
-					body: params.response_body,
-					response_time: params.response_time,
-					streamingMode: params.streaming_mode,
-				},
-				metadata: {
-					organization: params.metadata_organization,
-					user: params.metadata_user,
-					traceId: params.metadata_trace_id,
-					spanId: params.metadata_span_id,
-					spanName: params.metadata_span_name,
-					parentSpanId: params.metadata_parent_span_id,
-					...params.metadata_custom,
-				},
-			};
+			const { entries, ...single } = params;
+			if (entries) assertNoTopLevelLogFields(single);
+			const body = entries ? entries.map(toLogEntry) : toLogEntry(single);
 
-			const result = await scrubWriteErrors(insertLogSecrets(entry), () =>
-				service.logging.insertLog(entry),
+			const result = await scrubWriteErrors(insertLogSecrets(body), () =>
+				service.logging.insertLog(body),
 			);
 
 			return jsonResult({
-				message: "Successfully inserted log entry",
+				message: entries
+					? "Successfully inserted log entries"
+					: "Successfully inserted log entry",
 				success: result.success,
+				...(entries ? { count: entries.length } : {}),
 			});
 		},
 	);
@@ -518,6 +559,25 @@ export function registerLoggingTools(
 				message: result.message,
 				export_id: params.export_id,
 				status: "cancelled",
+			});
+		},
+	);
+
+	// Delete log export tool
+	server.registerTool(
+		"delete_log_export",
+		{
+			description:
+				"Delete a completed, cancelled or draft log export. Portkey archives it, so it can't be seen again in list_log_exports or get_log_export. An in-progress export must be stopped with cancel_log_export first.",
+			inputSchema: LOGGING_TOOL_SCHEMAS.deleteLogExport,
+		},
+		async (params) => {
+			await service.logging.deleteLogExport(params.export_id);
+
+			return jsonResult({
+				message: "Successfully deleted log export",
+				export_id: params.export_id,
+				success: true,
 			});
 		},
 	);

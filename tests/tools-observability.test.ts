@@ -1755,6 +1755,7 @@ describe("log export schema guards", () => {
 			"config",
 			"prompt_slug",
 			"metadata",
+			"api_key_id",
 		];
 		assert.ok(
 			createSchema.safeParse({ ...LOG_EXPORT_BASE, requested_fields: fields })
@@ -1822,6 +1823,7 @@ describe("log export schema guards", () => {
 			["getLogExport", LOGGING_TOOL_SCHEMAS.getLogExport, "export_id"],
 			["startLogExport", LOGGING_TOOL_SCHEMAS.startLogExport, "export_id"],
 			["cancelLogExport", LOGGING_TOOL_SCHEMAS.cancelLogExport, "export_id"],
+			["deleteLogExport", LOGGING_TOOL_SCHEMAS.deleteLogExport, "export_id"],
 			[
 				"downloadLogExport",
 				LOGGING_TOOL_SCHEMAS.downloadLogExport,
@@ -2489,5 +2491,198 @@ describe("list_audit_logs masks credential headers", () => {
 		assert.equal(logs[2]?.request_headers, "null");
 		assert.equal(logs[3]?.request_headers, "");
 		assert.equal(logs[4]?.request_headers, undefined);
+	});
+});
+
+describe("delete_log_export", () => {
+	it("deletes by ID and reports success without reading a response body", async () => {
+		const calls: string[] = [];
+		const callback = loggingTool(
+			{
+				deleteLogExport: async (id: string) => {
+					calls.push(id);
+				},
+			},
+			"delete_log_export",
+		);
+
+		assert.deepEqual(parseToolResult(await callback({ export_id: "exp_9" })), {
+			message: "Successfully deleted log export",
+			export_id: "exp_9",
+			success: true,
+		});
+		assert.deepEqual(calls, ["exp_9"]);
+	});
+
+	it("surfaces the upstream error", async () => {
+		const callback = loggingTool(
+			{
+				deleteLogExport: async () => {
+					throw new Error("export is in progress");
+				},
+			},
+			"delete_log_export",
+		);
+		await assert.rejects(
+			() => callback({ export_id: "exp_9" }),
+			/export is in progress/,
+		);
+	});
+});
+
+describe("log export requested_fields description", () => {
+	it("names api_key_id on create and update", () => {
+		for (const shape of [
+			LOGGING_TOOL_SCHEMAS.createLogExport,
+			LOGGING_TOOL_SCHEMAS.updateLogExport,
+		]) {
+			assert.match(
+				String(shape.requested_fields.description),
+				/metadata, api_key_id$/,
+			);
+		}
+	});
+});
+
+describe("insert_log entries", () => {
+	const schema = z.object(LOGGING_TOOL_SCHEMAS.insertLog);
+
+	function setup() {
+		const sent: unknown[] = [];
+		const callback = loggingTool(
+			{
+				insertLog: async (body: unknown) => {
+					sent.push(body);
+					return { success: true };
+				},
+			},
+			"insert_log",
+		);
+		return { sent, callback };
+	}
+
+	const built = (url: string, status: number) => ({
+		request: {
+			url,
+			provider: undefined,
+			method: "post",
+			headers: undefined,
+			body: undefined,
+		},
+		response: {
+			status,
+			headers: undefined,
+			body: undefined,
+			response_time: undefined,
+			streamingMode: false,
+		},
+		metadata: {
+			organization: undefined,
+			user: undefined,
+			traceId: undefined,
+			spanId: undefined,
+			spanName: undefined,
+			parentSpanId: undefined,
+		},
+	});
+
+	it("sends an array with per-entry defaults and reports the count", async () => {
+		const { sent, callback } = setup();
+		const params = schema.parse({
+			entries: [
+				{ request_url: "https://a.example.com" },
+				{ request_url: "https://b.example.com", response_status: "404" },
+			],
+		});
+
+		assert.deepEqual(parseToolResult(await callback(params)), {
+			message: "Successfully inserted log entries",
+			success: true,
+			count: 2,
+		});
+		assert.deepEqual(sent, [
+			[
+				built("https://a.example.com", 200),
+				built("https://b.example.com", 404),
+			],
+		]);
+	});
+
+	it("still sends an array for one entry", async () => {
+		const { sent, callback } = setup();
+		await callback(
+			schema.parse({ entries: [{ request_url: "https://a.example.com" }] }),
+		);
+		assert.deepEqual(sent, [[built("https://a.example.com", 200)]]);
+	});
+
+	it("keeps sending a single object without entries", async () => {
+		const { sent, callback } = setup();
+		await callback(schema.parse({ request_url: "https://a.example.com" }));
+		assert.deepEqual(sent, [built("https://a.example.com", 200)]);
+	});
+
+	it("refuses entries together with a top-level log field", async () => {
+		const { sent, callback } = setup();
+		await assert.rejects(
+			() =>
+				callback(
+					schema.parse({
+						entries: [{}],
+						request_url: "https://a.example.com",
+						response_status: 500,
+					}),
+				),
+			{
+				message:
+					"Pass entries or the single-log fields, not both. Move request_url, response_status into entries. Nothing was inserted.",
+			},
+		);
+		assert.deepEqual(sent, []);
+	});
+
+	it("rejects an empty list, an unknown key and a bad value in an entry", () => {
+		for (const entries of [
+			[],
+			[{ request_uri: "https://a.example.com" }],
+			[{ response_status: "ok" }],
+			["x"],
+		]) {
+			assert.equal(
+				schema.safeParse({ entries }).success,
+				false,
+				JSON.stringify(entries),
+			);
+		}
+	});
+});
+
+describe("usage limits next_usage_reset_at", () => {
+	const AT = "2031-01-01T00:00:00Z";
+
+	it("is carried on create and update", () => {
+		assert.deepEqual(buildUsageLimits({ next_usage_reset_at: AT }), {
+			type: "cost",
+			periodic_reset: "monthly",
+			next_usage_reset_at: AT,
+		});
+		assert.deepEqual(buildUsageLimitsUpdate({ next_usage_reset_at: AT }), {
+			next_usage_reset_at: AT,
+		});
+	});
+
+	it("wins over the stored one, also when the cadence changes", async () => {
+		const stored = async () => ({
+			type: "cost" as const,
+			periodic_reset: "monthly",
+			next_usage_reset_at: "2030-01-01T00:00:00Z",
+		});
+		assert.deepEqual(
+			await mergeUsageLimitsUpdate(
+				{ periodic_reset: "weekly", next_usage_reset_at: AT },
+				stored,
+			),
+			{ type: "cost", periodic_reset: "weekly", next_usage_reset_at: AT },
+		);
 	});
 });

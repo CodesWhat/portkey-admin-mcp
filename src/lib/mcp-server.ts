@@ -233,7 +233,7 @@ export function parseReadOnlyMode(
 /**
  * Parse PORTKEY_TOOL_MODE. Unset or empty is `full`; `discover` swaps the tool
  * list for search_tools, describe_tool and call_tool. Anything else throws so a
- * typo can't quietly leave the full 226-tool list on a small context window.
+ * typo can't quietly leave the full 227-tool list on a small context window.
  */
 export function parseToolMode(
 	rawValue: string | undefined = process.env.PORTKEY_TOOL_MODE,

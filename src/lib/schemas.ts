@@ -5,6 +5,15 @@ import { z } from "zod";
 import type { ToolChoice } from "../services/prompts.types.js";
 import { isInvalidPathSegment } from "./path-segment.js";
 
+// ===== Date Schemas =====
+
+export const nextUsageResetAtSchema = z.iso
+	.datetime({ offset: true })
+	.optional()
+	.describe(
+		"Next usage reset, ISO 8601. Portkey works it out from the cadence when omitted.",
+	);
+
 // ===== Number Schemas =====
 
 function isBlank(value: unknown): boolean {

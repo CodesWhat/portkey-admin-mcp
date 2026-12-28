@@ -14,6 +14,7 @@ export interface UsageLimitsParams {
 	type?: UsageLimitType;
 	periodic_reset?: PeriodicReset;
 	periodic_reset_days?: number;
+	next_usage_reset_at?: string;
 }
 
 export interface UsageLimits {
@@ -22,6 +23,7 @@ export interface UsageLimits {
 	alert_threshold?: number;
 	periodic_reset?: PeriodicReset;
 	periodic_reset_days?: number;
+	next_usage_reset_at?: string;
 }
 
 /**
@@ -31,7 +33,7 @@ export interface UsageLimits {
  */
 export type ExistingUsageLimits = Omit<
 	Partial<UsageLimits>,
-	"periodic_reset" | "periodic_reset_days"
+	"periodic_reset" | "periodic_reset_days" | "next_usage_reset_at"
 > & {
 	periodic_reset?: string | null;
 	periodic_reset_days?: number | null;
@@ -71,7 +73,8 @@ function hasUsageLimitInput(params: UsageLimitsParams): boolean {
 		params.alert_threshold !== undefined ||
 		params.type !== undefined ||
 		params.periodic_reset !== undefined ||
-		params.periodic_reset_days !== undefined
+		params.periodic_reset_days !== undefined ||
+		params.next_usage_reset_at !== undefined
 	);
 }
 
@@ -94,12 +97,15 @@ function copyDefinedUsageLimitFields(
 	if (params.alert_threshold !== undefined) {
 		limits.alert_threshold = params.alert_threshold;
 	}
+	if (params.next_usage_reset_at !== undefined) {
+		limits.next_usage_reset_at = params.next_usage_reset_at;
+	}
 	return limits;
 }
 
 /**
- * Builds a usage_limits object for a create call if any of the four limit
- * parameters is provided. Omitted type and periodic_reset fall back to the
+ * Builds a usage_limits object for a create call if any limit
+ * parameter is provided. Omitted type and periodic_reset fall back to the
  * create defaults (cost, monthly).
  * Uses explicit undefined checks to allow setting values to 0.
  * Only includes defined fields to avoid sending undefined values to the API.

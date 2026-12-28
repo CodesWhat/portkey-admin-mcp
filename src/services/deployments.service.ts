@@ -6,6 +6,7 @@ export type DeploymentTags = Record<string, string>;
 
 export interface DeploymentAuthSettingsInput {
 	gateway_base_url?: string;
+	grouped_gateway_base_url?: string;
 	mcp_gateway_base_url?: string;
 	is_dataservice_hosted?: 0 | 1;
 	is_playground_proxy_allowed?: 0 | 1;

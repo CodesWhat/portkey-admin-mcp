@@ -9,7 +9,7 @@ import {
 	type PortkeyApiError,
 	parseErrorResponse,
 	ResponseBodyTooLargeError,
-	readBoundedJson,
+	readBoundedText,
 } from "../lib/fetch.js";
 import { Logger } from "../lib/logger.js";
 import { isInvalidPathSegment } from "../lib/path-segment.js";
@@ -275,6 +275,8 @@ interface ExecuteRequestOptions {
 	params?: object;
 	body?: unknown;
 	allowNoContent?: boolean;
+	/** A successful response with no body also counts as no content. */
+	allowEmptyBody?: boolean;
 	baseUrl?: string;
 	authenticate?: boolean;
 	/** Credentials in the body, removed from an error before it is logged. */
@@ -512,7 +514,9 @@ export class BaseService {
 			}
 
 			try {
-				return await readBoundedJson<T>(response, maxBodyBytes);
+				const text = await readBoundedText(response, maxBodyBytes);
+				if (options.allowEmptyBody && text === "") return NO_CONTENT;
+				return JSON.parse(text) as T;
 			} catch (error) {
 				if (error instanceof ResponseBodyTooLargeError) {
 					// Never truncate: a partial JSON body is useless, so say what
@@ -659,10 +663,12 @@ export class BaseService {
 	protected async delete<T>(
 		path: string,
 		params?: object,
+		{ allowEmptyBody = false } = {},
 	): Promise<T | NoContent> {
 		return this.executeRequest<T>("DELETE", path, {
 			params,
 			allowNoContent: true,
+			allowEmptyBody,
 		});
 	}
 
