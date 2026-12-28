@@ -361,7 +361,9 @@ describe("spec response fields survive tool output", () => {
 					{ prompt_id: "p1", version_id: "v1" },
 				)
 			).version;
-		assertFields(await get({ is_raw_template: 0 }), { is_raw_template: 0 });
+		// Portkey sends 0 or 1; the write tools take a boolean.
+		assertFields(await get({ is_raw_template: 0 }), { is_raw_template: false });
+		assertFields(await get({ is_raw_template: 1 }), { is_raw_template: true });
 		assertAbsent(await get({}), ["is_raw_template"]);
 	});
 });
