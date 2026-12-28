@@ -971,6 +971,22 @@ test("mcpb's dev-only transitive dependencies are overridden to patched versions
 	assert.equal(overrides["@anthropic-ai/mcpb"]?.zod, "4.6.7");
 });
 
+// A Renovate lockfile refresh once kept an old tmp despite the override above.
+// npm ci accepts that; npm ls doesn't.
+test("both lockfiles honour package.json's ranges and overrides", () => {
+	for (const directory of [root, `${root}website`]) {
+		const { status, stdout, stderr } = spawnSync(
+			"npm",
+			["ls", "--all", "--package-lock-only"],
+			{ cwd: directory, encoding: "utf8" },
+		);
+		const problems = `${stdout}\n${stderr}`
+			.split("\n")
+			.filter((line) => /invalid|missing|npm error/i.test(line));
+		assert.equal(status, 0, `${directory}: ${problems.join("; ")}`);
+	}
+});
+
 test("every test file runs in the test and test:coverage scripts", () => {
 	const scripts = readJson("package.json").scripts as Record<string, string>;
 	const testFiles = (script: string | undefined): string[] =>
