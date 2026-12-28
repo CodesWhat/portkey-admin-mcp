@@ -11,8 +11,9 @@ test("the footer says what analytics records", () => {
     "PostHog analytics, with no cookies",
     "page views, when you leave a page, page speed",
     "clicks on some docs, GitHub and npm links, the Cursor install button and the install copy buttons",
-    "page path, referring domain and browser user agent",
-    "nothing&apos;s sent if you have Do Not Track or Global Privacy Control on",
+    "page path and referring domain",
+    "To count daily visitors, PostHog hashes your IP address and browser&apos;s user agent with a salt that changes every day, and doesn&apos;t keep either one with the event.",
+    "Nothing&apos;s sent if you have Do Not Track or Global Privacy Control on",
   ]) {
     assert.ok(footer.includes(phrase), phrase);
   }
