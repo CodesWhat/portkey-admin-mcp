@@ -1067,7 +1067,7 @@ export function registerKeysTools(
 		"get_api_key",
 		{
 			description:
-				"Fetch one API key by UUID. The key value is not included: Portkey shows an existing raw key only to signed-in users, not to a request made with an API key. create_api_key and rotate_api_key return a new key's value once. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
+				"Fetch one API key by UUID. The key value is not included: Portkey shows an existing raw key only to signed-in users, not to a request made with an API key. Creating or rotating a key returns its new value once. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
 			inputSchema: KEYS_TOOL_SCHEMAS.getApiKey,
 		},
 		async (params) => {
