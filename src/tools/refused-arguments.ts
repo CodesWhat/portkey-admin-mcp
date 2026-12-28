@@ -1,9 +1,9 @@
 /**
  * Argument names Portkey's API documents that a create or update tool takes as
- * other fields, or not at all. Input validation strips unknown keys, so without
- * these a nested budget or a provider credential was dropped and the call
- * reported success. Each name is declared in the tool's input schema, refused by its
- * handler, and left out of tools/list.
+ * other fields, or not at all. Input validation refuses any undeclared key, but
+ * only by name, and these need to say what to use instead. Each name is declared
+ * in the tool's input schema, refused by its handler with that hint, and left
+ * out of tools/list.
  */
 import { z } from "zod";
 

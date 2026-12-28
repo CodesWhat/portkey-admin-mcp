@@ -282,7 +282,7 @@ function renderAuditWorkspaceRunbook(
 			`Call list_api_keys with workspace_id ${workspace_id}. Record scopes, limits, expiry, status and last rotation for each key.`,
 			`Call list_virtual_keys. It has no workspace filter, so keep only the entries that belong to ${workspace_id}. Record status, usage limits and rate limits.`,
 			`Call list_usage_limits and list_rate_limits with workspace_id ${workspace_id}.`,
-			`Call list_configs and list_guardrails, scoping both to workspace_id ${workspace_id} where the tool accepts it.`,
+			`Call list_guardrails with workspace_id ${workspace_id}. Call list_configs too: it has no workspace filter, so keep only the entries that belong to ${workspace_id}.`,
 			readsAuditLog
 				? `Call list_audit_logs with workspace_id ${workspace_id} and start_time and end_time covering the last 30 days. It is Enterprise-only; if it returns a permissions error, note that and continue.`
 				: undefined,

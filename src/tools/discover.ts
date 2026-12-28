@@ -24,6 +24,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { redactStringValues } from "../lib/redact-values.js";
+import { guardValidationErrors } from "../lib/validation-errors.js";
 import type { PortkeyService } from "../services/index.js";
 import {
 	type RegisterAllToolsOptions,
@@ -344,13 +345,16 @@ export function registerDiscoverTools(
 	registry: ToolRegistry,
 	options: RegisterDiscoverToolsOptions,
 ): void {
+	// The three tools are registered outside registerAllTools, and a refused
+	// argument's name is the caller's, so their errors need scrubbing too.
+	guardValidationErrors(server, registry.redactValues);
 	server.registerTool(
 		"search_tools",
 		{
 			title: "Search Portkey Admin Tools",
 			description:
 				"Search the Portkey Admin tools this server hosts by keyword. Every word in the query must match a tool's name, title, description or domain. A query can be at most 500 characters. Use this first, then describe_tool for a tool's input schema, then call_tool to run it.",
-			inputSchema: z.object({
+			inputSchema: z.strictObject({
 				query: z
 					.string()
 					.trim()
@@ -383,7 +387,7 @@ export function registerDiscoverTools(
 			title: "Describe a Portkey Admin Tool",
 			description:
 				"Return one tool's full description, annotations and JSON input schema, the same schema a normal tools/list entry carries. Use this before call_tool so the arguments are right.",
-			inputSchema: z.object({
+			inputSchema: z.strictObject({
 				name: z.string().describe("Exact tool name from search_tools"),
 			}),
 			annotations: {
@@ -417,7 +421,7 @@ export function registerDiscoverTools(
 			description: options.readOnly
 				? "Run a read tool found with search_tools, passing the arguments its input schema from describe_tool asks for. Returns the tool's own result. Write tools are not available on this server."
 				: "Run a tool found with search_tools, passing the arguments its input schema from describe_tool asks for. Returns the tool's own result. Can reach write and destructive tools, so confirm the tool and arguments first.",
-			inputSchema: z.object({
+			inputSchema: z.strictObject({
 				name: z.string().describe("Exact tool name from search_tools"),
 				arguments: z
 					.record(z.string(), z.unknown())

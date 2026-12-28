@@ -2163,7 +2163,8 @@ describe("null hyperparameters", () => {
 			await ok(tool, {
 				prompt_id: "p1",
 				variables: {},
-				metadata: METADATA,
+				// Only a completion takes billing metadata.
+				...(tool === "run_prompt_completion" ? { metadata: METADATA } : {}),
 				hyperparameters: nulls,
 			});
 

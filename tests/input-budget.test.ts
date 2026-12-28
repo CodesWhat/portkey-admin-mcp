@@ -24,7 +24,8 @@ async function callListConfigs(padding: unknown[]) {
 		await server.connect(serverTransport);
 		await client.connect(clientTransport);
 		// The budget runs before schema validation, so the extra field does not
-		// need to be one the schema declares.
+		// need to be one the schema declares. Under the budget, the schema is
+		// what refuses it.
 		const result = await client.callTool({
 			name: "list_configs",
 			arguments: { current_page: 1, padding },
@@ -56,7 +57,7 @@ describe("tool input element budget (maxToolInputElements: 10_000)", () => {
 	it("does not apply the budget to an input at the limit", async () => {
 		// 2 keys + 9_998 array items = 10_000 elements.
 		const { result, calls } = await callListConfigs(Array(9_998).fill(0));
-		assert.notEqual(result.isError, true, JSON.stringify(result.content));
-		assert.equal(calls, 1);
+		assert.match(JSON.stringify(result.content), /Unrecognized key.*padding/);
+		assert.equal(calls, 0);
 	});
 });

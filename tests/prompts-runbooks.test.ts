@@ -200,7 +200,7 @@ describe("runbook prompts", () => {
 			"3. Call list_api_keys with workspace_id ws-prod. Record scopes, limits, expiry, status and last rotation for each key.",
 			"4. Call list_virtual_keys. It has no workspace filter, so keep only the entries that belong to ws-prod. Record status, usage limits and rate limits.",
 			"5. Call list_usage_limits and list_rate_limits with workspace_id ws-prod.",
-			"6. Call list_configs and list_guardrails, scoping both to workspace_id ws-prod where the tool accepts it.",
+			"6. Call list_guardrails with workspace_id ws-prod. Call list_configs too: it has no workspace filter, so keep only the entries that belong to ws-prod.",
 			"7. Call list_audit_logs with workspace_id ws-prod and start_time and end_time covering the last 30 days. It is Enterprise-only; if it returns a permissions error, note that and continue.",
 			"",
 			"Write a findings report with these sections, citing the object ids you saw:",
