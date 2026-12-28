@@ -146,7 +146,9 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.describe(
 				"Routing targets, sent as given for Portkey to validate. An empty target, or one with only null values, is refused",
 			),
-		config: looseObject.optional().describe(CONFIG_HELP),
+		config: looseObject
+			.optional()
+			.describe(`${CONFIG_HELP}. Null keys are left out`),
 	},
 	updateConfig: {
 		auto_caching: z
@@ -284,7 +286,7 @@ function checkConfigInput(
 			});
 		}
 	}
-	if (!Array.isArray(config.targets)) return;
+	if (config.targets === undefined || config.targets === null) return;
 	const targets = z.array(configTargetSchema).safeParse(config.targets);
 	for (const issue of targets.error?.issues ?? []) {
 		ctx.addIssue({

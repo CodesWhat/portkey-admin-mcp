@@ -1586,6 +1586,17 @@ describe("config input sets any top-level key", () => {
 			assert.equal(calls.length, 0);
 		});
 
+		it(`${tool} refuses config.targets that isn't a list`, async () => {
+			const result = await callTool(tool, {
+				...base,
+				config: { targets: { provider: "openai" } },
+			});
+
+			assert.equal(result.isError, true);
+			assert.match(result.text, /config\.targets/);
+			assert.equal(calls.length, 0);
+		});
+
 		it(`${tool} refuses the marker inside config`, async () => {
 			const result = await callTool(tool, {
 				...base,

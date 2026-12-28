@@ -3275,7 +3275,7 @@
 						}
 					},
 					"config": {
-						"description": "Any top-level config keys, sent as given, for example signals, input_guardrails, output_guardrails, before_request_hooks, after_request_hooks, strategy with conditions or sticky, provider, virtual_key, prompt_id, request_timeout, override_params, forward_headers, cb_config",
+						"description": "Any top-level config keys, sent as given, for example signals, input_guardrails, output_guardrails, before_request_hooks, after_request_hooks, strategy with conditions or sticky, provider, virtual_key, prompt_id, request_timeout, override_params, forward_headers, cb_config. Null keys are left out",
 						"type": "object",
 						"propertyNames": {
 							"type": "string"
