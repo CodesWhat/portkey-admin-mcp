@@ -433,7 +433,7 @@ const WRITES: Write[] = [
 		args: {
 			prompt_id: "p1",
 			variables: { password: "made-up-run-var-171", topic: "billing" },
-			metadata: { client_id: "c", app: "hourlink", env: "dev" },
+			metadata: { client_id: "c", app: "sample-app", env: "dev" },
 			hyperparameters: {
 				tools: [
 					{
@@ -1219,13 +1219,13 @@ describe("run_prompt_completion keeps a metadata credential out", () => {
 				variables: {},
 				metadata: {
 					client_id: "client-plain",
-					app: "hourlink",
+					app: "sample-app",
 					env: "dev",
 					password: "made-up-meta-238",
 				},
 			},
 			["made-up-meta-238"],
-			"client-plain has no quota for hourlink",
+			"client-plain has no quota for sample-app",
 		);
 	});
 });
@@ -1330,7 +1330,7 @@ const MASKED_WRITES: Array<
 		"migrate_prompt",
 		{
 			name: "n",
-			app: "hourlink",
+			app: "sample-app",
 			env: "dev",
 			collection_id: "c",
 			string: "hi",

@@ -127,7 +127,7 @@ const POLICY = {
 	group_by: [{ key: "api_key" }],
 };
 const RATE = { type: "requests", unit: "rpm" };
-const METADATA = { client_id: "c", app: "hourlink", env: "dev" };
+const METADATA = { client_id: "c", app: "sample-app", env: "dev" };
 const EXPORT = {
 	workspace_id: "w1",
 	time_min: "2026-01-01T00:00:00Z",

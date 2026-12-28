@@ -15,7 +15,7 @@ const COLLECTIONS_TOOL_SCHEMAS = {
 		name: z
 			.string()
 			.describe(
-				"Collection name (e.g., 'hourlink', 'apizone', 'research-pilot')",
+				"Collection name (e.g., 'sample-app', 'docs-bot', 'search-assistant')",
 			),
 		workspace_id: z
 			.string()
