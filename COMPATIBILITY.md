@@ -81,6 +81,10 @@ The release updated this table, the README configuration reference,
 [architecture](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/docs/ARCHITECTURE.md), [Vercel guide](docs/VERCEL_DEPLOYMENT.md),
 [security assurance case](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/SECURITY-ASSURANCE.md), and changelog together.
 
+0.18.0 also removes the `reveal` argument from `get_api_key`. Since backend
+1.32.1, Portkey ignores it and returns a masked key, and the tool never
+includes the key value.
+
 ## Interrupted requests
 
 The SDK v2 server keeps older `initialize` clients working on `/mcp` without

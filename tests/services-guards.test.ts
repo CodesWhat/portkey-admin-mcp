@@ -451,14 +451,11 @@ describe("KeysService guards", () => {
 		);
 	});
 
-	it("only sends reveal when it is true", async () => {
+	it("reads an API key without a query string", async () => {
 		const service = new KeysService("test-key", BASE_URL);
-		await service.getApiKey("k1", { reveal: false });
 		await service.getApiKey("k1");
-		await service.getApiKey("k1", { reveal: true });
+		assert.equal(capturedUrl(0).pathname, "/v1/api-keys/k1");
 		assert.deepEqual(capturedQuery(0), {});
-		assert.deepEqual(capturedQuery(1), {});
-		assert.deepEqual(capturedQuery(2), { reveal: "true" });
 	});
 
 	it("rotates with an empty body by default", async () => {
