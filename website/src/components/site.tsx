@@ -93,6 +93,13 @@ export function Frame({
               decoding="async"
             />A CodesWhat project
           </a>
+          <p>
+            This site uses PostHog analytics, with no cookies, to record page views, when you leave a
+            page, page speed and clicks on some docs, GitHub and npm links, the Cursor install button
+            and the install copy buttons. Each one carries the page path, referring domain and
+            browser user agent, and nothing&apos;s sent if you have Do Not Track or Global Privacy
+            Control on.
+          </p>
         </div>
       </footer>
     </div>

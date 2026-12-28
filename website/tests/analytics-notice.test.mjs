@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const site = readFileSync(new URL("../src/components/site.tsx", import.meta.url), "utf8");
+const footer = site.slice(site.indexOf("<footer"), site.indexOf("</footer>")).replace(/\s+/gu, " ");
+
+// The footer is shared by the home page, every docs page and the 404 page.
+test("the footer says what analytics records", () => {
+  for (const phrase of [
+    "PostHog analytics, with no cookies",
+    "page views, when you leave a page, page speed",
+    "clicks on some docs, GitHub and npm links, the Cursor install button and the install copy buttons",
+    "page path, referring domain and browser user agent",
+    "nothing&apos;s sent if you have Do Not Track or Global Privacy Control on",
+  ]) {
+    assert.ok(footer.includes(phrase), phrase);
+  }
+});
