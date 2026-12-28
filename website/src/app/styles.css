@@ -1433,6 +1433,14 @@ button {
   color: var(--muted);
 }
 
+.footer .footer-bottom p {
+  flex-basis: 100%;
+  max-width: none;
+  margin: 0;
+  padding-right: max(0px, 100% - 80ch);
+  font-size: inherit;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;
