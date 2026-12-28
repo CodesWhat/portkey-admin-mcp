@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
-const site = readFileSync(new URL("../src/components/site.tsx", import.meta.url), "utf8");
+const site = readFileSync(
+  join(import.meta.dirname, "..", "src", "components", "site.tsx"),
+  "utf8",
+);
 const footer = site.slice(site.indexOf("<footer"), site.indexOf("</footer>")).replace(/\s+/gu, " ");
 
 // The footer is shared by the home page, every docs page and the 404 page.
