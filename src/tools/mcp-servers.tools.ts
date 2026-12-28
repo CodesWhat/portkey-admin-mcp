@@ -205,6 +205,13 @@ function formatMcpServer(server: PortkeyMcpServer): {
 	} | null;
 	status: "active" | "archived";
 	created_at: string;
+	workspace_id?: string | null;
+	workspace_name?: string | null;
+	workspace_slug?: string | null;
+	auth_type?: string;
+	url?: string;
+	organisation_id?: string;
+	owner_id?: string;
 } {
 	const details = server.mcp_integration_details;
 	return {
@@ -232,6 +239,13 @@ function formatMcpServer(server: PortkeyMcpServer): {
 			: details,
 		status: server.status,
 		created_at: server.created_at,
+		workspace_id: server.workspace_id,
+		workspace_name: server.workspace_name,
+		workspace_slug: server.workspace_slug,
+		auth_type: server.auth_type,
+		url: redactUrlUserinfo(server.url),
+		organisation_id: server.organisation_id,
+		owner_id: server.owner_id,
 	};
 }
 
@@ -338,7 +352,7 @@ export function registerMcpServersTools(
 		"list_mcp_servers",
 		{
 			description:
-				"List MCP servers in the organization. Returns paginated server records plus total for discovering server IDs; use get_mcp_server for one server's details and list_mcp_integrations for the parent integration.",
+				"List MCP servers in the organization. Returns paginated server records, including workspace, auth type and gateway URL, plus total for discovering server IDs; use get_mcp_server for one server's details and list_mcp_integrations for the parent integration.",
 			inputSchema: MCP_SERVERS_TOOL_SCHEMAS.listMcpServers,
 		},
 		async (params) => {
@@ -371,7 +385,7 @@ export function registerMcpServersTools(
 		"get_mcp_server",
 		{
 			description:
-				"Retrieve one MCP server by id or slug. Returns server details including the parent integration, status, and created time; use get_mcp_server for the server record, and get_mcp_integration for the parent integration's URL, auth, and transport configuration.",
+				"Retrieve one MCP server by id or slug. Returns server details including the parent integration, workspace id, status, and created time; use get_mcp_server for the server record, and get_mcp_integration for the parent integration's URL, auth, and transport configuration.",
 			inputSchema: MCP_SERVERS_TOOL_SCHEMAS.getMcpServer,
 		},
 		async (params) => {
@@ -430,7 +444,7 @@ export function registerMcpServersTools(
 		"list_mcp_server_capabilities",
 		{
 			description:
-				"List capabilities exposed by an MCP server instance. Returns total plus the current tool, resource, and prompt surface; use this instead of the integration-level capability list when you need server-specific exposure.",
+				"List capabilities exposed by an MCP server instance. Returns total, counts by type and the current tool, resource, and prompt surface; use this instead of the integration-level capability list when you need server-specific exposure.",
 			inputSchema: MCP_SERVERS_TOOL_SCHEMAS.listMcpServerCapabilities,
 		},
 		async (params) => {
@@ -445,6 +459,7 @@ export function registerMcpServersTools(
 			return jsonResult({
 				total: result.total,
 				has_more: result.has_more,
+				counts: result.counts,
 				capabilities: result.data,
 			});
 		},

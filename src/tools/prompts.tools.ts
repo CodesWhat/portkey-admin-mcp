@@ -439,6 +439,7 @@ function formatPromptVersion(version: RawGetPromptResponse): {
 		functions?: unknown[];
 		tools?: unknown[];
 		tool_choice: RawGetPromptResponse["tool_choice"];
+		is_raw_template?: boolean;
 		created_at: string;
 		last_updated_at: string;
 	};
@@ -472,6 +473,10 @@ function formatPromptVersion(version: RawGetPromptResponse): {
 			),
 			...promptDefinitions(version),
 			tool_choice: version.tool_choice,
+			is_raw_template:
+				version.is_raw_template === undefined
+					? undefined
+					: Boolean(version.is_raw_template),
 			created_at: version.created_at,
 			last_updated_at: version.last_updated_at,
 		},
@@ -1077,7 +1082,7 @@ export function registerPromptsTools(
 		"get_prompt_version",
 		{
 			description:
-				"Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, model config, and tool and function definitions for that version.",
+				"Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, model config, raw template flag, and tool and function definitions for that version.",
 			inputSchema: PROMPTS_TOOL_SCHEMAS.getPromptVersion,
 		},
 		async (params) => {

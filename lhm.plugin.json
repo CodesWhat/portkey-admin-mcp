@@ -2874,7 +2874,7 @@
 		},
 		{
 			"name": "list_workspace_members",
-			"description": "List every member in a workspace with organization role, workspace role, status, and timestamps. Use this to find a user_id before get_workspace_member, update_workspace_member, or remove_workspace_member.",
+			"description": "List every member in a workspace with email, organization role, workspace role, scopes, settings, status, and timestamps. Use this to find a user_id before get_workspace_member, update_workspace_member, or remove_workspace_member.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -4923,7 +4923,7 @@
 		},
 		{
 			"name": "list_collections",
-			"description": "List prompt collections in the workspace, optionally filtering by name or workspace. Returns ids, names, slugs, parent collection ids, and timestamps so you can choose a collection_id before create_prompt, get_collection, or list_prompts.",
+			"description": "List prompt collections in the workspace, optionally filtering by name or workspace. Returns ids, names, slugs, parent collection ids, default flag, status, child and prompt counts, and timestamps so you can choose a collection_id before create_prompt, get_collection, or list_prompts.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -4988,7 +4988,7 @@
 		},
 		{
 			"name": "get_collection",
-			"description": "Fetch one collection by id or slug and return its name, slug, workspace, parent collection id, child collections with prompt counts, and timestamps. Use list_collections when browsing and get_collection when you already know the target.",
+			"description": "Fetch one collection by id or slug and return its name, slug, workspace, parent collection id, default flag, status, child collections with prompt counts, and timestamps. Use list_collections when browsing and get_collection when you already know the target.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -6319,7 +6319,7 @@
 		},
 		{
 			"name": "get_prompt_version",
-			"description": "Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, model config, and tool and function definitions for that version.",
+			"description": "Retrieve a specific prompt version by its version UUID. Use list_prompt_versions to find the id first; returns the template, parameters, model config, raw template flag, and tool and function definitions for that version.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -14950,7 +14950,7 @@
 		},
 		{
 			"name": "list_integrations",
-			"description": "List org-level AI provider connections with optional workspace, type, or tag filters. Use this to find integration slugs before model or workspace updates. Returns total plus id, name, slug, provider, status, description, workspace counts, and config summary.",
+			"description": "List org-level AI provider connections with optional workspace, type, or tag filters. Use this to find integration slugs before model or workspace updates. Returns total plus id, name, slug, provider, status, description, organisation id, tags, and timestamps.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -16992,7 +16992,7 @@
 		},
 		{
 			"name": "list_mcp_integration_capabilities",
-			"description": "List capabilities exposed by the external MCP server for an integration. Returns total, has_more and enabled-state entries so you can decide what to toggle. Pages are zero-based (current_page 0 is the first), up to 500 per page, so keep paging while has_more is true; use before update_mcp_integration_capabilities when you need to compare the current surface.",
+			"description": "List capabilities exposed by the external MCP server for an integration. Returns total, has_more, counts by type and enabled-state entries so you can decide what to toggle. Pages are zero-based (current_page 0 is the first), up to 500 per page, so keep paging while has_more is true; use before update_mcp_integration_capabilities when you need to compare the current surface.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -17226,7 +17226,7 @@
 		},
 		{
 			"name": "list_mcp_servers",
-			"description": "List MCP servers in the organization. Returns paginated server records plus total for discovering server IDs; use get_mcp_server for one server's details and list_mcp_integrations for the parent integration.",
+			"description": "List MCP servers in the organization. Returns paginated server records, including workspace, auth type and gateway URL, plus total for discovering server IDs; use get_mcp_server for one server's details and list_mcp_integrations for the parent integration.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -17333,7 +17333,7 @@
 		},
 		{
 			"name": "get_mcp_server",
-			"description": "Retrieve one MCP server by id or slug. Returns server details including the parent integration, status, and created time; use get_mcp_server for the server record, and get_mcp_integration for the parent integration's URL, auth, and transport configuration.",
+			"description": "Retrieve one MCP server by id or slug. Returns server details including the parent integration, workspace id, status, and created time; use get_mcp_server for the server record, and get_mcp_integration for the parent integration's URL, auth, and transport configuration.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -17443,7 +17443,7 @@
 		},
 		{
 			"name": "list_mcp_server_capabilities",
-			"description": "List capabilities exposed by an MCP server instance. Returns total plus the current tool, resource, and prompt surface; use this instead of the integration-level capability list when you need server-specific exposure.",
+			"description": "List capabilities exposed by an MCP server instance. Returns total, counts by type and the current tool, resource, and prompt surface; use this instead of the integration-level capability list when you need server-specific exposure.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {

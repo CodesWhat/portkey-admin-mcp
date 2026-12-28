@@ -526,7 +526,7 @@ export function registerMcpIntegrationsTools(
 		"list_mcp_integration_capabilities",
 		{
 			description:
-				"List capabilities exposed by the external MCP server for an integration. Returns total, has_more and enabled-state entries so you can decide what to toggle. Pages are zero-based (current_page 0 is the first), up to 500 per page, so keep paging while has_more is true; use before update_mcp_integration_capabilities when you need to compare the current surface.",
+				"List capabilities exposed by the external MCP server for an integration. Returns total, has_more, counts by type and enabled-state entries so you can decide what to toggle. Pages are zero-based (current_page 0 is the first), up to 500 per page, so keep paging while has_more is true; use before update_mcp_integration_capabilities when you need to compare the current surface.",
 			inputSchema: MCP_INTEGRATIONS_TOOL_SCHEMAS.listMcpIntegrationCapabilities,
 		},
 		async (params) => {
@@ -542,6 +542,7 @@ export function registerMcpIntegrationsTools(
 			return jsonResult({
 				total: result.total,
 				has_more: result.has_more,
+				counts: result.counts,
 				capabilities: result.data,
 			});
 		},
