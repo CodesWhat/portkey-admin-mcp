@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+This release fixes reads that got in the way of a write. A property like `password` is readable now in a guardrail check's schema and in a config's output, tool and function schemas, so you can write these back. Schemas sent as a JSON string read as before. A failed write also keeps more of the ordinary words in its error, and several list and get tools return fields they used to drop, such as integration tags, MCP server workspaces and member emails.
+
+Reads and error text mask credentials in more places. Configs, guardrail checks and logs now mask lists of hosts and URLs, and logs also mask query parameters given as a list and paths that start with `//`. If you copy a config or check from a read and write it back, look for `[REDACTED]` first and put the real value in.
+
 ### Added
 
 - GitHub Releases now carry the signed build provenance for the npm tarball and the MCPB bundle as `.intoto.jsonl` files, so you can pass one to `gh attestation verify --bundle`.
@@ -19,6 +23,7 @@ release until that reference and the release notes say so.
 
 - The website marks the events of a page opened with `?utm_source=codeswhat-test`, so our own checks of the live site can be filtered out. Following a link loads a new page, so each page a check opens needs the parameter. No other campaign parameter or click ID is collected.
 - The website footer now says what PostHog analytics records.
+- The Docker image and the MCPB desktop extension ship newer runtime dependencies: `jose` 6.3.1, `express-rate-limit` 8.7.6, `helmet` 8.3.1, `@hono/node-server` 2.1.13, `router` 2.3.0, `qs` 6.17.2, `encodeurl` 2.0.3, `ip-address` 10.7.7 and `object-inspect` 1.14.0.
 
 ### Fixed
 
