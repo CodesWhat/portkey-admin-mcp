@@ -1407,3 +1407,272 @@ describe("URL and header credentials in a failed write", () => {
 		);
 	});
 });
+
+const SIGNALS = ["made-up-signal", "another-signal"];
+const CONDITIONAL = {
+	mode: "conditional",
+	// biome-ignore lint/suspicious/noThenProperty: Portkey's condition field
+	conditions: [{ query: { "metadata.tier": "pro" }, then: "a" }],
+	default: "a",
+};
+
+function sentConfig(): Json {
+	const [write] = writes();
+	assert.ok(write?.body, "expected one write");
+	return write.body.config as Json;
+}
+
+describe("config input sets any top-level key", () => {
+	it("create_config sends a config-only request as given", async () => {
+		const config = {
+			signals: SIGNALS,
+			input_guardrails: ["pg-made-up"],
+			strategy: CONDITIONAL,
+			targets: [{ name: "a", provider: "openai", a_future_field: 1 }],
+		};
+		const result = await callTool("create_config", { name: "New", config });
+
+		assert.equal(result.isError, false, result.text);
+		assert.deepEqual(writes()[0]?.body, { name: "New", config });
+	});
+
+	it("create_config leaves out null keys", async () => {
+		const result = await callTool("create_config", {
+			name: "New",
+			config: { provider: "openai", cache: null },
+		});
+
+		assert.equal(result.isError, false, result.text);
+		assert.deepEqual(sentConfig(), { provider: "openai" });
+	});
+
+	for (const config of [{}, { cache: null, signals: null }]) {
+		it(`create_config refuses ${JSON.stringify(config)}`, async () => {
+			const result = await callTool("create_config", { name: "New", config });
+
+			assert.equal(result.isError, true);
+			assert.match(result.text, /At least one config setting \(config, /);
+			assert.equal(calls.length, 0);
+		});
+	}
+
+	const stored = () => ({
+		signals: ["old-signal"],
+		output_guardrails: ["pg-old"],
+		cache: { mode: "simple", max_age: 60 },
+		request_timeout: null,
+		a_future_field: { keep: true },
+	});
+
+	it("update_config sets, replaces whole and removes keys", async () => {
+		storedConfig = stored();
+		const result = await callTool("update_config", {
+			slug: "production",
+			config: {
+				input_guardrails: ["pg-new"],
+				cache: { mode: "semantic" },
+				output_guardrails: null,
+				never_stored: null,
+			},
+		});
+
+		assert.equal(result.isError, false, result.text);
+		assert.deepEqual(sentConfig(), {
+			signals: ["old-signal"],
+			cache: { mode: "semantic" },
+			request_timeout: null,
+			a_future_field: { keep: true },
+			input_guardrails: ["pg-new"],
+		});
+	});
+
+	it("update_config merges flat fields and config on different settings", async () => {
+		storedConfig = stored();
+		const result = await callTool("update_config", {
+			slug: "production",
+			cache_max_age: 90,
+			config: { signals: SIGNALS },
+		});
+
+		assert.equal(result.isError, false, result.text);
+		assert.deepEqual(sentConfig(), {
+			...stored(),
+			cache: { mode: "simple", max_age: 90 },
+			signals: SIGNALS,
+		});
+	});
+
+	it("create_config takes flat fields beside config", async () => {
+		const result = await callTool("create_config", {
+			name: "New",
+			retry_attempts: 2,
+			config: { signals: SIGNALS },
+		});
+
+		assert.equal(result.isError, false, result.text);
+		assert.deepEqual(sentConfig(), {
+			retry: { attempts: 2 },
+			signals: SIGNALS,
+		});
+	});
+
+	it("update_config with an empty config reads and writes no config", async () => {
+		const result = await callTool("update_config", {
+			slug: "production",
+			name: "Renamed",
+			config: {},
+		});
+
+		assert.equal(result.isError, false, result.text);
+		assert.deepEqual(calls, [{ method: "PUT", body: { name: "Renamed" } }]);
+	});
+
+	it("update_config counts an all-null config as a change", async () => {
+		storedConfig = stored();
+		const result = await callTool("update_config", {
+			slug: "production",
+			config: { signals: null },
+		});
+
+		assert.equal(result.isError, false, result.text);
+		const { signals: _signals, ...rest } = stored();
+		assert.deepEqual(sentConfig(), rest);
+	});
+
+	const TWICE: Array<[string, Json, string]> = [
+		["cache", { cache_mode: "simple" }, "cache_mode/cache_max_age"],
+		["cache", { cache_max_age: 5 }, "cache_mode/cache_max_age"],
+		["retry", { retry_attempts: 2 }, "retry_attempts/retry_on_status_codes"],
+		[
+			"retry",
+			{ retry_on_status_codes: [429] },
+			"retry_attempts/retry_on_status_codes",
+		],
+		["strategy", { strategy_mode: "single" }, "strategy_mode"],
+		["targets", { targets: [{ provider: "openai" }] }, "targets"],
+		["auto_caching", { auto_caching: false }, "auto_caching"],
+	];
+	for (const [key, flat, names] of TWICE) {
+		it(`refuses config.${key} beside ${Object.keys(flat)[0]}`, async () => {
+			for (const [tool, base] of [
+				...WRITES,
+				["update_config", { slug: "production", dry_run: true }],
+			] as const) {
+				const result = await callTool(tool, {
+					...base,
+					...flat,
+					config: { [key]: null },
+				});
+				assert.equal(result.isError, true, tool);
+				assert.ok(
+					result.text.includes(`Pass config.${key} or ${names}, not both`),
+					result.text,
+				);
+			}
+			assert.equal(calls.length, 0);
+		});
+	}
+
+	for (const [tool, base] of WRITES) {
+		it(`${tool} checks config.targets like targets`, async () => {
+			const result = await callTool(tool, {
+				...base,
+				config: { targets: [{}] },
+			});
+
+			assert.equal(result.isError, true);
+			assert.match(result.text, /config\.targets/);
+			assert.match(result.text, /at least one field that isn't null/);
+			assert.equal(calls.length, 0);
+		});
+
+		it(`${tool} refuses the marker inside config`, async () => {
+			const result = await callTool(tool, {
+				...base,
+				config: { virtual_key: "vk-a", api_key: "[REDACTED]" },
+			});
+
+			assert.equal(result.isError, true);
+			assert.match(result.text, /config\.api_key/);
+			assert.equal(calls.length, 0);
+		});
+
+		it(`${tool} scrubs a credential in config from an echoed error`, async () => {
+			writeFailure = "rejected sk-config-made-up-value";
+			const result = await callTool(tool, {
+				...base,
+				config: { api_key: "sk-config-made-up-value" },
+			});
+
+			assert.equal(result.isError, true);
+			assert.equal(writes().length, 1);
+			assert.ok(!result.text.includes("sk-config-made-up-value"), result.text);
+		});
+
+		for (const mode of ["single", "conditional"]) {
+			it(`${tool} accepts strategy_mode ${mode}`, async () => {
+				const result = await callTool(tool, { ...base, strategy_mode: mode });
+
+				assert.equal(result.isError, false, result.text);
+				assert.deepEqual(sentConfig().strategy, { mode });
+			});
+		}
+
+		it(`${tool} refuses an unknown strategy_mode`, async () => {
+			const result = await callTool(tool, {
+				...base,
+				strategy_mode: "random",
+			});
+
+			assert.equal(result.isError, true);
+			assert.equal(calls.length, 0);
+		});
+	}
+
+	it("says how to fix a marker inside config", async () => {
+		const result = await callTool("update_config", {
+			slug: "production",
+			config: { api_key: "[REDACTED]" },
+		});
+
+		assert.match(
+			result.text,
+			/A key in config is sent whole too: send the real value or leave that key out/,
+		);
+	});
+
+	it("masks a credential in a dry run and writes nothing", async () => {
+		storedConfig = stored();
+		const result = await callTool("update_config", {
+			slug: "production",
+			config: { api_key: "sk-config-made-up-value", output_guardrails: null },
+			dry_run: true,
+		});
+
+		assert.equal(result.isError, false, result.text);
+		assert.equal(writes().length, 0);
+		assert.ok(!result.text.includes("sk-config-made-up-value"), result.text);
+		assert.deepEqual(result.data.changes, [
+			{ path: "config.api_key", op: "add", after: "[REDACTED]" },
+			{ path: "config.output_guardrails", op: "remove", before: ["pg-old"] },
+		]);
+	});
+
+	it("takes what get_config showed back unchanged, less stored nulls", async () => {
+		storedConfig = {
+			...stored(),
+			strategy: CONDITIONAL,
+			targets: [{ name: "a", provider: "openai", api_key: null }],
+		};
+		const read = await callTool("get_config", { slug: "production" });
+
+		const result = await callTool("update_config", {
+			slug: "production",
+			config: read.data.config,
+		});
+
+		assert.equal(result.isError, false, result.text);
+		const { request_timeout: _unset, ...expected } = storedConfig;
+		assert.deepEqual(sentConfig(), expected);
+	});
+});
