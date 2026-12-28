@@ -12,28 +12,29 @@ Reference doc for driving the Glama Tool Definition Quality Score (TDQS) up acro
 
 ## Baseline (from Glama's v1.0.0 scan)
 
-| Metric | Value |
-|---|---|
-| Overall server score | 83% |
-| Tool count scored | 117 |
+| Metric                 | Value                |
+| ---------------------- | -------------------- |
+| Overall server score   | 83%                  |
+| Tool count scored      | 117                  |
 | Tier A / B / C / D / F | 22 / 34 / 61 / 0 / 0 |
-| Mean TDQS | 3.14 / 5.0 |
-| TDQS range | 2.6 – 4.2 |
+| Mean TDQS              | 3.14 / 5.0           |
+| TDQS range             | 2.6 – 4.2            |
 
 **Per-dimension averages:**
 
-| Dimension | Avg | Weight | Status |
-|---|---|---|---|
-| Conciseness & Structure | 4.84 | 10% | strong — don't regress |
-| Purpose Clarity | 4.20 | 25% | strong — top up to 5 |
-| Parameter Semantics | 3.05 | 15% | flat 3s — leverage opportunity |
-| Contextual Completeness | 2.44 | 10% | weak |
-| Usage Guidelines | 2.30 | 20% | weak |
-| Behavioral Transparency | 2.26 | 20% | weak |
+| Dimension               | Avg  | Weight | Status                         |
+| ----------------------- | ---- | ------ | ------------------------------ |
+| Conciseness & Structure | 4.84 | 10%    | strong — don't regress         |
+| Purpose Clarity         | 4.20 | 25%    | strong — top up to 5           |
+| Parameter Semantics     | 3.05 | 15%    | flat 3s — leverage opportunity |
+| Contextual Completeness | 2.44 | 10%    | weak                           |
+| Usage Guidelines        | 2.30 | 20%    | weak                           |
+| Behavioral Transparency | 2.26 | 20%    | weak                           |
 
 **Most common smells:** `behavioral_transparency` (97 tools), `usage_guidelines` (90), `contextual_completeness` (69).
 
 **Target (post-rewrite):**
+
 - Mean TDQS ≥ 3.8
 - Zero C-tier tools (all → B or better)
 - ≥ 60 tools at A-tier
@@ -51,42 +52,42 @@ Move every tool description to satisfy Glama's 6-dimension rubric without bloati
 
 ### Purpose Clarity (weight 25%) — avg 4.20
 
-| Score | What earns it |
-|---|---|
-| **5** | States verb + resource + **explicit disambiguation from named sibling tools** (e.g. *"unlike `get_cost_analytics` or `get_latency_analytics`, this returns time-series hit-rate data"*) |
-| **4** | States verb + resource clearly, but doesn't name siblings |
-| **3** | Verb is vague (e.g. *"start"* without stating what starts) |
+| Score | What earns it                                                                                                                                                                           |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **5** | States verb + resource + **explicit disambiguation from named sibling tools** (e.g. _"unlike `get_cost_analytics` or `get_latency_analytics`, this returns time-series hit-rate data"_) |
+| **4** | States verb + resource clearly, but doesn't name siblings                                                                                                                               |
+| **3** | Verb is vague (e.g. _"start"_ without stating what starts)                                                                                                                              |
 
 **Fix:** one `(vs. sibling_tool)` clause per description.
 
 ### Usage Guidelines (weight 20%) — avg 2.30
 
-| Score | What earns it |
-|---|---|
-| **5** | Explicit usage rule + named examples (e.g. *"Use one collection per app: hourlink, apizone, research-pilot"*) |
-| **4** | States when to use (*"Useful for CI/CD workflows"*) OR explicit prerequisites (*"REQUIRES billing metadata: client_id, app, env"*) |
-| **3** | Implied context through wording (*"scoped to workspaces"*) — no explicit guidance |
-| **2** | No guidance on when to use vs. alternatives, no prerequisites named |
+| Score | What earns it                                                                                                                      |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **5** | Explicit usage rule + named examples (e.g. _"Use one collection per app: sample-app, docs-bot, search-assistant"_)                 |
+| **4** | States when to use (_"Useful for CI/CD workflows"_) OR explicit prerequisites (*"REQUIRES billing metadata: client_id, app, env"*) |
+| **3** | Implied context through wording (_"scoped to workspaces"_) — no explicit guidance                                                  |
+| **2** | No guidance on when to use vs. alternatives, no prerequisites named                                                                |
 
-**Fix:** add *"Use this when X; for Y use `other_tool`."* plus prerequisite sentence.
+**Fix:** add _"Use this when X; for Y use `other_tool`."_ plus prerequisite sentence.
 
 ### Behavioral Transparency (weight 20%) — avg 2.26
 
-| Score | What earns it |
-|---|---|
-| **4** | Discloses reversibility, side-effects on other resources, and scope (*"cannot be undone… prompts in this collection will become orphaned"*) |
-| **3** | Mentions one behavioral trait (usually *"cannot be undone"*) |
-| **2** | Names the verb only — no side effects, no async info, no error conditions, no permissions |
+| Score | What earns it                                                                                                                               |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **4** | Discloses reversibility, side-effects on other resources, and scope (_"cannot be undone… prompts in this collection will become orphaned"_) |
+| **3** | Mentions one behavioral trait (usually _"cannot be undone"_)                                                                                |
+| **2** | Names the verb only — no side effects, no async info, no error conditions, no permissions                                                   |
 
 **Fix:** for mutations, include: reversibility · side effects on siblings · async/sync · required permissions · common error conditions. For reads: rate limits · pagination · response-size caveats.
 
 ### Contextual Completeness (weight 10%) — avg 2.44
 
-| Score | What earns it |
-|---|---|
-| **4** | Enumerates return fields (e.g. `get_trace`: *"returns request/response data, spans, metadata, cost, token usage, feedback"*) |
-| **3** | States purpose, partial context on one aspect |
-| **2** | Basic purpose only; no return-shape, error-case, or outcome description |
+| Score | What earns it                                                                                                                |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **4** | Enumerates return fields (e.g. `get_trace`: _"returns request/response data, spans, metadata, cost, token usage, feedback"_) |
+| **3** | States purpose, partial context on one aspect                                                                                |
+| **2** | Basic purpose only; no return-shape, error-case, or outcome description                                                      |
 
 **Fix:** for reads, list return fields; for mutations, describe confirmation/response shape and error outcomes.
 
@@ -114,6 +115,7 @@ Use when <trigger>; for <sibling purpose> use `<sibling_tool>`. <Prerequisite / 
 ```
 
 Example (hypothetical 5/5/5/5/5/5 for `start_log_export`):
+
 > Start processing a previously created log export job. Asynchronous and idempotent — only queues the export, does not return rows. Use when a `create_log_export` job is ready to run; poll `get_log_export` for progress, then `download_log_export` when complete. Requires `export_id` from `list_log_exports`.
 
 ---
@@ -146,6 +148,7 @@ For each tool on the checklist:
 ### Re-scan fetch script (to codify)
 
 The current data was pulled from `https://glama.ai/mcp/servers/CodesWhat/portkey-admin-mcp/score.data` (React Router Turbo Stream payload). Add a small script under `scripts/glama-score/` that:
+
 - Fetches that URL
 - Decodes the Turbo Stream payload (see `/tmp/glama-score/decode.py` reference implementation)
 - Writes `docs/glama-score/scores.json` and `scores.csv`

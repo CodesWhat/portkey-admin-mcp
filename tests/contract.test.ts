@@ -67,6 +67,7 @@ import {
 	SecretReferenceDetailSchema,
 } from "../src/schemas/contracts/secret-references.contract.js";
 import { buildLiveCaptureStatus } from "./fixtures/capture-status.js";
+import { scrub } from "./fixtures/scrub.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = join(__dirname, "fixtures", "responses");
@@ -751,5 +752,60 @@ describe("Contract: fixtures manifest", () => {
 			onDisk,
 			"manifest.fixtures must match the files in tests/fixtures/responses — re-run `npm run record:fixtures`",
 		);
+	});
+});
+
+describe("Fixture scrubbing", () => {
+	it("leaves every live-capture fixture unchanged", () => {
+		const manifest = JSON.parse(
+			readFileSync(join(__dirname, "fixtures", "manifest.json"), "utf-8"),
+		) as { fixtures: string[]; documentationDerivedFixtures: string[] };
+		const live = manifest.fixtures.filter(
+			(name) => !manifest.documentationDerivedFixtures.includes(name),
+		);
+		assert.ok(live.length > 0);
+		for (const name of live) {
+			const fixture = loadFixture(name);
+			// A boolean assert, so a failure never prints the unscrubbed values.
+			assert.ok(
+				JSON.stringify(scrub(fixture)) === JSON.stringify(fixture),
+				`${name} holds values that were not scrubbed`,
+			);
+		}
+	});
+
+	it("replaces values, keeps the shape and is idempotent", () => {
+		const input = {
+			id: "11111111-2222-3333-4444-555555555555",
+			again: "11111111-2222-3333-4444-555555555555",
+			name: "Example",
+			slug: "pp-example-abc123",
+			status: "active",
+			created_at: "2026-01-01T00:00:00.000Z",
+			total: 2,
+			missing: null,
+			email: "someone@somewhere.test",
+			url: "https://somewhere.test/path",
+			config: '{"cache":{"mode":"simple"},"note":"free words"}',
+			metadata: { type: "custom-value" },
+		};
+		const output = scrub(input) as typeof input;
+
+		assert.deepEqual(Object.keys(output), Object.keys(input));
+		assert.equal(output.id, output.again);
+		assert.match(output.id, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+		assert.match(output.slug, /^pp-sample-/);
+		assert.equal(output.status, "active");
+		assert.equal(output.created_at, input.created_at);
+		assert.equal(output.total, 2);
+		assert.equal(output.missing, null);
+		for (const key of ["id", "name", "slug", "email", "url"] as const) {
+			assert.notEqual(output[key], input[key]);
+		}
+		assert.notEqual(output.metadata.type, input.metadata.type);
+		const config = JSON.parse(output.config);
+		assert.equal(config.cache.mode, "simple");
+		assert.notEqual(config.note, "free words");
+		assert.deepEqual(scrub(output), output);
 	});
 });

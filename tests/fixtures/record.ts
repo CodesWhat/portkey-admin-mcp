@@ -12,7 +12,9 @@ import "dotenv/config";
  * Calls read-only endpoints (list/get) and saves responses as JSON fixtures.
  * Mutation fixtures are opt-in, use disposable resources, redact returned
  * secrets, and clean up in finally blocks.
- * These fixtures are committed to the repo and used by contract tests in CI.
+ * These fixtures are committed to the repo and used by contract tests in CI,
+ * so every response goes through scrub.ts before it is written: the shapes are
+ * recorded, the values are made up.
  *
  * By default this script only calls read endpoints. Mutation capture requires
  * PORTKEY_RECORD_MUTATIONS=true and creates disposable resources that are
@@ -22,6 +24,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildLiveCaptureStatus } from "./capture-status.js";
+import { scrub } from "./scrub.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const RESPONSES_DIR = join(__dirname, "responses");
@@ -38,7 +41,7 @@ const captureDate = new Date().toISOString().slice(0, 10);
 
 function saveFixture(name: string, data: unknown): void {
 	const filePath = join(RESPONSES_DIR, `${name}.json`);
-	writeFileSync(filePath, JSON.stringify(data, null, 2) + "\n");
+	writeFileSync(filePath, JSON.stringify(scrub(data), null, 2) + "\n");
 	recordedFixtures.add(name);
 	captureOutcomes[name] = { status: "recorded", lastAttemptedAt: captureDate };
 	console.log(`  Saved ${filePath}`);
@@ -61,7 +64,7 @@ function writeManifest(): void {
 	}
 	const manifest = {
 		_comment:
-			"Provenance for the recorded Portkey Admin API fixtures used by contract tests. Regenerate with `PORTKEY_API_KEY=... npm run record:fixtures`, which rewrites this file and stamps recordedAt. The contract suite asserts this list stays in sync with tests/fixtures/responses/.",
+			"Provenance for the Portkey Admin API fixtures used by contract tests. Shapes are recorded, values are made up (tests/fixtures/scrub.ts). Regenerate with `PORTKEY_API_KEY=... npm run record:fixtures`, which rewrites this file and stamps recordedAt. The contract suite asserts this list stays in sync with tests/fixtures/responses/.",
 		recordedAt: new Date().toISOString().slice(0, 10),
 		source: BASE_URL,
 		recorderScript: "tests/fixtures/record.ts",

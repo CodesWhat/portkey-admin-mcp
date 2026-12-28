@@ -43,7 +43,7 @@ DIMENSION: Usage Guidelines (usage_guidelines)
 --- Score 5/5 — 1 tools ---
 
 [create_collection]
-  The description provides explicit usage guidance: 'Use one collection per app' with named examples (hourlink, apizone, research-pilot). This tells the agent when to use this tool (for organizing prompts by app) and implies when not to use it (don't create multiple collections for the same app).
+  The description provides explicit usage guidance: 'Use one collection per app' with named examples (sample-app, docs-bot, search-assistant). This tells the agent when to use this tool (for organizing prompts by app) and implies when not to use it (don't create multiple collections for the same app).
 
 --- Score 4/5 — 6 tools ---
 

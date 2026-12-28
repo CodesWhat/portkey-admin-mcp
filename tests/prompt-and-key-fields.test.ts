@@ -471,7 +471,7 @@ const HYPERPARAMETERS = {
 	logprobs: true,
 };
 
-const METADATA = { client_id: "c", app: "hourlink", env: "dev" };
+const METADATA = { client_id: "c", app: "sample-app", env: "dev" };
 
 describe("hyperparameters and billing metadata", () => {
 	it("run_prompt_completion sends every hyperparameter and custom metadata", async () => {
