@@ -426,12 +426,14 @@ export function registerLoggingTools(
 				service.logging.insertLog(body),
 			);
 
+			const noun = entries ? "log entries" : "log entry";
 			return jsonResult({
-				message: entries
-					? "Successfully inserted log entries"
-					: "Successfully inserted log entry",
+				message:
+					result.success === false
+						? `Portkey reported that inserting the ${noun} failed${result.message ? `: ${result.message}` : ""}`
+						: `Successfully inserted ${noun}`,
 				success: result.success,
-				...(entries ? { count: entries.length } : {}),
+				...(entries ? { submitted: entries.length } : {}),
 			});
 		},
 	);

@@ -1677,7 +1677,7 @@ describe("insert_log guards", () => {
 			},
 		]);
 		assert.deepEqual(result, {
-			message: "Successfully inserted log entry",
+			message: "Portkey reported that inserting the log entry failed",
 			success: false,
 		});
 	});
@@ -1733,7 +1733,7 @@ describe("log export schema guards", () => {
 		}
 	});
 
-	it("accepts exactly the twenty documented export fields", () => {
+	it("accepts exactly the documented export fields", () => {
 		const fields = [
 			"id",
 			"trace_id",
@@ -2598,7 +2598,7 @@ describe("insert_log entries", () => {
 		assert.deepEqual(parseToolResult(await callback(params)), {
 			message: "Successfully inserted log entries",
 			success: true,
-			count: 2,
+			submitted: 2,
 		});
 		assert.deepEqual(sent, [
 			[
@@ -2606,6 +2606,46 @@ describe("insert_log entries", () => {
 				built("https://b.example.com", 404),
 			],
 		]);
+	});
+
+	it("doesn't call a batch Portkey refused a success", async () => {
+		const callback = loggingTool(
+			{
+				insertLog: async () => ({ success: false, message: "1 of 2 failed" }),
+			},
+			"insert_log",
+		);
+		assert.deepEqual(
+			parseToolResult(await callback(schema.parse({ entries: [{}, {}] }))),
+			{
+				message:
+					"Portkey reported that inserting the log entries failed: 1 of 2 failed",
+				success: false,
+				submitted: 2,
+			},
+		);
+	});
+
+	it("removes a later entry's secret from an echoed error", async () => {
+		const key = "made-up-credential-0123456789";
+		const callback = loggingTool(
+			{
+				insertLog: async () => {
+					throw new Error(`bad entry: ${key}`);
+				},
+			},
+			"insert_log",
+		);
+		await assert.rejects(
+			() =>
+				callback(
+					schema.parse({
+						entries: [{}, { request_headers: { "x-api-key": key } }],
+					}),
+				),
+			(error: Error) =>
+				/bad entry/.test(error.message) && !error.message.includes(key),
+		);
 	});
 
 	it("still sends an array for one entry", async () => {

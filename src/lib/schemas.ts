@@ -11,7 +11,7 @@ export const nextUsageResetAtSchema = z.iso
 	.datetime({ offset: true })
 	.optional()
 	.describe(
-		"Next usage reset, ISO 8601. Portkey works it out from the cadence when omitted.",
+		"Next usage reset, ISO 8601. When omitted, Portkey works it out from the cadence, and an update that keeps the cadence keeps the stored date.",
 	);
 
 // ===== Number Schemas =====
