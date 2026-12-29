@@ -194,9 +194,6 @@ jobs:
         run: npm run validate:mcpb
 
       - name: Production dependency audit
-        # Backs the time-boxed ignores in .qlty/configs/osv-scanner.toml: those
-        # cover dev-only packages, so a finding in the production tree must
-        # fail here instead of hiding behind them.
         # npm audit also exits non-zero when the registry's audit endpoint is
         # down, so it gets three tries; a real finding fails all three.
         run: |

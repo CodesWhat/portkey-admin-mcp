@@ -28,6 +28,10 @@ const SHORTEST_TAIL = 8;
 // app password, and no everyday word in an error is that long.
 const PLAIN_WORD = /^(?:[A-Z]?[a-z]+|[A-Z]+)$/;
 const SHORTEST_SECRET_WORD = 16;
+// The `=` or `:` after a name, which can be percent-encoded.
+const SEPARATOR_AT_END = /(?:[=:]|%3[DA])$/i;
+const QUOTE = /["']/;
+const NAME_CHAR = /[\w.-]/;
 
 // The word that says how a credential is sent, which an upstream often leaves off.
 const AUTH_SCHEME =
@@ -38,6 +42,45 @@ const SCRUBBER_STOP = /[^A-Za-z0-9._~+/=-]/;
 
 const WITHHELD =
 	"The write failed. Its error text is withheld because there is too much to scrub from it safely";
+
+/**
+ * True when a piece ends in a credential name, with or without a separator, such
+ * as `x?api_key=`. Removing it would leave the value after it with nothing to
+ * mask it by. Before a separator, the names the pattern scrubber and the query
+ * rules go by count too. Read from the end by hand, which stays linear.
+ */
+function endsInName(piece: string): boolean {
+	let end = piece.length;
+	const skipQuote = () => {
+		if (QUOTE.test(piece.charAt(end - 1))) end -= 1;
+		while (piece.charAt(end - 1).trim() === "" && end > 0) end -= 1;
+	};
+	// A quote can open the value, and another close the name.
+	skipQuote();
+	// Each separator is at most three characters.
+	const separator = SEPARATOR_AT_END.exec(
+		piece.slice(Math.max(0, end - 3), end),
+	);
+	if (separator) {
+		end -= separator[0].length;
+		while (piece.charAt(end - 1).trim() === "" && end > 0) end -= 1;
+		skipQuote();
+	}
+	let start = end;
+	while (start > 0 && NAME_CHAR.test(piece.charAt(start - 1))) start -= 1;
+	// A `%3F` in front leaves its hex digits in the run.
+	if (piece.charAt(start - 1) === "%") start += 2;
+	const name = piece.slice(start, end);
+	if (isRedactedKey(name)) return true;
+	if (!separator) return false;
+	const normalized = name.toLowerCase().replace(/[_.-]/g, "");
+	return (
+		normalized === "sig" ||
+		normalized === "code" ||
+		normalized.endsWith("key") ||
+		normalized.endsWith("signature")
+	);
+}
 
 /** A text, and what the pattern scrubber makes of it when that differs. */
 function* asEchoed(text: string): Generator<string> {
@@ -99,6 +142,12 @@ interface SentValues {
 	 * as the others leave them, so they take nothing from another match.
 	 */
 	whole: string[];
+	/**
+	 * The `;`-separated pieces of URL query values, removed with `after`. A
+	 * `piecesOnly` scrub leaves them: it finds what the pattern scrubber cut, and
+	 * a piece can leave too little between two masks to tell where a cut was.
+	 */
+	split: string[];
 }
 
 interface SentNode {
@@ -124,6 +173,7 @@ function sentValues(sent: unknown): SentValues | undefined {
 	const asWords = new Set<string>();
 	const after = new Set<string>();
 	const whole = new Set<string>();
+	const split = new Set<string>();
 	// Header values whose word tails may be in `asWords`, to redo if also sent as
 	// a credential.
 	const plainSecrets = new Set<string>();
@@ -135,7 +185,7 @@ function sentValues(sent: unknown): SentValues | undefined {
 		for (const text of texts) {
 			chars += text.length;
 			if (
-				anywhere.size + asWords.size + after.size + whole.size >
+				anywhere.size + asWords.size + after.size + whole.size + split.size >
 					MAX_SENT_VALUES ||
 				chars > MAX_SENT_CHARS
 			) {
@@ -171,6 +221,21 @@ function sentValues(sent: unknown): SentValues | undefined {
 		}
 		spellOut(secret, plain, anywhere);
 	};
+	// An upstream can split a URL query value at `;` and echo one piece. Pieces
+	// under SHORTEST_TAIL stay: they'd be ordinary words too often.
+	const addPieces = (part: string) => {
+		for (const form of [part, decodePercent(part)]) {
+			if (!form.includes(";")) continue;
+			for (const written of form.split(";")) {
+				const piece = written.trim();
+				if (piece.length < SHORTEST_TAIL || endsInName(piece)) continue;
+				if (anywhere.has(piece) || after.has(piece)) continue;
+				if (split.has(piece)) continue;
+				keep([piece], split);
+				if (over) return;
+			}
+		}
+	};
 	const stack: SentNode[] = [
 		{
 			value: sent,
@@ -193,8 +258,10 @@ function sentValues(sent: unknown): SentValues | undefined {
 			for (const part of urlSecrets(value, key)) {
 				add(part);
 				add(decodePercent(part));
+				addPieces(part);
 			}
 			for (const part of encodedUrlSecrets(value, key)) {
+				addPieces(part);
 				if (part === "" || inFull.has(part)) continue;
 				inFull.add(part);
 				spellOut(part, false, after);
@@ -204,6 +271,7 @@ function sentValues(sent: unknown): SentValues | undefined {
 				keep(asEchoed(part), whole);
 				keep(asEchoed(decodePercent(part)), whole);
 				keep([encodeURIComponent(part)], whole);
+				addPieces(part);
 			}
 		} else if (value && typeof value === "object") {
 			const isList = Array.isArray(value);
@@ -221,13 +289,15 @@ function sentValues(sent: unknown): SentValues | undefined {
 			}
 		}
 	}
-	const count = anywhere.size + asWords.size + after.size + whole.size;
+	const count =
+		anywhere.size + asWords.size + after.size + whole.size + split.size;
 	if (over || count > MAX_SENT_VALUES) return;
 	return {
 		anywhere: [...anywhere],
 		asWords: [...asWords].filter((text) => !anywhere.has(text)),
 		after: [...after].filter((text) => !anywhere.has(text)),
 		whole: [...whole],
+		split: [...split].filter((text) => !anywhere.has(text) && !after.has(text)),
 	};
 }
 
@@ -300,9 +370,10 @@ export function scrubSentCredentials(
 			return text;
 		}
 		if (!values || text.length > MAX_SCRUBBED_TEXT) return withheld;
-		const { anywhere, asWords, after, whole } = values;
+		const { anywhere, asWords, after, whole, split } = values;
+		const last = piecesOnly ? after : [...after, ...split];
 		const scrub = (from: string) =>
-			removeValues(removeValues(from, anywhere, asWords), after, []);
+			removeValues(removeValues(from, anywhere, asWords), last, []);
 		const scrubbed = scrub(text);
 		if (piecesOnly || whole.length === 0) return scrubbed;
 		// What the removals above leave of each whole value, found in one pass.

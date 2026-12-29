@@ -1639,10 +1639,10 @@ describe("key usage limit type and reset cadence", () => {
 });
 
 // ---------------------------------------------------------------------------
-// allowed_ips and reveal
+// allowed_ips and get_api_key
 // ---------------------------------------------------------------------------
 
-describe("api key allowed_ips and reveal", () => {
+describe("api key allowed_ips and get_api_key", () => {
 	const KEY_ID = "550e8400-e29b-41d4-a716-446655440000";
 
 	function setupFetch(responseBody: unknown) {
@@ -1719,10 +1719,10 @@ describe("api key allowed_ips and reveal", () => {
 		}
 	});
 
-	it("get_api_key with reveal=true requests ?reveal=true and returns the key", async () => {
+	it("get_api_key sends no query string and never returns the key value", async () => {
 		const ctx = setupFetch({
 			id: KEY_ID,
-			key: "raw-secret",
+			key: "pk-made-up-raw-value",
 			allowed_ips: ["203.0.113.10"],
 		});
 		try {
@@ -1732,32 +1732,35 @@ describe("api key allowed_ips and reveal", () => {
 			})) as { content: Array<{ text: string }> };
 			assert.equal(
 				ctx.calls[0]?.url,
-				`https://api.example.com/v1/api-keys/${KEY_ID}?reveal=true`,
+				`https://api.example.com/v1/api-keys/${KEY_ID}`,
 			);
-			const payload = JSON.parse(result.content[0]?.text ?? "{}");
-			assert.equal(payload.key, "raw-secret");
+			const text = result.content[0]?.text ?? "{}";
+			assert.equal(text.includes("pk-made-up-raw-value"), false);
+			const payload = JSON.parse(text);
+			assert.equal("key" in payload, false);
 			assert.deepEqual(payload.allowed_ips, ["203.0.113.10"]);
 		} finally {
 			ctx.restore();
 		}
 	});
 
-	it("get_api_key without reveal sends no query string and omits the key", async () => {
-		const ctx = setupFetch({ id: KEY_ID, key: "masked", allowed_ips: null });
-		try {
-			const result = (await ctx.callbacks.get("get_api_key")?.({
-				id: KEY_ID,
-			})) as { content: Array<{ text: string }> };
-			assert.equal(
-				ctx.calls[0]?.url,
-				`https://api.example.com/v1/api-keys/${KEY_ID}`,
-			);
-			const payload = JSON.parse(result.content[0]?.text ?? "{}");
-			assert.equal("key" in payload, false);
-			assert.equal(payload.allowed_ips, null);
-		} finally {
-			ctx.restore();
-		}
+	it("get_api_key does not declare a reveal argument", () => {
+		let schema: Record<string, unknown> = {};
+		registerKeysTools(
+			{
+				registerTool(name: string, config: { inputSchema?: object }) {
+					if (name === "get_api_key") {
+						const input = config.inputSchema as {
+							shape?: Record<string, unknown>;
+						};
+						schema = input.shape ?? (input as Record<string, unknown>);
+					}
+					return {};
+				},
+			} as never,
+			{ keys: {} } as never,
+		);
+		assert.deepEqual(Object.keys(schema), ["id"]);
 	});
 
 	it("list_api_keys keeps allowed_ips in the lean projection", async () => {

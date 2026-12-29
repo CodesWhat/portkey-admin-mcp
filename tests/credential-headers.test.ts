@@ -2557,7 +2557,8 @@ describe("query parameters given as a list", () => {
 			{ ids: ["a", "b"] },
 			{ filters: [["a", "b"]], ids: ["api_key", "b"] },
 			["a", "b"],
-			["api_key", "b"],
+			// A flat `["api_key", "b"]` is a name and its value, so it is masked.
+			["api_key", "b", "c"],
 		]) {
 			assert.deepEqual(redactAuditQueryParams(value), value);
 			const raw = JSON.stringify(value);
