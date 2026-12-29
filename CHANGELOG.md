@@ -21,6 +21,10 @@ release until that reference and the release notes say so.
 - `next_usage_reset_at` on the create and update tools for API keys, virtual keys and providers.
 - `grouped_gateway_base_url` on `register_deployment` and `update_deployment`.
 
+### Changed
+
+- **Breaking:** tools refuse a top-level argument they don't know, instead of ignoring it. The error names the argument and nothing is sent.
+
 ### Removed
 
 - **Breaking:** `get_api_key` no longer takes `reveal`. Portkey ignores it since backend 1.32.1, and only shows a raw key to signed-in users.
