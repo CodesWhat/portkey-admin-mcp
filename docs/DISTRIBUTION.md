@@ -1,7 +1,8 @@
 # Distribution and directory inventory
 
-> Last release verification: 2026-12-25. GitHub, npm provenance, the MCP
-> Registry, LobeHub, Glama and the site manual were checked for 0.17.2. The
+> Last release verification: 2026-12-29. GitHub, npm provenance, the MCP
+> Registry, LobeHub and the site manual were checked for 0.17.3. Glama is still
+> on 0.17.2. The
 > Docker catalog submission is closed out because Docker archived its
 > repositories. Other downstream observations retain their original dates.
 
@@ -41,6 +42,25 @@ Verify with `gh attestation verify portkey-admin-mcp-<version>.tgz --repo
 CodesWhat/portkey-admin-mcp` (the same command works on the `.mcpb`); add
 `--predicate-type https://cyclonedx.org/bom` for the SBOM. Steps are in
 [VERIFY_RELEASE.md](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/docs/VERIFY_RELEASE.md#verify-release-assets).
+
+### 0.17.3 publication checks, 2026-12-29
+
+- GitHub [v0.17.3](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.17.3)
+  resolves to `1052f2c5763581722efdbafd2c2fc93c4e110962` and is marked Latest.
+  [Release workflow 52495879359](https://github.com/CodesWhat/portkey-admin-mcp/actions/runs/52495879359)
+  succeeded.
+- This is the first release with the signed provenance files. `gh attestation
+  verify --bundle` passes for the tarball and the `.mcpb` with their
+  `.intoto.jsonl` files. The SBOM attestation verifies too.
+- The npm tarball is identical to the GitHub one. `npm audit` reported 0
+  problems.
+- npm reports `portkey-admin-mcp@0.17.3` with dist-tag `latest` and SLSA
+  provenance.
+- The npm and MCPB builds each list 226 tools.
+- The official MCP Registry lists 0.17.3.
+- LobeHub was updated to 0.17.3.
+- The site manual is live on 0.17.3.
+- Glama hasn't been synced to 0.17.3 yet.
 
 ### 0.17.2 publication checks, 2026-12-25
 
