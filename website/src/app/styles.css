@@ -706,6 +706,7 @@ button {
 
 .prose table {
   width: 100%;
+  font-size: 14px;
   border-collapse: collapse;
 }
 
@@ -724,9 +725,6 @@ button {
 @media (max-width: 640px) {
   .prose td {
     min-width: 9rem;
-  }
-
-  .prose td code {
     overflow-wrap: anywhere;
   }
 }
