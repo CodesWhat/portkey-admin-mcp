@@ -11,6 +11,11 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Fixed
+
+- Log and audit reads mask three more forms: JSON search text that was cut off and has a `value` member, the value after a credential name in a flat list like `["api_key", "..."]`, and the user and password in a query value like `?next=//user:password@host`, percent-encoded or not.
+- The error from a failed write no longer shows the password of an `http:user:pass@host` URL in a schema or tool description, or a piece of 8 or more characters from a URL value you sent that was cut at a `;`.
+
 ## [0.17.3] - 2026-12-29
 
 This release fixes reads that got in the way of a write. A property like `password` is readable now in a guardrail check's schema and in a config's output, tool and function schemas, so you can write these back. Schemas sent as a JSON string read as before. A failed write also keeps more of the ordinary words in its error, and several list and get tools return fields they used to drop, such as integration tags, MCP server workspaces and member emails.
