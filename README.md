@@ -39,10 +39,10 @@ Website: [portkey.codeswhat.com](https://portkey.codeswhat.com/). Docs: [portkey
 <h2 align="center">Contents</h2>
 
 - [Documentation](#documentation)
-- [Quick Start](#quick-start)
-- [What You Can Do](#what-you-can-do)
-- [API Key Scopes](#api-key-scopes)
-- [HTTP Server (Experimental)](#http-server)
+- [Quick start](#quick-start)
+- [What you can do](#what-you-can-do)
+- [API key scopes](#api-key-scopes)
+- [HTTP server (experimental)](#http-server)
 - [Architecture](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/docs/ARCHITECTURE.md)
 - [Distribution and directories](./docs/DISTRIBUTION.md)
 - [Prisma AIRS interoperability](./docs/PRISMA_AIRS_INTEROPERABILITY.md)
@@ -50,8 +50,8 @@ Website: [portkey.codeswhat.com](https://portkey.codeswhat.com/). Docs: [portkey
 - [Development](#development)
 - [Roadmap](#roadmap)
 - [Community](#community)
-- [Star History](#star-history)
-- [Built With](#built-with)
+- [Star history](#star-history)
+- [Built with](#built-with)
 - [Contributing](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/CONTRIBUTING.md)
 - [Governance](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/GOVERNANCE.md)
 - [Security assurance](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/SECURITY-ASSURANCE.md)
@@ -76,7 +76,7 @@ Website: [portkey.codeswhat.com](https://portkey.codeswhat.com/). Docs: [portkey
 
 <hr>
 
-<h2 align="center" id="quick-start">Quick Start</h2>
+<h2 align="center" id="quick-start">Quick start</h2>
 
 You need a **Portkey API key** with appropriate scopes. Get one from your [Portkey dashboard](https://app.portkey.ai/) under API Keys.
 
@@ -155,7 +155,7 @@ npx -y portkey-admin-mcp
 
 Scoping domains is also the biggest lever on context cost, not just access. `tools/list`
 returns every tool in a single response with no `nextCursor`, and the complete
-227-tool catalog is roughly 500 KB of JSON. Narrowing to the domains a client
+227-tool catalog is roughly 620 KB of JSON. Narrowing to the domains a client
 actually needs cuts that roughly proportionally.
 
 ### Read-only mode
@@ -225,7 +225,7 @@ is set, the server instructions say only a subset of tools is enabled.
 
 ### Low-context mode
 
-The full catalog is about 500 KB of `tools/list`, which is too much for a client with a
+The full catalog is about 620 KB of `tools/list`, which is too much for a client with a
 small context window. Set `PORTKEY_TOOL_MODE=discover` and the server lists three tools
 instead, about 2 KB:
 
@@ -288,7 +288,7 @@ Then use this config:
 
 <hr>
 
-<h2 align="center" id="what-you-can-do">What You Can Do</h2>
+<h2 align="center" id="what-you-can-do">What you can do</h2>
 
 | Category               | Tools | Examples                                                                                                                                             |
 | ---------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -337,7 +337,7 @@ The server also publishes MCP prompts that clients can offer as slash commands o
 
 <hr>
 
-<h2 align="center" id="api-key-scopes">API Key Scopes</h2>
+<h2 align="center" id="api-key-scopes">API key scopes</h2>
 
 Most tools work with a **workspace-scoped service key** that has Select All permissions enabled. That covers prompts, configs, virtual/API keys, providers, guardrails, workspace integrations, MCP servers, rate/usage limits, logs, prompt completions, and workspace user management.
 
@@ -373,7 +373,7 @@ The following tools require an **organisation-level scope that is only available
 
 <hr>
 
-<h2 align="center" id="http-server">HTTP Server (Experimental)</h2>
+<h2 align="center" id="http-server">HTTP server (experimental)</h2>
 
 > **Status**: The HTTP transport works locally and is covered by the integration test suite, but it is a proof of concept. There is **no hosted version** of this server, and hosted deployment is not currently a goal. Use stdio (npx) as the supported transport.
 
@@ -482,7 +482,7 @@ trust whoever runs the server.
 | `PORTKEY_READ_ONLY`                                                              | None                                   | Set to `true` (or `1`) to register only tools annotated `readOnlyHint: true`, in stdio and HTTP. `false`/`0`, unset or empty leave every tool on; any other value stops startup with an error. Combines with `PORTKEY_TOOL_DOMAINS` as an intersection. See [Read-only mode](#read-only-mode)                                                                                                                                                    |
 | `PORTKEY_TOOLS`                                                                  | None                                   | Comma-separated allowlist of exact tool names. Only those tools register. Unset or empty leaves every tool on. An unknown name stops startup. Combines with `PORTKEY_TOOL_DOMAINS`, `PORTKEY_TOOLS_EXCLUDE` and `PORTKEY_READ_ONLY` as an intersection; it can't re-add a write tool under read-only mode. See [Choosing tools](#choosing-tools)                                                                                                 |
 | `PORTKEY_TOOLS_EXCLUDE`                                                          | None                                   | Comma-separated denylist of exact tool names. Those tools never register, and it wins over `PORTKEY_TOOLS`. Same parsing and unknown-name check. Startup also fails if the lists leave no tools. See [Choosing tools](#choosing-tools)                                                                                                                                                                                                           |
-| `PORTKEY_TOOL_MODE`                                                              | `full`                                 | `full` lists every registered tool. `discover` lists only `search_tools`, `describe_tool` and `call_tool`, a few KB instead of about 500 KB, and runs the filtered set through `call_tool`. Case-insensitive; unset or empty means `full`, and any other value stops startup with an error. Applies to stdio and HTTP. See [Low-context mode](#low-context-mode)                                                                                 |
+| `PORTKEY_TOOL_MODE`                                                              | `full`                                 | `full` lists every registered tool. `discover` lists only `search_tools`, `describe_tool` and `call_tool`, a few KB instead of about 620 KB, and runs the filtered set through `call_tool`. Case-insensitive; unset or empty means `full`, and any other value stops startup with an error. Applies to stdio and HTTP. See [Low-context mode](#low-context-mode)                                                                                 |
 | `MCP_TRANSPORT`                                                                  | `stdio`                                | `stdio` or `http`; the Docker image picks its entrypoint from this (set `http` for the HTTP server)                                                                                                                                                                                                                                                                                                                                              |
 | `MCP_HOST`                                                                       | `127.0.0.1`                            | Bind address                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `MCP_PORT`                                                                       | `3000`                                 | Port                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -562,7 +562,7 @@ This example runs one long-lived container with in-memory rate limiting. Use
 
 </details>
 
-### Health Endpoints
+### Health endpoints
 
 | Path             | Purpose                                                  |
 | ---------------- | -------------------------------------------------------- |
@@ -632,7 +632,7 @@ tool catalog in this repository as authoritative when a third-party index lags.
 
 <hr>
 
-<h2 align="center" id="star-history">Star History</h2>
+<h2 align="center" id="star-history">Star history</h2>
 
 <a href="https://www.star-history.com/#CodesWhat/portkey-admin-mcp&type=date">
   <picture>
@@ -646,7 +646,7 @@ tool catalog in this repository as authoritative when a third-party index lags.
 
 <div align="center">
 
-<h2 align="center" id="built-with">Built With</h2>
+<h2 align="center" id="built-with">Built with</h2>
 
 [![TypeScript](https://img.shields.io/badge/TypeScript_7.0-3178C6?logo=typescript&logoColor=fff)](https://www.typescriptlang.org/)
 [![MCP SDK](https://img.shields.io/badge/MCP_SDK_2.4-000?logo=modelcontextprotocol&logoColor=fff)](https://github.com/modelcontextprotocol/typescript-sdk)
