@@ -485,7 +485,7 @@
   text-underline-offset: 3px;
 }
 .home .hero {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 48px;
   padding-block: 56px 36px;
 }
