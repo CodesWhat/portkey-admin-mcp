@@ -13,6 +13,8 @@ release until that reference and the release notes say so.
 
 ### Added
 
+- `create_config` and `update_config` take `config`, which sets any top-level config key, such as `signals`, guardrails or `request_timeout`.
+- `strategy_mode` accepts `single` and `conditional`.
 - `delete_log_export` deletes a completed, cancelled or draft log export.
 - `insert_log` takes `entries` to insert several logs in one call.
 - Log exports can include `api_key_id`.
