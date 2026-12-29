@@ -25,7 +25,7 @@ release until that reference and the release notes say so.
 ### Changed
 
 - **Breaking:** tools refuse a top-level argument they don't know, instead of ignoring it. The error names the argument and nothing is sent.
-- The stdio server checks `PORTKEY_TOOL_DOMAINS` at startup and exits on a bad value, as the HTTP server does. A server that used to start with a typo there, and fail on each request, now stops.
+- The stdio server checks `PORTKEY_TOOL_DOMAINS` and `PORTKEY_BASE_URL` at startup and exits on a bad value. A server that used to start with a typo there, and fail on each request, now stops.
 
 ### Removed
 
@@ -33,7 +33,7 @@ release until that reference and the release notes say so.
 
 ### Fixed
 
-- A bad setting stops the stdio server with a one-line message instead of a stack trace.
+- When a bad setting stops the stdio server, it prints a one-line message instead of a stack trace.
 - The error investigation runbook no longer reads as if only the provider grouping needs Enterprise. Every analytics tool does.
 - Eight deployment and analytics tool descriptions said "Enterprise-gated" twice.
 - `insert_log` no longer says "Successfully" when Portkey answers `success: false`.

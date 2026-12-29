@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { resolveBaseUrlEnv } from "../lib/base-url.js";
+import { ConfigError } from "../lib/config.js";
 import {
 	buildQueryString,
 	FetchError,
@@ -241,20 +242,20 @@ export function validateUrl(url: string): void {
 		parsed = new URL(url);
 	} catch (error) {
 		if (error instanceof TypeError) {
-			throw new Error(`Invalid base URL: ${url}`);
+			throw new ConfigError(`Invalid base URL: ${url}`);
 		}
 		throw error;
 	}
 
 	if (!["http:", "https:"].includes(parsed.protocol)) {
-		throw new Error(`Invalid URL protocol: ${parsed.protocol}`);
+		throw new ConfigError(`Invalid URL protocol: ${parsed.protocol}`);
 	}
 
 	const allowPrivate = /^(1|true|yes)$/i.test(
 		process.env.PORTKEY_ALLOW_PRIVATE_BASE_URL?.trim() ?? "",
 	);
 	if (!allowPrivate && isPrivateOrLocalHost(parsed.hostname)) {
-		throw new Error(
+		throw new ConfigError(
 			`Refusing to use a loopback or private-network PORTKEY_BASE_URL host: ${parsed.hostname}. ${PRIVATE_BASE_URL_OVERRIDE_HINT}`,
 		);
 	}
@@ -263,7 +264,7 @@ export function validateUrl(url: string): void {
 		process.env.PORTKEY_ALLOW_INSECURE_HTTP?.trim() ?? "",
 	);
 	if (parsed.protocol === "http:" && !allowInsecureHttp) {
-		throw new Error(
+		throw new ConfigError(
 			`Refusing insecure HTTP PORTKEY_BASE_URL: ${parsed.origin}. ${INSECURE_HTTP_OVERRIDE_HINT}`,
 		);
 	}

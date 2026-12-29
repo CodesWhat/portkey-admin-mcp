@@ -3,6 +3,7 @@
  * Portkey MCP Server - stdio transport entry point
  */
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { resolveBaseUrlEnv } from "./lib/base-url.js";
 import { ConfigError, resolveCallerKeys } from "./lib/config.js";
 import { redactErrorText } from "./lib/error-text-redaction.js";
 import { assertByteLimitsConfigured } from "./lib/fetch.js";
@@ -14,7 +15,7 @@ import {
 	parseConfiguredToolDomains,
 } from "./lib/mcp-server.js";
 import { REDACTED_VALUE } from "./lib/redact-values.js";
-import { readOperatorApiKey } from "./services/base.service.js";
+import { readOperatorApiKey, validateUrl } from "./services/base.service.js";
 
 const HELP = `Usage: portkey-admin-mcp [-h | --help] [-v | --version]
 
@@ -53,9 +54,11 @@ function main() {
 		assertByteLimitsConfigured();
 		// Validates PORTKEY_CALLER_KEYS and logs that stdio ignores it.
 		resolveCallerKeys("stdio");
-		// createMcpServer only reads PORTKEY_TOOL_DOMAINS per request, so check it
-		// here or a typo leaves a server that fails every request.
+		// createMcpServer only reads PORTKEY_TOOL_DOMAINS and PORTKEY_BASE_URL per
+		// request, so check them here or a typo leaves a server that fails them all.
 		parseConfiguredToolDomains();
+		const baseUrl = resolveBaseUrlEnv();
+		if (baseUrl) validateUrl(baseUrl);
 		logToolFilter();
 
 		if (!readOperatorApiKey()) {

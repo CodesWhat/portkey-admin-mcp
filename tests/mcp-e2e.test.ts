@@ -1384,6 +1384,14 @@ describe("stdio startup failures", () => {
 			/^Unknown tool domains in PORTKEY_TOOL_DOMAINS: promptz\. /,
 		],
 		[
+			{ PORTKEY_BASE_URL: "api.portkey.ai/v1" },
+			/^Invalid base URL: api\.portkey\.ai\/v1$/,
+		],
+		[
+			{ PORTKEY_BASE_URL: "http://localhost:8787" },
+			/^Refusing to use a loopback or private-network PORTKEY_BASE_URL host: localhost\. .*PORTKEY_ALLOW_PRIVATE_BASE_URL/,
+		],
+		[
 			{ PORTKEY_TOOLS: "nope" },
 			/^Unknown tool names in PORTKEY_TOOLS: nope\. Names must match a tool exactly$/,
 		],
