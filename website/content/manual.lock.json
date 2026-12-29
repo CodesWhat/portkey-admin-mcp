@@ -1,60 +1,60 @@
 {
-  "commit": "54179c425dbbe2401795bb02ef4c870a9d530925",
-  "tag": "v0.17.2",
+  "commit": "1052f2c5763581722efdbafd2c2fc93c4e110962",
+  "tag": "v0.17.3",
   "pages": [
     {
       "source": "README.md",
       "route": "/docs/manual",
-      "sourceSha256": "d12bf212849f5a876f13b7208ca37f06b65fda45b78d6a38063962523d22efb7",
-      "generatedSha256": "dca184c74f9308d885b55c12240e70b39a22db2c8074c2d255047dbb154d3209"
+      "sourceSha256": "5fb9b07e99f4aa2151b2616c159cd639297a1299bbd5a7c6b51d7ca354e83a80",
+      "generatedSha256": "c6af506aca4a7d2c9aaf44e5b30c9cc45c845d24a82c0efa0eff28aa8b5fe2c6"
     },
     {
       "source": "ENDPOINTS.md",
       "route": "/docs/tools",
-      "sourceSha256": "5dce70e63d2b090d9fbb48b2668a7b752611301308ad5759e7b8cb8c686c387e",
-      "generatedSha256": "3b1e651174fb47680c1b06a16a1e79404509ff07ab1e4df90c0487bcf194508c"
+      "sourceSha256": "c946ba7ed5b30faf8bf9a43eea2d0b4ecbd81063ef764ee69399c8db8bd3d0e9",
+      "generatedSha256": "a5a277caa1df2b360dc3f810d0c60317a9523fee8049254e5c27525e5c3b09f1"
     },
     {
       "source": "COMPATIBILITY.md",
       "route": "/docs/compatibility",
-      "sourceSha256": "1950d05b37e316e25a7bae33184d9996978e41e43095a2a0b7e3e654d722c8f6",
-      "generatedSha256": "c8d233b06a235fb7579509aa55aedbe35494a5ed0803d1e69c6014e0ebcd07cd"
+      "sourceSha256": "31604df8372cfdd8db51ec5da6084023a293943f4c489308000d0d3a9824a1ac",
+      "generatedSha256": "e188dde0ff9dd3b0e284062fa4e21f564236c5c0aeca7157ddd941584e108939"
     },
     {
       "source": "docs/ARCHITECTURE.md",
       "route": "/docs/architecture",
       "sourceSha256": "aac091bab84a19213b35230f7c71acfda74234391ba14ad8b46a631688b4c7bc",
-      "generatedSha256": "45d9467b55fb1954d47ae6a8cef1efca9905f8d5e3c241ca3f541c63461af218"
+      "generatedSha256": "b777028b22702405caface1405de1f1222573e638c9d0b776657461d9c8077c8"
     },
     {
       "source": "docs/VERCEL_DEPLOYMENT.md",
       "route": "/docs/http-deployment",
-      "sourceSha256": "6e10db5490cb395cd06474e2462afef0d9c27175f0df3cbf397ffd35a710ba62",
-      "generatedSha256": "0a1070ecb7b10f81c06914a0a493418d57e7573f29f88f16d5cd6322f3458e44"
+      "sourceSha256": "2aa9e5f1b2348e792ededb8739f37ee095c094b359c8204c4fb37496198ff438",
+      "generatedSha256": "30521ecabc3823171ddb8e53d6a0dac7079c5a9534bb754184d995407cb8baa5"
     },
     {
       "source": "SECURITY-ASSURANCE.md",
       "route": "/docs/security",
-      "sourceSha256": "1359feaa0655288c57b8fd2cac88c857c248bbff2a182595f7c90b98043ace0f",
-      "generatedSha256": "c462517a11b0c7a2f948e7589b32223d230c9e1568da8d3d9af65c53fd40d06d"
+      "sourceSha256": "9b8375b4843e4eaca8173e37cd11cb86b4390172e25370daec25d87e48f88045",
+      "generatedSha256": "aab2b496b95d362b5e1a88ba0c32e6991a02bddac42c4e1693538cc20ed7b1e0"
     },
     {
       "source": "docs/PRISMA_AIRS_INTEROPERABILITY.md",
       "route": "/docs/prisma-airs",
       "sourceSha256": "58bd2f6cebac2274d00cdeb822a05cc0c8cc6545f6eb76fef2f9c98668d094ba",
-      "generatedSha256": "e7ef7a78cbdd61cd43785dec2099a2b6a0cde1ae16f55df2b8c3b8fc9773f96f"
+      "generatedSha256": "20b2479e23b1872d45c1cddd76d0468aed478a911edaf5cf1a85e3dae390282a"
     },
     {
       "source": "docs/DISTRIBUTION.md",
       "route": "/docs/distribution",
-      "sourceSha256": "1ec2cced87255ea81f1565e673e2adf28279a8693e13228d59a19ef9c10711e8",
-      "generatedSha256": "9e2d9fd6eece79c6d04bfe566544450c6acd9e9eb320bc8db81d9015ab48ba2a"
+      "sourceSha256": "989cc401e624927b5aee7c7ec07d85141359b993ccfbe784b84cd8e4559be27a",
+      "generatedSha256": "d06a57522678996671919cdd04f9187d4e02b98ccf147aa497c82013b5d28972"
     },
     {
       "source": "docs/VERIFY_RELEASE.md",
       "route": "/docs/verify-release",
-      "sourceSha256": "249ce578f782efff7755b2245abd240864b0935f47d49cfb0908d0bb1f81768c",
-      "generatedSha256": "85ee1eda64def50b311920ad1c0d698e1556743a87248f499f4bc145913fe06e"
+      "sourceSha256": "b990d61a1264d49a6fc1b9106e93df9d53aa71d1e8fb1067d967b0593e596cf8",
+      "generatedSha256": "2667ee95e25c35d08ed08c0aef3165043f6e57058933d5461a55e076f39a8592"
     }
   ]
 }
