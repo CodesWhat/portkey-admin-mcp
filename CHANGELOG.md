@@ -11,6 +11,22 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-29
+
+This release has three breaking changes: tools refuse arguments they don't know, Clerk authentication is gone, and `get_api_key` no longer takes `reveal`. It also adds `delete_log_export`, batch `insert_log`, any config key through `config` and a few newer Portkey fields. Log reads and failed-write errors mask credentials in more places.
+
+### Changed
+
+- **Breaking:** tools refuse a top-level argument they don't know, instead of ignoring it. The error names the argument and nothing is sent to Portkey.
+- The stdio server checks `PORTKEY_TOOL_DOMAINS` and `PORTKEY_BASE_URL` at startup and exits on a bad value. A server that used to start with a typo there, and fail on each request, now stops.
+- The website's docs tables are readable on a phone and by keyboard, and Getting started has a full config and first call.
+
+### Removed
+
+- **Breaking:** Clerk authentication (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings are gone, and `/auth/info` no longer returns a `clerk` object. This comes ahead of the 2027-01-31 date announced earlier. An HTTP server still set to `clerk` fails to start. Set `MCP_AUTH_MODE=bearer` and `MCP_AUTH_TOKEN` before you upgrade. See the migration notes in [COMPATIBILITY.md](COMPATIBILITY.md).
+- **Breaking:** `get_api_key` no longer takes `reveal`. Portkey ignores it since backend 1.32.1, and only shows a raw key to signed-in users.
+- `jose` is no longer a runtime dependency.
+
 ### Added
 
 - `create_config` and `update_config` take `config`, which sets any top-level config key, such as `signals`, guardrails or `request_timeout`.
@@ -22,25 +38,14 @@ release until that reference and the release notes say so.
 - `grouped_gateway_base_url` on `register_deployment` and `update_deployment`.
 - `portkey-admin-mcp --help` (`-h`) and `--version` (`-v`) print and exit, without an API key or starting the server.
 
-### Changed
-
-- **Breaking:** tools refuse a top-level argument they don't know, instead of ignoring it. The error names the argument and nothing is sent.
-- The stdio server checks `PORTKEY_TOOL_DOMAINS` and `PORTKEY_BASE_URL` at startup and exits on a bad value. A server that used to start with a typo there, and fail on each request, now stops.
-
-### Removed
-
-- **Breaking:** `get_api_key` no longer takes `reveal`. Portkey ignores it since backend 1.32.1, and only shows a raw key to signed-in users.
-- **Breaking:** Clerk authentication (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings are gone, and `/auth/info` no longer returns a `clerk` object. This comes ahead of the 2027-01-31 date announced earlier. A server still set to `clerk` fails to start. Set `MCP_AUTH_MODE=bearer` and `MCP_AUTH_TOKEN` before you upgrade. See the migration notes in [COMPATIBILITY.md](COMPATIBILITY.md).
-- `jose` is no longer a runtime dependency.
-
 ### Fixed
 
+- Log and audit reads mask three more forms: JSON search text that was cut off and has a `value` member, the value after a credential name in a flat list like `["api_key", "..."]`, and the user and password in a query value like `?next=//user:password@host`, percent-encoded or not.
+- The error from a failed write no longer shows the password of an `http:user:pass@host` URL in a schema or tool description, or a piece of 8 or more characters from a URL value you sent that was cut at a `;`.
+- `insert_log` no longer says "Successfully" when Portkey answers `success: false`.
 - When a bad setting stops the stdio server, it prints a one-line message instead of a stack trace.
 - The error investigation runbook no longer reads as if only the provider grouping needs Enterprise. Every analytics tool does.
 - Eight deployment and analytics tool descriptions said "Enterprise-gated" twice.
-- `insert_log` no longer says "Successfully" when Portkey answers `success: false`.
-- Log and audit reads mask three more forms: JSON search text that was cut off and has a `value` member, the value after a credential name in a flat list like `["api_key", "..."]`, and the user and password in a query value like `?next=//user:password@host`, percent-encoded or not.
-- The error from a failed write no longer shows the password of an `http:user:pass@host` URL in a schema or tool description, or a piece of 8 or more characters from a URL value you sent that was cut at a `;`.
 
 ## [0.17.3] - 2026-12-29
 
@@ -1588,7 +1593,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.3...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.3...v0.18.0
 [0.17.3]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0...v0.17.1

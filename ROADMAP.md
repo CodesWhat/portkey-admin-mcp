@@ -1,6 +1,6 @@
 # Portkey Admin MCP roadmap
 
-> Last reviewed: 2026-12-24
+> Last reviewed: 2026-12-29
 > Status: active compatibility maintenance
 > Current catalog: 227 tools across 23 domains, including 59 Enterprise-gated tools
 
