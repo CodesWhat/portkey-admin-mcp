@@ -296,11 +296,8 @@ export class KeysService extends BaseService {
 		});
 	}
 
-	async getApiKey(id: string, options?: { reveal?: boolean }): Promise<ApiKey> {
-		return this.get<ApiKey>(
-			`/api-keys/${this.encodePathSegment(id)}`,
-			options?.reveal ? { reveal: true } : undefined,
-		);
+	async getApiKey(id: string): Promise<ApiKey> {
+		return this.get<ApiKey>(`/api-keys/${this.encodePathSegment(id)}`);
 	}
 
 	async updateApiKey(

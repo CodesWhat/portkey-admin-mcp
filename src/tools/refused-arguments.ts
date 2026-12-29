@@ -8,7 +8,7 @@
 import { z } from "zod";
 
 const USAGE_LIMIT_FIELDS =
-	"credit_limit, alert_threshold, usage_limit_type, periodic_reset or periodic_reset_days";
+	"credit_limit, alert_threshold, usage_limit_type, periodic_reset, periodic_reset_days or next_usage_reset_at";
 
 // create_integration passes its configurations object through as given.
 const INTEGRATION = "create_integration's configurations";

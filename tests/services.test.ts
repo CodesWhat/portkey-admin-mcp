@@ -3955,3 +3955,27 @@ describe("MT38 response contracts", () => {
 //   is never undefined by the time promotePrompt reads it.
 // - base.service.ts `halves[0] ?? ""`: documented in the MT31 comment in
 //   base-services.test.ts (`split("::")` never returns an empty array).
+
+describe("LoggingService.deleteLogExport", () => {
+	it("sends DELETE to the encoded export path and accepts HTTP 204", async () => {
+		enqueue(undefined, 204);
+		await new LoggingService("test-key", BASE_URL).deleteLogExport(
+			"export/one",
+		);
+		assertRoutes([["DELETE", "/v1/logs/exports/export%2Fone"]]);
+	});
+
+	it("accepts a successful response with an empty body", async () => {
+		globalThis.fetch = (async () =>
+			new Response("", { status: 200 })) as typeof globalThis.fetch;
+		await new LoggingService("test-key", BASE_URL).deleteLogExport("e1");
+	});
+
+	it("surfaces an upstream error", async () => {
+		enqueue({ message: "export is in progress" }, 400);
+		await assert.rejects(
+			new LoggingService("test-key", BASE_URL).deleteLogExport("e1"),
+			/export is in progress/,
+		);
+	});
+});

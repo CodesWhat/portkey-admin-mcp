@@ -16,6 +16,7 @@ import {
 } from "../lib/limits.js";
 import {
 	CurrentPageSchema,
+	nextUsageResetAtSchema,
 	numberInput,
 	PageSizeSchema,
 } from "../lib/schemas.js";
@@ -136,6 +137,7 @@ const usageLimitCadenceFields = {
 		.describe(
 			"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
 		),
+	next_usage_reset_at: nextUsageResetAtSchema,
 };
 
 // Provider credentials beyond `key`, sent under the camelCase names Portkey uses.
@@ -358,13 +360,6 @@ const KEYS_TOOL_SCHEMAS = {
 	},
 	getApiKey: {
 		id: z.string().uuid().describe("The UUID of the API key to retrieve"),
-		reveal: z
-			.boolean()
-			.optional()
-			.default(false)
-			.describe(
-				"Ask Portkey to reveal the raw key and include the returned value in the output. Default false. Portkey only reveals to signed-in users with update permission; requests made with an API key, as this server sends, still get the masked value",
-			),
 	},
 	updateApiKey: {
 		id: z.string().uuid().describe("The UUID of the API key to update"),
@@ -741,10 +736,7 @@ function formatApiKeySummary(apiKey: ApiKey): {
 	};
 }
 
-function formatApiKey(
-	apiKey: ApiKey,
-	reveal = false,
-): {
+function formatApiKey(apiKey: ApiKey): {
 	id: string;
 	name: string;
 	description?: string;
@@ -765,7 +757,6 @@ function formatApiKey(
 	last_updated_at: string;
 	last_rotated_at?: string | null;
 	creation_mode: ApiKey["creation_mode"];
-	key?: string;
 } {
 	return {
 		id: apiKey.id,
@@ -788,7 +779,6 @@ function formatApiKey(
 		last_updated_at: apiKey.last_updated_at,
 		last_rotated_at: apiKey.last_rotated_at,
 		creation_mode: apiKey.creation_mode,
-		...(reveal ? { key: apiKey.key } : {}),
 	};
 }
 
@@ -855,6 +845,7 @@ export function registerKeysTools(
 					type: validated.usage_limit_type,
 					periodic_reset: validated.periodic_reset,
 					periodic_reset_days: validated.periodic_reset_days,
+					next_usage_reset_at: validated.next_usage_reset_at,
 				}),
 				rate_limits: buildRateLimitsRpm(validated.rate_limit_rpm),
 				expires_at: validated.expires_at,
@@ -924,6 +915,7 @@ export function registerKeysTools(
 					type: params.usage_limit_type,
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
+					next_usage_reset_at: params.next_usage_reset_at,
 				}),
 				async () => (await readKey()).usage_limits,
 			);
@@ -1013,6 +1005,7 @@ export function registerKeysTools(
 					type: validated.usage_limit_type,
 					periodic_reset: validated.periodic_reset,
 					periodic_reset_days: validated.periodic_reset_days,
+					next_usage_reset_at: validated.next_usage_reset_at,
 				}),
 				rate_limits:
 					validated.rate_limits === undefined
@@ -1079,15 +1072,12 @@ export function registerKeysTools(
 		"get_api_key",
 		{
 			description:
-				"Fetch one API key by UUID. By default the key value is not included in the output; reveal=true asks Portkey to reveal it and includes whatever comes back. Portkey only reveals to signed-in users with update permission, so with this server's API-key auth the value usually stays masked. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
+				"Fetch one API key by UUID. The key value is not included: Portkey shows an existing raw key only to signed-in users, not to a request made with an API key. Creating or rotating a key returns its new value once. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
 			inputSchema: KEYS_TOOL_SCHEMAS.getApiKey,
 		},
 		async (params) => {
-			const apiKey = await service.keys.getApiKey(
-				params.id,
-				params.reveal ? { reveal: true } : undefined,
-			);
-			return jsonResult(formatApiKey(apiKey, params.reveal));
+			const apiKey = await service.keys.getApiKey(params.id);
+			return jsonResult(formatApiKey(apiKey));
 		},
 	);
 
@@ -1138,6 +1128,7 @@ export function registerKeysTools(
 					type: params.usage_limit_type,
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
+					next_usage_reset_at: params.next_usage_reset_at,
 				}),
 				async () => (await readKey()).usage_limits,
 			);

@@ -84,6 +84,18 @@ const configTargetSchema = z
 			"Each target needs at least one field that isn't null; an empty target is refused",
 	});
 
+const strategyModeSchema = z.enum([
+	"single",
+	"loadbalance",
+	"fallback",
+	"conditional",
+]);
+const STRATEGY_MODE_HELP =
+	"Routing strategy: single, loadbalance, fallback or conditional. conditional needs conditions and default, which go in config.strategy; send mode there too and omit strategy_mode";
+
+const CONFIG_HELP =
+	"Any top-level config keys, sent as given, for example signals, input_guardrails, output_guardrails, before_request_hooks, after_request_hooks, strategy with conditions or sticky, provider, virtual_key, prompt_id, request_timeout, override_params, forward_headers, cb_config";
+
 const CONFIGS_TOOL_SCHEMAS = {
 	listConfigs: {
 		current_page: CurrentPageSchema.describe(
@@ -127,16 +139,16 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.array(numberInput(z.number()))
 			.optional()
 			.describe("HTTP status codes to retry on (e.g., [429, 500, 502, 503])"),
-		strategy_mode: z
-			.enum(["loadbalance", "fallback"])
-			.optional()
-			.describe("Routing strategy: 'loadbalance' or 'fallback'"),
+		strategy_mode: strategyModeSchema.optional().describe(STRATEGY_MODE_HELP),
 		targets: z
 			.array(configTargetSchema)
 			.optional()
 			.describe(
 				"Routing targets, sent as given for Portkey to validate. An empty target, or one with only null values, is refused",
 			),
+		config: looseObject
+			.optional()
+			.describe(`${CONFIG_HELP}. Null keys are left out`),
 	},
 	updateConfig: {
 		auto_caching: z
@@ -165,15 +177,17 @@ const CONFIGS_TOOL_SCHEMAS = {
 			.array(numberInput(z.number()))
 			.optional()
 			.describe("HTTP status codes to retry on"),
-		strategy_mode: z
-			.enum(["loadbalance", "fallback"])
-			.optional()
-			.describe("Routing strategy"),
+		strategy_mode: strategyModeSchema.optional().describe(STRATEGY_MODE_HELP),
 		targets: z
 			.array(configTargetSchema)
 			.optional()
 			.describe(
 				"Replaces all targets. Read them with get_config first and send each back complete, with any value shown as [REDACTED] supplied again",
+			),
+		config: looseObject
+			.optional()
+			.describe(
+				`${CONFIG_HELP}. Each key replaces the stored one whole, null removes it, other keys stay`,
 			),
 		dry_run: z
 			.boolean()
@@ -196,8 +210,9 @@ const configPayloadSchema = z.object({
 	cache_max_age: numberInput(z.number().positive()).optional(),
 	retry_attempts: numberInput(z.number().positive().max(5)).optional(),
 	retry_on_status_codes: z.array(numberInput(z.number())).optional(),
-	strategy_mode: z.enum(["loadbalance", "fallback"]).optional(),
+	strategy_mode: strategyModeSchema.optional(),
 	targets: z.array(configTargetSchema).optional(),
+	config: looseObject.optional(),
 });
 
 type ConfigPayloadParams = z.infer<typeof configPayloadSchema>;
@@ -243,13 +258,59 @@ function buildConfigPayload(params: ConfigPayloadParams) {
 
 type ConfigPayload = ReturnType<typeof buildConfigPayload>;
 
+// Each config key and the flat fields that set the same thing.
+const FLAT_FIELDS = {
+	cache: ["cache_mode", "cache_max_age"],
+	retry: ["retry_attempts", "retry_on_status_codes"],
+	strategy: ["strategy_mode"],
+	targets: ["targets"],
+	auto_caching: ["auto_caching"],
+} as const;
+
+// A setting given twice is refused, and config.targets gets the check the
+// targets field has, here so tools/list doesn't carry the target schema twice.
+function checkConfigInput(
+	params: ConfigPayloadParams,
+	ctx: z.RefinementCtx,
+): void {
+	const { config } = params;
+	if (config === undefined) return;
+	for (const [key, fields] of Object.entries(FLAT_FIELDS)) {
+		if (
+			Object.hasOwn(config, key) &&
+			fields.some((field) => params[field] !== undefined)
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: `Pass config.${key} or ${fields.join("/")}, not both`,
+			});
+		}
+	}
+	if (config.targets === undefined || config.targets === null) return;
+	const targets = z.array(configTargetSchema).safeParse(config.targets);
+	for (const issue of targets.error?.issues ?? []) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["config", "targets", ...issue.path],
+			message: issue.message,
+		});
+	}
+}
+
+// Runs that check on its own, leaving the other fields as they arrived.
+const configInputCheck = z
+	.custom<ConfigPayloadParams>()
+	.superRefine(checkConfigInput);
+
 // PUT /configs/{slug} replaces the whole config, so merge the provided
 // settings into the current one. cache and retry merge field by field;
 // strategy merges field by field too (mode overrides, other keys stay),
-// and targets replace as a whole value.
+// and targets replace as a whole value. Each key in `raw` (the config input)
+// replaces the stored one whole, and null removes it.
 function mergeConfigDetails(
 	current: ConfigDetails,
 	patch: ConfigPayload,
+	raw: Record<string, unknown> = {},
 ): ConfigDetails {
 	const merged: ConfigDetails = { ...current };
 	if (patch.auto_caching !== undefined)
@@ -264,18 +325,30 @@ function mergeConfigDetails(
 		merged.strategy = { ...current.strategy, ...patch.strategy };
 	}
 	if (patch.targets !== undefined) merged.targets = patch.targets;
-	return merged;
+	const result: ConfigDetails = { ...merged, ...raw };
+	for (const [key, value] of Object.entries(raw)) {
+		if (value === null) delete result[key];
+	}
+	return result;
 }
 
-function hasConfigSettings(
-	config: ReturnType<typeof buildConfigPayload>,
-): boolean {
+// create_config has nothing stored, so a null key in `config` is left out.
+function buildCreateConfig(params: ConfigPayloadParams): ConfigDetails {
+	const given = Object.entries(params.config ?? {}).filter(
+		([, value]) => value !== null,
+	);
+	return { ...buildConfigPayload(params), ...Object.fromEntries(given) };
+}
+
+function hasConfigSettings(config: ConfigDetails | ConfigPayload): boolean {
+	return Object.values(config).some((value) => value !== undefined);
+}
+
+// A null in `config` removes a key, so on update it counts as a change.
+function changesConfig(params: ConfigPayloadParams): boolean {
 	return (
-		config.auto_caching !== undefined ||
-		config.cache !== undefined ||
-		config.retry !== undefined ||
-		config.strategy !== undefined ||
-		config.targets !== undefined
+		hasConfigSettings(buildConfigPayload(params)) ||
+		Object.keys(params.config ?? {}).length > 0
 	);
 }
 
@@ -286,12 +359,15 @@ function buildUpdateConfigBody(
 	params: ConfigPayloadParams & { name?: string; status?: string },
 	currentConfig: ConfigDetails | undefined,
 ): Record<string, unknown> {
-	const config = buildConfigPayload(params);
 	const body: Record<string, unknown> = {};
 	if (params.name !== undefined) body.name = params.name;
 	if (params.status !== undefined) body.status = params.status;
-	if (hasConfigSettings(config)) {
-		body.config = mergeConfigDetails(currentConfig ?? {}, config);
+	if (changesConfig(params)) {
+		body.config = mergeConfigDetails(
+			currentConfig ?? {},
+			buildConfigPayload(params),
+			params.config,
+		);
 	}
 	return body;
 }
@@ -299,11 +375,12 @@ function buildUpdateConfigBody(
 const createConfigSchema = z
 	.object(CONFIGS_TOOL_SCHEMAS.createConfig)
 	.superRefine((value, ctx) => {
-		if (!hasConfigSettings(buildConfigPayload(value))) {
+		checkConfigInput(value, ctx);
+		if (!hasConfigSettings(buildCreateConfig(value))) {
 			ctx.addIssue({
 				code: z.ZodIssueCode.custom,
 				message:
-					"At least one config setting (auto_caching, cache_mode, retry_attempts, strategy_mode, or targets) must be provided",
+					"At least one config setting (config, auto_caching, cache_mode, retry_attempts, strategy_mode, or targets) must be provided",
 			});
 		}
 	});
@@ -368,7 +445,7 @@ export function registerConfigsTools(
 		"create_config",
 		{
 			description:
-				"Create a config that defines routing, cache, retry, and targets for requests; use update_config to modify an existing one and list_config_versions for history. At least one setting is required, new configs become active immediately once referenced by a key or prompt, and the call returns the new id and version_id.",
+				"Create a config that defines routing, cache, retry, targets, and any other config key for requests; use update_config to modify an existing one and list_config_versions for history. At least one setting is required, new configs become active immediately once referenced by a key or prompt, and the call returns the new id and version_id.",
 			inputSchema: CONFIGS_TOOL_SCHEMAS.createConfig,
 		},
 		async (params) => {
@@ -377,7 +454,7 @@ export function registerConfigsTools(
 				validated,
 				"A new config has nothing stored to keep, so send the real value or omit the field.",
 			);
-			const config = buildConfigPayload(validated);
+			const config = buildCreateConfig(validated);
 
 			const sent = configSecrets(config);
 			const result = await scrubWriteErrors(sent, () =>
@@ -405,7 +482,7 @@ export function registerConfigsTools(
 		"update_config",
 		{
 			description:
-				"Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; targets replace as a whole list, so read them with get_config first and send every target back complete, supplying again any value shown as [REDACTED]), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask get_config and list_config_versions show in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
+				"Update a config by slug; every call creates a new config version rather than overwriting, so earlier versions stay recoverable via list_config_versions. Only provided fields change: name, status, and all routing/cache/retry settings (auto_caching, cache_mode, cache_max_age, retry_attempts, retry_on_status_codes, strategy_mode, targets, and any top-level key through config) are editable, while the slug stays fixed. Changes apply immediately to every API key and prompt referencing the config. Setting fields read the current config and write the merged result back (cache, retry, and strategy merge field by field, so strategy_mode keeps other strategy keys like on_status_codes and conditions; each key in config replaces the stored one whole and null removes it; targets replace as a whole list, so read them with get_config first and send every target back complete, supplying again any value shown as [REDACTED]), and Portkey has no conditional writes, so concurrent updates to the same config can overwrite each other. Serialize them. Set dry_run to read the config and return the would-be request body, the current state, and a structural list of changes without writing anything; credential-like values are masked in that output, and a very large diff is cut with changes_truncated saying how many changes are shown. A payload that contains the [REDACTED] marker, the mask get_config and list_config_versions show in place of stored credentials, is rejected before any request, dry runs included. Returns the update acknowledgement and new version_id.",
 			inputSchema: CONFIGS_TOOL_SCHEMAS.updateConfig,
 			annotations: {
 				readOnlyHint: false,
@@ -420,8 +497,9 @@ export function registerConfigsTools(
 			// runs reject it too.
 			assertNoRedactedMarkers(
 				fields,
-				"Targets replace as a whole list, so omitting a field inside targets removes it: send the real value or leave targets out.",
+				"Targets replace as a whole list, so omitting a field inside targets removes it: send the real value or leave targets out. A key in config is sent whole too: send the real value or leave that key out.",
 			);
+			configInputCheck.parse(fields);
 
 			if (dry_run) {
 				const current = await service.configs.getConfig(params.slug);
@@ -446,7 +524,7 @@ export function registerConfigsTools(
 			}
 
 			// A failed read throws here, before anything is written.
-			const current = hasConfigSettings(buildConfigPayload(fields))
+			const current = changesConfig(fields)
 				? await service.configs.getConfig(params.slug)
 				: undefined;
 			const updateData = buildUpdateConfigBody(fields, current?.config);
