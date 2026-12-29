@@ -236,8 +236,12 @@ Glama is synced only on the last release of a run (maintainer decision
 of work: if another release is already planned to follow this one, skip the
 sync; otherwise this is the last release, so sync.
 
-On the claimed listing, open **Repository > Sync Server**, confirm the indexed
-commit matches the release, then run **Dockerfile > Build & Release**. Verify
+Check the listing before you do anything. Auto-Release builds each GitHub
+release, and Glama syncs the repository by itself. For 0.17.3 the build took
+about 40 minutes and the sync about four hours. If the listing is still behind
+after that, open **Repository > Sync Server** on the claimed listing and confirm
+the indexed commit matches the release. Run **Dockerfile > Build & Release** only
+if Auto-Release made no build, because it creates a stray version. Verify
 the successful build, server version, and discovered tool inventory. Glama's
 hosted release number is separate from the npm package version. Generated FAQ
 text and quality-score evaluations may lag the indexed schemas.
