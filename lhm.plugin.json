@@ -1,8 +1,8 @@
 {
 	"identifier": "codeswhat-portkey-admin-mcp",
 	"name": "Portkey Admin MCP Server",
-	"version": "0.17.2",
-	"description": "Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
+	"version": "0.17.3",
+	"description": "Portkey Admin API MCP server with current control-plane coverage, 227 tools, and Prisma AIRS interoperability guidance.",
 	"author": "CodesWhat",
 	"authorUrl": "https://github.com/CodesWhat",
 	"category": "development",
@@ -3695,6 +3695,11 @@
 						"type": "string",
 						"format": "uri"
 					},
+					"grouped_gateway_base_url": {
+						"description": "Gateway base URL for grouped deployments",
+						"type": "string",
+						"format": "uri"
+					},
 					"mcp_gateway_base_url": {
 						"description": "MCP Gateway base URL",
 						"type": "string",
@@ -3859,6 +3864,11 @@
 					},
 					"gateway_base_url": {
 						"description": "Self-hosted Gateway base URL",
+						"type": "string",
+						"format": "uri"
+					},
+					"grouped_gateway_base_url": {
+						"description": "Gateway base URL for grouped deployments",
 						"type": "string",
 						"format": "uri"
 					},
@@ -4152,6 +4162,12 @@
 						"minimum": 1,
 						"maximum": 365
 					},
+					"next_usage_reset_at": {
+						"description": "Next usage reset, ISO 8601. When omitted, Portkey works it out from the cadence, and an update that keeps the cadence keeps the stored date.",
+						"type": "string",
+						"format": "date-time",
+						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+					},
 					"rate_limit_rpm": {
 						"description": "Requests per minute limit",
 						"type": "number",
@@ -4281,6 +4297,12 @@
 						"type": "integer",
 						"minimum": 1,
 						"maximum": 365
+					},
+					"next_usage_reset_at": {
+						"description": "Next usage reset, ISO 8601. When omitted, Portkey works it out from the cadence, and an update that keeps the cadence keeps the stored date.",
+						"type": "string",
+						"format": "date-time",
+						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
 					},
 					"rate_limit_rpm": {
 						"description": "Requests per minute; other stored rate limits are kept",
@@ -4477,6 +4499,12 @@
 						"minimum": 1,
 						"maximum": 365
 					},
+					"next_usage_reset_at": {
+						"description": "Next usage reset, ISO 8601. When omitted, Portkey works it out from the cadence, and an update that keeps the cadence keeps the stored date.",
+						"type": "string",
+						"format": "date-time",
+						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+					},
 					"rate_limit_rpm": {
 						"description": "Rate limit in requests per minute",
 						"type": "number",
@@ -4652,7 +4680,7 @@
 		},
 		{
 			"name": "get_api_key",
-			"description": "Fetch one API key by UUID. By default the key value is not included in the output; reveal=true asks Portkey to reveal it and includes whatever comes back. Portkey only reveals to signed-in users with update permission, so with this server's API-key auth the value usually stays masked. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
+			"description": "Fetch one API key by UUID. The key value is not included: Portkey shows an existing raw key only to signed-in users, not to a request made with an API key. Creating or rotating a key returns its new value once. Use this to inspect scopes, defaults, limits, expiration, reset state, and the last rotation timestamp when available before changing access.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -4661,11 +4689,6 @@
 						"format": "uuid",
 						"pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
 						"description": "The UUID of the API key to retrieve"
-					},
-					"reveal": {
-						"default": false,
-						"description": "Ask Portkey to reveal the raw key and include the returned value in the output. Default false. Portkey only reveals to signed-in users with update permission; requests made with an API key, as this server sends, still get the masked value",
-						"type": "boolean"
 					}
 				},
 				"required": ["id"],
@@ -4731,6 +4754,12 @@
 						"type": "integer",
 						"minimum": 1,
 						"maximum": 365
+					},
+					"next_usage_reset_at": {
+						"description": "Next usage reset, ISO 8601. When omitted, Portkey works it out from the cadence, and an update that keeps the cadence keeps the stored date.",
+						"type": "string",
+						"format": "date-time",
+						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
 					},
 					"rate_limit_rpm": {
 						"description": "Requests per minute; other stored rate limits are kept",
@@ -13463,7 +13492,7 @@
 		},
 		{
 			"name": "insert_log",
-			"description": "Insert log records for requests that bypassed the gateway. This writes request, response, and trace metadata into Portkey immediately, and the call will fail if request_provider does not match a configured integration. Use the span fields to stitch trace hierarchies together.",
+			"description": "Insert log records for requests that bypassed the gateway. This writes request, response, and trace metadata into Portkey immediately, and the call will fail if request_provider does not match a configured integration. Use the span fields to stitch trace hierarchies together, and entries to insert several logs in one call.",
 			"inputSchema": {
 				"type": "object",
 				"properties": {
@@ -13561,6 +13590,112 @@
 							"type": "string"
 						},
 						"additionalProperties": {}
+					},
+					"entries": {
+						"description": "Several logs to insert in one call, each taking the same fields as a single log. Don't set those fields at the top level too.",
+						"minItems": 1,
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"request_url": {
+									"description": "The endpoint URL being called",
+									"type": "string"
+								},
+								"request_provider": {
+									"description": "AI provider name (e.g., 'openai', 'anthropic')",
+									"type": "string"
+								},
+								"request_method": {
+									"default": "post",
+									"description": "HTTP method used (defaults to 'post')",
+									"type": "string"
+								},
+								"request_headers": {
+									"description": "Request headers as key-value pairs",
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {
+										"type": "string"
+									}
+								},
+								"request_body": {
+									"description": "Request payload/body",
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {}
+								},
+								"response_status": {
+									"description": "HTTP response status code (defaults to 200)",
+									"default": 200,
+									"type": "number"
+								},
+								"response_headers": {
+									"description": "Response headers as key-value pairs",
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {
+										"type": "string"
+									}
+								},
+								"response_body": {
+									"description": "Response payload/body",
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {}
+								},
+								"response_time": {
+									"description": "Response latency in milliseconds",
+									"type": "number"
+								},
+								"streaming_mode": {
+									"default": false,
+									"description": "Whether the response was streamed",
+									"type": "boolean"
+								},
+								"metadata_organization": {
+									"description": "Organization identifier for the log",
+									"type": "string"
+								},
+								"metadata_user": {
+									"description": "User identifier for the log",
+									"type": "string"
+								},
+								"metadata_trace_id": {
+									"description": "Trace ID for distributed tracing",
+									"type": "string"
+								},
+								"metadata_span_id": {
+									"description": "Span ID for tracing",
+									"type": "string"
+								},
+								"metadata_span_name": {
+									"description": "Span name for tracing",
+									"type": "string"
+								},
+								"metadata_parent_span_id": {
+									"description": "Parent span ID for tracing",
+									"type": "string"
+								},
+								"metadata_custom": {
+									"description": "Additional custom metadata key-value pairs",
+									"type": "object",
+									"propertyNames": {
+										"type": "string"
+									},
+									"additionalProperties": {}
+								}
+							},
+							"additionalProperties": false
+						}
 					}
 				},
 				"$schema": "https://json-schema.org/draft/2020-12/schema"
@@ -13732,10 +13867,11 @@
 								"mode",
 								"config",
 								"prompt_slug",
-								"metadata"
+								"metadata",
+								"api_key_id"
 							]
 						},
-						"description": "Fields to include in export: id, trace_id, created_at, request, response, is_success, ai_org, ai_model, req_units, res_units, total_units, request_url, cost, cost_currency, response_time, response_status_code, mode, config, prompt_slug, metadata"
+						"description": "Fields to include in export: id, trace_id, created_at, request, response, is_success, ai_org, ai_model, req_units, res_units, total_units, request_url, cost, cost_currency, response_time, response_status_code, mode, config, prompt_slug, metadata, api_key_id"
 					}
 				},
 				"required": ["time_min", "time_max", "requested_fields"],
@@ -13820,6 +13956,27 @@
 					"export_id": {
 						"type": "string",
 						"description": "The unique ID of the log export to cancel"
+					}
+				},
+				"required": ["export_id"],
+				"$schema": "https://json-schema.org/draft/2020-12/schema"
+			},
+			"annotations": {
+				"readOnlyHint": false,
+				"destructiveHint": true,
+				"idempotentHint": false,
+				"openWorldHint": true
+			}
+		},
+		{
+			"name": "delete_log_export",
+			"description": "Delete a completed, cancelled or draft log export. Portkey archives it, so it can't be seen again in list_log_exports or get_log_export. An in-progress export must be stopped with cancel_log_export first. Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"export_id": {
+						"type": "string",
+						"description": "The unique ID of the log export to delete"
 					}
 				},
 				"required": ["export_id"],
@@ -13990,7 +14147,7 @@
 						"maximum": 9007199254740991
 					},
 					"requested_fields": {
-						"description": "Fields to include in export: id, trace_id, created_at, request, response, is_success, ai_org, ai_model, req_units, res_units, total_units, request_url, cost, cost_currency, response_time, response_status_code, mode, config, prompt_slug, metadata",
+						"description": "Fields to include in export: id, trace_id, created_at, request, response, is_success, ai_org, ai_model, req_units, res_units, total_units, request_url, cost, cost_currency, response_time, response_status_code, mode, config, prompt_slug, metadata, api_key_id",
 						"type": "array",
 						"items": {
 							"type": "string",
@@ -14014,7 +14171,8 @@
 								"mode",
 								"config",
 								"prompt_slug",
-								"metadata"
+								"metadata",
+								"api_key_id"
 							]
 						}
 					}
@@ -14114,6 +14272,12 @@
 						"minimum": 1,
 						"maximum": 365
 					},
+					"next_usage_reset_at": {
+						"description": "Next usage reset, ISO 8601. When omitted, Portkey works it out from the cadence, and an update that keeps the cadence keeps the stored date.",
+						"type": "string",
+						"format": "date-time",
+						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+					},
 					"rate_limit_value": {
 						"description": "Must be provided together with rate_limit_unit.",
 						"type": "number",
@@ -14212,6 +14376,12 @@
 						"type": "integer",
 						"minimum": 1,
 						"maximum": 365
+					},
+					"next_usage_reset_at": {
+						"description": "Next usage reset, ISO 8601. When omitted, Portkey works it out from the cadence, and an update that keeps the cadence keeps the stored date.",
+						"type": "string",
+						"format": "date-time",
+						"pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
 					},
 					"rate_limit_value": {
 						"description": "Requests per window; needs rate_limit_unit. Other stored rate limits are kept.",

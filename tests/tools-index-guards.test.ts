@@ -227,6 +227,7 @@ describe("annotation inference", () => {
 		["delete_config", false, true, false],
 		["remove_workspace_member", false, true, false],
 		["cancel_log_export", false, true, false],
+		["delete_log_export", false, true, false],
 		["reset_usage_limit_entity", false, true, false],
 		["update_collection", false, true, false],
 		["archive_deployment", false, true, false],

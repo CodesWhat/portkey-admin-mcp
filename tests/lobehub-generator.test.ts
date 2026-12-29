@@ -285,12 +285,12 @@ describe("LobeHub manifest generator", () => {
 		assert.equal(result.code, 0, result.stderr || result.stdout);
 		assert.match(
 			result.stdout,
-			/Wrote 226 tools, 4 prompts, and 1 resources\/templates/,
+			/Wrote 227 tools, 4 prompts, and 1 resources\/templates/,
 		);
 		const generated = JSON.parse(
 			await readFile(fixture.manifestPath, "utf8"),
 		) as Manifest;
-		assert.equal(generated.tools.length, 226);
+		assert.equal(generated.tools.length, 227);
 		assert.deepEqual(generated.tools, actual.tools);
 		assert.deepEqual(generated.prompts, actual.prompts);
 		assert.deepEqual(generated.resources, actual.resources);
@@ -304,7 +304,7 @@ describe("LobeHub manifest generator", () => {
 		assert.equal(generated.version, "9.8.7");
 		assert.equal(
 			generated.description,
-			"Portkey Admin API MCP server with current control-plane coverage, 226 tools, and Prisma AIRS interoperability guidance.",
+			"Portkey Admin API MCP server with current control-plane coverage, 227 tools, and Prisma AIRS interoperability guidance.",
 		);
 		assert.equal(generated.author, "Fixture Owner");
 		assert.equal(generated.homepage, "https://example.com/fixture");
@@ -340,7 +340,7 @@ describe("LobeHub manifest generator", () => {
 		assert.equal(result.code, 1);
 		assert.match(
 			result.stderr,
-			/Server returned 226 tools but the manifest has 227; refusing to write/,
+			/Server returned 227 tools but the manifest has 228; refusing to write/,
 		);
 		assert.equal(
 			await readFile(fixture.manifestPath, "utf8"),

@@ -4,7 +4,7 @@
 
 <h1>Portkey Admin MCP Server</h1>
 
-**The [Portkey](https://portkey.ai/) Admin API as an MCP server: 226 tools across prompts, configs, keys, analytics, governance, deployments, and more.**
+**The [Portkey](https://portkey.ai/) Admin API as an MCP server: 227 tools across prompts, configs, keys, analytics, governance, deployments, and more.**
 
 Website: [portkey.codeswhat.com](https://portkey.codeswhat.com/). Docs: [portkey.codeswhat.com/docs](https://portkey.codeswhat.com/docs/).
 
@@ -134,7 +134,7 @@ VS Code's `.vscode/mcp.json` uses a top-level `servers` key and needs a `type`:
 }
 ```
 
-VS Code caps a single chat request at 128 enabled tools, and this server exposes 226.
+VS Code caps a single chat request at 128 enabled tools, and this server exposes 227.
 Set `PORTKEY_TOOL_DOMAINS` in the server's `env` (for example `"PORTKEY_TOOL_DOMAINS": "prompts,analytics"`) to narrow the set below that limit.
 
 ### Run directly
@@ -153,7 +153,7 @@ npx -y portkey-admin-mcp
 
 Scoping domains is also the biggest lever on context cost, not just access. `tools/list`
 returns every tool in a single response with no `nextCursor`, and the complete
-226-tool catalog is roughly 500 KB of JSON. Narrowing to the domains a client
+227-tool catalog is roughly 500 KB of JSON. Narrowing to the domains a client
 actually needs cuts that roughly proportionally.
 
 ### Read-only mode
@@ -177,7 +177,7 @@ one. Annotations that fail validation are dropped and the name defaults stand. O
 tools whose resolved hint is `true` register. Excluded tools
 never appear in `tools/list`, and calling one returns the usual unknown-tool error. It
 applies to stdio and HTTP alike and runs after domain filtering, so
-`PORTKEY_TOOL_DOMAINS` and `?tools=` intersect with it. That leaves 112 of the 226
+`PORTKEY_TOOL_DOMAINS` and `?tools=` intersect with it. That leaves 112 of the 227
 tools. `true`, `false`, `1` and `0` are accepted in any case; any other value, such as
 `yes`, stops startup with an error instead of leaving write tools exposed. If
 `PORTKEY_TOOL_DOMAINS` and read-only mode together leave no tools (for example `tracing`
@@ -310,12 +310,12 @@ Then use this config:
 | **Usage Limits**       | 7     | Cost and token consumption limits                                                                                                                    |
 | **Rate Limits**        | 5     | Request frequency controls                                                                                                                           |
 | **Analytics**          | 25    | Cost, latency, errors, tokens, cache, feedback, provider, MCP, A2A, and workspace groups; organisation scope and workspace exclusions                |
-| **Logging**            | 10    | Log retrieval, ingestion, export, and field restrictions                                                                                             |
+| **Logging**            | 11    | Log retrieval, ingestion, export, and field restrictions                                                                                             |
 | **Tracing**            | 2     | Feedback creation and updates on traces                                                                                                              |
 | **Users & Workspaces** | 24    | User management, invites, workspace members, SCIM group mappings                                                                                     |
 | **Audit**              | 1     | Audit log access                                                                                                                                     |
 
-**226 tools total across 23 tool domains.** See [ENDPOINTS.md](./ENDPOINTS.md) for the full list with descriptions.
+**227 tools total across 23 tool domains.** See [ENDPOINTS.md](./ENDPOINTS.md) for the full list with descriptions.
 
 Portkey's newer product language increasingly presents provider credentials as
 Providers, while the current Admin API still exposes both `/virtual-keys` and
@@ -344,7 +344,7 @@ If a tool returns a `403` with Portkey error `AB03`, your key is missing a scope
 <details>
 <summary><strong>Enterprise-gated tools and other scope requirements</strong></summary>
 
-### Enterprise-gated tools (58)
+### Enterprise-gated tools (59)
 
 The following tools require an **organisation-level scope that is only available on Portkey Enterprise plans**. They return `403 You do not have enough permissions to execute this request` on workspace plans. Their descriptions include an `Enterprise-gated. Returns 403 on non-Enterprise Portkey plans.` suffix so MCP clients know upfront.
 
@@ -356,7 +356,7 @@ The following tools require an **organisation-level scope that is only available
 | Org-level integrations      | `get_integration`, `list_integration_models`, `list_integration_workspaces`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `organisation_integrations.read`                                              |
 | Org-level users             | `list_all_users`, `get_user`, `get_user_stats`, `list_user_invites`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | `organisation_users.list` / `organisation_users.read`                         |
 | Organisation guardrails (6) | `get_organisation_defaults`, `update_organisation_defaults`, `list_input_guardrail_workspace_exclusions`, `update_input_guardrail_workspace_exclusions`, `list_output_guardrail_workspace_exclusions`, `update_output_guardrail_workspace_exclusions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `organisation_settings.read/update` and `organisation_exclusions.list/update` |
-| Log exports (8)             | `create_log_export`, `list_log_exports`, `get_log_export`, `start_log_export`, `cancel_log_export`, `download_log_export`, `update_log_export`, `get_log_export_field_restrictions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Enterprise Logs Export + `logs.export`                                        |
+| Log exports (9)             | `create_log_export`, `list_log_exports`, `get_log_export`, `start_log_export`, `cancel_log_export`, `delete_log_export`, `download_log_export`, `update_log_export`, `get_log_export_field_restrictions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Enterprise Logs Export + `logs.export`                                        |
 | SCIM groups (4)             | `list_scim_groups`, `list_scim_workspace_mappings`, `create_scim_workspace_mapping`, `delete_scim_workspace_mapping`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | SCIM enabled + organisation admin access                                      |
 | Organisation security (1)   | `update_encryption_settings`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `organisation_security.update`                                                |
 
@@ -576,7 +576,7 @@ This example runs one long-lived container with in-memory rate limiting. Use
 npm run dev           # stdio with hot reload
 npm run dev:http      # HTTP with hot reload
 npm test              # unit + contract tests
-npm run test:coverage # unit + contract tests with the enforced 80% line floor
+npm run test:coverage # unit + contract tests with the enforced coverage floors
 npm run test:e2e      # MCP protocol tests
 npm run test:http     # HTTP endpoint smoke test
 npm run smoke         # credentialed read-only Portkey API smoke suite
@@ -591,8 +591,8 @@ network errors, and response-contract failures still fail the run.
 `PORTKEY_ORGANISATION_ID` is set. Set it to your organisation ID to exercise that route.
 
 The required CI and release gates measure every TypeScript source file and fail
-below 80% line coverage. The CI and Coverage workflow reports show the current
-line, branch, and function coverage.
+below 95% line, 89% branch or 95% function coverage. The CI and Coverage
+workflow reports show the current line, branch, and function coverage.
 
 The [CI workflow](https://github.com/CodesWhat/portkey-admin-mcp/actions/workflows/ci.yml)
 also runs the standalone Qlty CLI and publishes `quality-reports` artifacts for
