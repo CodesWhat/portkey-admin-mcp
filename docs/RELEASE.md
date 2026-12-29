@@ -52,7 +52,8 @@ and catalog scanners can detect published versions.
 The `dev/<minor>` branch is also Renovate's base branch (`baseBranchPatterns`
 in `renovate.json`). When a new minor line starts, cut the new `dev/<minor>`
 branch from protected `main` and roll `baseBranchPatterns` forward to it through
-a reviewed PR. Assign the new minor's scope first; a planned migration does not
+a reviewed PR. Renovate reads its config only from the default branch, so promote
+that PR's commit to `main` too, before any feature merges into the new line. Assign the new minor's scope first; a planned migration does not
 reserve a release number. Keep patch maintenance on the current line while it
 remains the latest published minor, consistent with [the security support
 policy](../SECURITY.md). [COMPATIBILITY.md](../COMPATIBILITY.md) records current
