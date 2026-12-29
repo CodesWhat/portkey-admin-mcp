@@ -49,8 +49,8 @@ checks whose schemas have a property like `password`, returns fields that
 several reads dropped, and masks credentials in more places. See the
 [changelog](./CHANGELOG.md#0173---2026-12-29) for the full list.
 
-Clerk auth mode still works in 0.17.3 and is deprecated. Its removal is planned
-for 0.18.0, on or after January 31, 2027.
+Clerk auth mode still works in 0.17.3 and is deprecated. 0.18.0 removes it, ahead
+of the January 31, 2027 date announced earlier.
 
 ## Completed 2026-12-29 (0.17.3)
 
