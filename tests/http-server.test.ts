@@ -5,19 +5,13 @@ import {
 	createServer as createHttpServer,
 	request as httpRequest,
 } from "node:http";
-import https, { type Server as HttpsServer } from "node:https";
 import { resolve } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import {
 	Client,
 	StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { getFreePort } from "./helpers/free-port.js";
-import {
-	generateSelfSignedCert,
-	OPENSSL_AVAILABLE,
-} from "./helpers/tls-cert.js";
 
 const TSX_CLI_PATH = resolve(process.cwd(), "node_modules/tsx/dist/cli.mjs");
 const AUTH_TOKEN = "test-secret";
@@ -120,79 +114,6 @@ async function requestJsonWithHeaders(
 		request.on("error", reject);
 		request.end();
 	});
-}
-
-// ---------------------------------------------------------------------------
-// Clerk-mode multi-principal test fixture
-//
-// A live server can only ever authenticate a second, distinct principal
-// (distinct ownerKey) via MCP_AUTH_MODE=clerk — bearer mode accepts exactly
-// one MCP_AUTH_TOKEN, so every authenticated bearer request maps to the same
-// ownerKey. Clerk config requires an https:// JWKS URL (auth.ts rejects
-// http://), so this stands up a real local HTTPS server, backed by an
-// openssl-generated self-signed cert, serving a JWKS document produced by a
-// jose-generated RSA keypair. The spawned server process trusts that cert via
-// NODE_TLS_REJECT_UNAUTHORIZED=0 for the duration of the test only.
-// ---------------------------------------------------------------------------
-
-const CLERK_TEST_ISSUER = "https://clerk.example.com";
-const CLERK_TEST_AUDIENCE = "portkey-admin-mcp-tests";
-const CLERK_TEST_KID = "session-isolation-test-key";
-
-interface JwksTestContext {
-	jwksUrl: string;
-	signToken: (subject: string) => Promise<string>;
-}
-
-async function withJwksHttpsServer(
-	run: (context: JwksTestContext) => Promise<void>,
-): Promise<void> {
-	const { publicKey, privateKey } = await generateKeyPair("RS256", {
-		extractable: true,
-	});
-	const publicJwk = await exportJWK(publicKey);
-	publicJwk.kid = CLERK_TEST_KID;
-	publicJwk.alg = "RS256";
-	publicJwk.use = "sig";
-
-	const { key, cert } = generateSelfSignedCert();
-	const server: HttpsServer = https.createServer({ key, cert }, (_req, res) => {
-		res.writeHead(200, { "content-type": "application/json" });
-		res.end(JSON.stringify({ keys: [publicJwk] }));
-	});
-
-	const port = await new Promise<number>((resolveListen, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => {
-			const address = server.address();
-			if (!address || typeof address === "string") {
-				reject(new Error("Failed to determine JWKS server port"));
-				return;
-			}
-			resolveListen(address.port);
-		});
-	});
-
-	const signToken = (subject: string): Promise<string> =>
-		new SignJWT({})
-			.setProtectedHeader({ alg: "RS256", kid: CLERK_TEST_KID })
-			.setSubject(subject)
-			.setIssuer(CLERK_TEST_ISSUER)
-			.setAudience(CLERK_TEST_AUDIENCE)
-			.setIssuedAt()
-			.setExpirationTime("5m")
-			.sign(privateKey);
-
-	try {
-		await run({
-			jwksUrl: `https://127.0.0.1:${port}/.well-known/jwks.json`,
-			signToken,
-		});
-	} finally {
-		await new Promise<void>((resolveClose) =>
-			server.close(() => resolveClose()),
-		);
-	}
 }
 
 async function withHttpServer(
@@ -860,74 +781,43 @@ describe("HTTP server integration", () => {
 		});
 	});
 
-	// ---------------------------------------------------------------------------
-	// MCP session isolation between distinct clerk principals
-	// ---------------------------------------------------------------------------
-
-	it("authenticates each Clerk principal on every request without session authority", {
-		skip: OPENSSL_AVAILABLE ? false : "openssl binary not available",
-	}, async () => {
-		await withJwksHttpsServer(async ({ jwksUrl, signToken }) => {
-			const tokenA = await signToken("user_a");
-			const tokenB = await signToken("user_b");
-
-			await withHttpServer(
-				{
-					MCP_AUTH_MODE: "clerk",
-					CLERK_ISSUER: CLERK_TEST_ISSUER,
-					CLERK_AUDIENCE: CLERK_TEST_AUDIENCE,
-					CLERK_JWKS_URL: jwksUrl,
-					CLERK_ALLOWED_SUBJECTS: "user_a,user_b",
-					NODE_TLS_REJECT_UNAUTHORIZED: "0",
-				},
-				async ({ baseUrl }) => {
-					const headersFor = (token: string) => ({
-						authorization: `Bearer ${token}`,
-						"content-type": "application/json",
-						accept: "text/event-stream, application/json",
-					});
-					const payload = JSON.stringify({
-						jsonrpc: "2.0",
-						id: 1,
-						method: "tools/list",
-						params: {},
-					});
-					for (const principal of [tokenA, tokenB]) {
-						const response = await fetch(`${baseUrl}/mcp`, {
-							method: "POST",
-							headers: {
-								...headersFor(principal),
-								"Mcp-Session-Id": "retired-session",
-							},
-							body: payload,
-						});
-						assert.equal(response.status, 200);
-						assert.equal(response.headers.get("mcp-session-id"), null);
-						assert.match(await response.text(), /"tools"/);
-						for (const method of ["GET", "DELETE"]) {
-							const denied = await fetch(`${baseUrl}/mcp`, {
-								method,
-								headers: {
-									...headersFor(principal),
-									"Mcp-Session-Id": "retired-session",
-								},
-							});
-							assert.equal(denied.status, 405);
-						}
-					}
-					for (const method of ["POST", "GET", "DELETE"]) {
-						const denied = await fetch(`${baseUrl}/mcp`, {
-							method,
-							headers: {
-								...headersFor("invalid-jwt"),
-								"Mcp-Session-Id": "retired-session",
-							},
-							...(method === "POST" ? { body: payload } : {}),
-						});
-						assert.equal(denied.status, 401);
-					}
-				},
-			);
+	it("authenticates every request without session authority", async () => {
+		await withHttpServer({}, async ({ baseUrl }) => {
+			const headersFor = (secret: string) => ({
+				authorization: `Bearer ${secret}`,
+				"content-type": "application/json",
+				accept: "text/event-stream, application/json",
+				"Mcp-Session-Id": "retired-session",
+			});
+			const payload = JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/list",
+				params: {},
+			});
+			const response = await fetch(`${baseUrl}/mcp`, {
+				method: "POST",
+				headers: headersFor(AUTH_TOKEN),
+				body: payload,
+			});
+			assert.equal(response.status, 200);
+			assert.equal(response.headers.get("mcp-session-id"), null);
+			assert.match(await response.text(), /"tools"/);
+			for (const method of ["GET", "DELETE"]) {
+				const denied = await fetch(`${baseUrl}/mcp`, {
+					method,
+					headers: headersFor(AUTH_TOKEN),
+				});
+				assert.equal(denied.status, 405);
+			}
+			for (const method of ["POST", "GET", "DELETE"]) {
+				const denied = await fetch(`${baseUrl}/mcp`, {
+					method,
+					headers: headersFor("wrong-secret"),
+					...(method === "POST" ? { body: payload } : {}),
+				});
+				assert.equal(denied.status, 401);
+			}
 		});
 	});
 });

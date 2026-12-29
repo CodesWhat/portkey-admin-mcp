@@ -11,8 +11,6 @@ import net from "node:net";
 import { afterEach, describe, it, mock } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { withStubbedJwksFetch } from "./helpers/jwks-stub.js";
 
 // The logger reads LOG_LEVEL once at load. Debug level makes the log capture
 // below see every line the server can write, not only warnings and errors.
@@ -45,13 +43,6 @@ const ENV_KEY = "env-key-shared-by-the-server";
 
 const MANAGED_ENV_KEYS = [
 	"ALLOWED_ORIGINS",
-	"CLERK_ALLOWED_ORGANIZATION_IDS",
-	"CLERK_ALLOWED_ROLES",
-	"CLERK_ALLOWED_SUBJECTS",
-	"CLERK_AUDIENCE",
-	"CLERK_ISSUER",
-	"CLERK_JWKS_URL",
-	"CLERK_REQUIRED_PERMISSIONS",
 	"MCP_ALLOW_UNAUTHENTICATED_HTTP",
 	"MCP_AUTH_MODE",
 	"MCP_AUTH_TOKEN",
@@ -652,56 +643,29 @@ describe("per-caller Portkey key (HTTP)", { concurrency: false }, () => {
 			);
 		});
 
-		it("takes a Clerk JWT and a caller key together when the flag is required", async () => {
-			const issuer = "https://clerk.example.com";
-			const jwksUrl = `${issuer}/.well-known/jwks.json`;
-			const { publicKey, privateKey } = await generateKeyPair("RS256", {
-				extractable: true,
-			});
-			const publicJwk = await exportJWK(publicKey);
-			publicJwk.kid = "caller-key-clerk";
-			publicJwk.alg = "RS256";
-			publicJwk.use = "sig";
-			const jwt = await new SignJWT({})
-				.setProtectedHeader({ alg: "RS256", kid: publicJwk.kid })
-				.setSubject("user_test")
-				.setIssuer(issuer)
-				.setAudience("test-audience")
-				.setIssuedAt()
-				.setExpirationTime("5m")
-				.sign(privateKey);
+		it("takes the server's bearer secret and a caller key together when the flag is required", async () => {
 			const callerKey = "caller-only-key-0011";
-			await withStubbedJwksFetch(jwksUrl, { keys: [publicJwk] }, () =>
-				withApp(
-					{
-						MCP_AUTH_MODE: "clerk",
-						MCP_AUTH_TOKEN: undefined,
-						CLERK_ISSUER: issuer,
-						CLERK_AUDIENCE: "test-audience",
-						CLERK_ALLOWED_SUBJECTS: "user_test",
-						PORTKEY_CALLER_KEYS: "required",
-						PORTKEY_API_KEY: ENV_KEY,
-					},
-					async ({ upstream, callTool }) => {
-						const anonymous = await callTool({ callerKey, bearer: false });
-						assert.equal(anonymous.status, 401, anonymous.text);
-						assert.equal(upstream.calls.length, 0);
+			await withApp(
+				{ PORTKEY_CALLER_KEYS: "required", PORTKEY_API_KEY: ENV_KEY },
+				async ({ upstream, callTool }) => {
+					for (const bearer of [false, "not-the-server-secret"] as const) {
+						const refused = await callTool({ callerKey, bearer });
+						assert.equal(refused.status, 401, refused.text);
+					}
+					assert.equal(upstream.calls.length, 0);
 
-						const reply = await callTool({ callerKey, bearer: jwt });
-						assert.equal(reply.status, 200, reply.text);
-						assert.match(
-							resultText(reply),
-							new RegExp(`ws-${label(callerKey)}`),
-						);
-						assert.deepEqual(
-							upstream.calls.map(({ key, authorization }) => ({
-								key,
-								authorization,
-							})),
-							[{ key: callerKey, authorization: undefined }],
-						);
-					},
-				),
+					const reply = await callTool({ callerKey });
+					assert.equal(reply.status, 200, reply.text);
+					assert.match(resultText(reply), new RegExp(`ws-${label(callerKey)}`));
+					// The server's bearer secret is never forwarded upstream.
+					assert.deepEqual(
+						upstream.calls.map(({ key, authorization }) => ({
+							key,
+							authorization,
+						})),
+						[{ key: callerKey, authorization: undefined }],
+					);
+				},
 			);
 		});
 
