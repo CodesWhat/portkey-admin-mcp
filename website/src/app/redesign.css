@@ -485,7 +485,7 @@
   text-underline-offset: 3px;
 }
 .home .hero {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 48px;
   padding-block: 56px 36px;
 }
@@ -638,6 +638,10 @@
 }
 .scope {
   margin-top: 20px;
+}
+.home code,
+.tn {
+  font-family: var(--font-mono);
 }
 .srows code,
 .scope code,

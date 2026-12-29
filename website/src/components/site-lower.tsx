@@ -18,7 +18,7 @@ export function LowerSections() {
           <div className="section-body">
             <ul className="srows">
               <li>
-                <b>Writes are real.</b> The server does whatever your key allows. {writeCount} of the {allTools.length}
+                <b>Writes are real.</b> The server does whatever your key allows. {writeCount} of the {allTools.length}{" "}
                 tools write, and {destructiveCount} carry a destructive hint, so a client that honours it can ask
                 first.
               </li>
@@ -164,7 +164,8 @@ export function LowerSections() {
                 <p className="pq">“What did we spend by model last week?”</p>
                 <p className="pt">
                   <code>get_cost_analytics</code>
-                  <span className="fl f-read">Read</span> <code>get_analytics_group_models</code>
+                  <span className="fl f-read">Read</span>{" "}
+                  <span className="chip t-warning">Enterprise</span> <code>get_analytics_group_models</code>
                   <span className="fl f-read">Read</span>{" "}
                   <span className="chip t-warning">Enterprise</span>
                 </p>
@@ -272,19 +273,19 @@ export function LowerSections() {
                 <a href="/docs/compatibility/">Compatibility and deprecations →</a>
               </li>
               <li>
-                <a href="/docs/manual/">Install and configure ↗</a>
+                <a href="/docs/manual/">Install and configure →</a>
               </li>
               <li>
-                <a href="/docs/tools/">Tool reference ↗</a>
+                <a href="/docs/tools/">Tool reference →</a>
               </li>
               <li>
-                <a href="/docs/security/">Security assurance ↗</a>
+                <a href="/docs/security/">Security assurance →</a>
               </li>
               <li>
-                <a href="/docs/verify-release/">Verify a release ↗</a>
+                <a href="/docs/verify-release/">Verify a release →</a>
               </li>
               <li>
-                <a href="/docs/prisma-airs/">Prisma AIRS interoperability ↗</a>
+                <a href="/docs/prisma-airs/">Prisma AIRS interoperability →</a>
               </li>
             </ul>
           </div>

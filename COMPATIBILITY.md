@@ -68,22 +68,17 @@ date and the 2027-01-27 completion target. Those were project planning dates,
 not announced configuration-removal dates or an SDK end-of-life guarantee.
 [ROADMAP.md](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/ROADMAP.md) tracks follow-up work.
 
-Operators upgrading from 0.14.x need an upgrade guide covering:
-
-- warning and removal behavior for every retired setting;
-- loss of session affinity, the GET stream, and `Last-Event-ID` recovery;
-- how to inspect Portkey state after an interrupted mutation before retrying,
-  since an automatic retry can repeat a successful write;
-- retained Redis rate-limit configuration and concurrency bounds; and
-- client, reverse-proxy, Vercel, and marketplace compatibility checks.
-
-The release updated this table, the README configuration reference,
-[architecture](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/docs/ARCHITECTURE.md), [Vercel guide](docs/VERCEL_DEPLOYMENT.md),
-[security assurance case](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/SECURITY-ASSURANCE.md), and changelog together.
+Before you upgrade from 0.14.x, test your client, reverse proxy and any
+[Vercel deployment](docs/VERCEL_DEPLOYMENT.md) against the new version.
+[Interrupted requests](#interrupted-requests) covers what changed over HTTP.
 
 0.18.0 also removes the `reveal` argument from `get_api_key`. Since backend
 1.32.1, Portkey ignores it and returns a masked key, and the tool never
 includes the key value.
+
+In 0.18.0, tools refuse a top-level argument they don't declare. The error names
+the argument, and nothing is sent to Portkey. Remove extra arguments from your
+calls before you upgrade.
 
 ## Interrupted requests
 

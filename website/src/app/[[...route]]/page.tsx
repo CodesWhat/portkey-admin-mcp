@@ -4,6 +4,7 @@ import { product, release, socialImage } from "@/lib/products";
 import { canonicalFor, resolveRoute, routesFor } from "@/lib/routes.mjs";
 import { getDocument, guideEntries } from "@/lib/content";
 import { Frame, Home } from "@/components/site";
+import { docTable } from "@/components/doc-table";
 import { Disclosure, DocSearch, DocCode } from "@/components/controls";
 
 type Props = { params: Promise<{ route?: string[] }> };
@@ -106,13 +107,13 @@ export default async function Page({ params }: Props) {
               <h1>{doc.data.title}</h1>
               <p className="doc-description">{doc.data.description}</p>
             </header>
-            <Body components={{ pre: DocCode }} />
+            <Body components={{ pre: DocCode, table: docTable() }} />
           </article>
           {next && (
             <nav className="doc-next" aria-label="More guides">
               <a href={next.href}>
                 <small>KEEP READING</small>
-                <strong>{next.title} ↗</strong>
+                <strong>{next.title} →</strong>
               </a>
             </nav>
           )}
