@@ -1158,7 +1158,7 @@ describe("MCP E2E Protocol Tests", () => {
 				name: "validate_completion_metadata",
 				arguments: {
 					client_id: "test-client",
-					app: "hourlink",
+					app: "sample-app",
 					env: "dev",
 				},
 			});

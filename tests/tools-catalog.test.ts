@@ -240,12 +240,12 @@ describe("collections tools — curated list_collections response", () => {
 							data: [
 								{
 									id: "col_1",
-									name: "Hourlink",
-									slug: "hourlink",
+									name: "Sample app",
+									slug: "sample-app",
 									workspace_id: "ws_1",
 									created_at: "2026-01-01T00:00:00.000Z",
 									last_updated_at: "2026-01-02T00:00:00.000Z",
-									description: "hourlink prompts",
+									description: "sample-app prompts",
 									object: "collection",
 								},
 							],
@@ -270,8 +270,8 @@ describe("collections tools — curated list_collections response", () => {
 		assert.deepEqual(payload.collections, [
 			{
 				id: "col_1",
-				name: "Hourlink",
-				slug: "hourlink",
+				name: "Sample app",
+				slug: "sample-app",
 				workspace_id: "ws_1",
 				created_at: "2026-01-01T00:00:00.000Z",
 				last_updated_at: "2026-01-02T00:00:00.000Z",
@@ -345,8 +345,8 @@ describe("collections tools — get_collection curated response", () => {
 					collections: {
 						getCollection: async (_id: string) => ({
 							id: "col_1",
-							name: "Hourlink",
-							slug: "hourlink",
+							name: "Sample app",
+							slug: "sample-app",
 							workspace_id: "ws_1",
 							created_at: "2026-01-01T00:00:00.000Z",
 							last_updated_at: "2026-01-02T00:00:00.000Z",
@@ -372,7 +372,7 @@ describe("collections tools — get_collection curated response", () => {
 		};
 
 		assert.equal(payload.id, "col_1");
-		assert.equal(payload.name, "Hourlink");
+		assert.equal(payload.name, "Sample app");
 		assert.equal(payload.object, undefined);
 		assert.equal(payload.description, undefined);
 	});

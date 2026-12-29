@@ -11,6 +11,12 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-29
+
+This release fixes reads that got in the way of a write. A property like `password` is readable now in a guardrail check's schema and in a config's output, tool and function schemas, so you can write these back. Schemas sent as a JSON string read as before. A failed write also keeps more of the ordinary words in its error, and several list and get tools return fields they used to drop, such as integration tags, MCP server workspaces and member emails.
+
+Reads and error text mask credentials in more places. Configs, guardrail checks and logs now mask lists of hosts and URLs, and logs also mask query parameters given as a list and paths that start with `//`. If you copy a config or check from a read and write it back, look for `[REDACTED]` first and put the real value in.
+
 ### Added
 
 - GitHub Releases now carry the signed build provenance for the npm tarball and the MCPB bundle as `.intoto.jsonl` files, so you can pass one to `gh attestation verify --bundle`.
@@ -18,9 +24,18 @@ release until that reference and the release notes say so.
 ### Changed
 
 - The website marks the events of a page opened with `?utm_source=codeswhat-test`, so our own checks of the live site can be filtered out. Following a link loads a new page, so each page a check opens needs the parameter. No other campaign parameter or click ID is collected.
+- The website footer now says what PostHog analytics records.
+- The Docker image and the MCPB desktop extension ship newer runtime dependencies: `jose` 6.3.1, `express-rate-limit` 8.7.6, `helmet` 8.3.1, `@hono/node-server` 2.1.13, `router` 2.3.0, `qs` 6.17.2, `encodeurl` 2.0.3, `ip-address` 10.7.7 and `object-inspect` 1.14.0.
 
 ### Fixed
 
+- These reads dropped fields that Portkey returns, and now include them:
+  - `list_integrations`: tags.
+  - `list_mcp_servers`: workspace ID, name and slug, auth type, gateway URL, organisation ID and owner ID. `get_mcp_server`: workspace ID.
+  - `list_workspace_members`, `get_workspace_member` and the users in `get_workspace`: email, scopes, settings and workspace ID. `update_workspace_member` shows them too when Portkey sends them.
+  - `list_collections` and `get_collection`: default flag and status. The list also has the child collection and prompt counts.
+  - `list_mcp_server_capabilities` and `list_mcp_integration_capabilities`: total and enabled counts by type.
+  - `get_prompt_version`: the raw template flag.
 - A config read masked a property like `password` in vLLM's `structured_outputs.json` and Gemini's `generationConfig.responseFormat.text.schema`, so you couldn't write the config back. It's readable now, and failed writes keep those schemas' ordinary words, as for the other output schemas below.
 - `get_log` withholds a `query` string that is cut-off JSON naming a credential further in, such as `[1, {"api_key": "...`. So is search text that opens the way JSON does and quotes a credential name right before `:` or `,`, such as `["timeout"] "code": 500`.
 - A secret that holds a `;` could show its end in a URL field, as in `?sig=abc;def ghi=tail`. A name after `;` can't hold a space now, so the whole value is masked. A failed write that echoes the whole value removes all of it too.
@@ -47,6 +62,10 @@ release until that reference and the release notes say so.
 - `get_log` masked `api_key_id` and `api_key_ids` in `path`, URL fields and header values, and `list_audit_logs` in header values. They're IDs, so they're readable now.
 - If an `insert_log` custom host header joined two hosts with a comma, a failed call could leave the second password in the error and log line. Both are removed now.
 - Error text showed the user and password after an unusual scheme, such as `my_db://user:password@host`. It also showed the end of a password that holds an `@`, and the part after the `@` in text like `detail: password://a@b`. These are masked now, apart from a password that looks like a host name and a comma after its first `@`.
+
+### Security
+
+- The Docker image and the MCPB desktop extension now ship `hono` 4.13.28, which includes the fixes for GHSA-mw99-gmf7-9h45, GHSA-fp85-3h2p-83r3 and GHSA-c3fr-c59r-vjqg (an npm install resolves its own copy). The bugs are in Hono's `HEAD` handling, `validator()` and JSX renderer, which this server doesn't use.
 
 ## [0.17.2] - 2026-12-25
 
@@ -1538,7 +1557,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0

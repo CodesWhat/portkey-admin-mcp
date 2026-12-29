@@ -1,12 +1,12 @@
 {
-	"id": "6e5a9f93-ae3a-46b4-a87d-2464d373ef7e",
-	"name": "Shared Team Workspace",
+	"id": "00000000-0000-4000-8000-b3ae5b217e6e",
+	"name": "Made-up text b1fd04b2.",
 	"description": null,
 	"created_at": "2025-12-30T15:38:09.000Z",
 	"last_updated_at": "2025-12-30T15:38:09.000Z",
 	"is_default": 1,
 	"defaults": null,
-	"slug": "ws-shared-e2a85b",
+	"slug": "ws-sample-28fb2cc5",
 	"icon": null,
 	"usage_limits": null,
 	"rate_limits": null,
@@ -55,54 +55,54 @@
 		"user_api_key_max_ttl": 0,
 		"user_key_metadata_override": 1
 	},
-	"organisation_id": "02dc3530-8fba-409d-9d39-9d90a345a0bf",
+	"organisation_id": "00000000-0000-4000-8000-9cad0fc261d8",
 	"last_reset_at": null,
-	"created_by": "2a0b8d6f-988f-44a6-a253-5fb2e58d5004",
+	"created_by": "00000000-0000-4000-8000-871dd113196e",
 	"creation_source": "default",
 	"users": [
 		{
-			"first_name": "Anthony",
-			"last_name": "Quigley",
+			"first_name": "sample-1fd4e3a4",
+			"last_name": "sample-12ed3129",
 			"org_role": "admin",
 			"role": "member",
 			"created_at": "2026-02-09T15:04:56.000Z",
 			"last_updated_at": "2026-02-09T15:04:56.000Z",
 			"status": "active",
-			"workspace_id": "6e5a9f93-ae3a-46b4-a87d-2464d373ef7e",
-			"id": "b2182deb-05c8-11f1-84d4-024c88f9cbd3"
+			"workspace_id": "00000000-0000-4000-8000-b3ae5b217e6e",
+			"id": "00000000-0000-4000-8000-bb9cf52b7b9d"
 		},
 		{
-			"first_name": "David",
-			"last_name": "Stahl",
+			"first_name": "sample-1d56591b",
+			"last_name": "sample-7e6a66a2",
 			"org_role": "admin",
 			"role": "member",
 			"created_at": "2026-03-17T18:04:20.000Z",
 			"last_updated_at": "2026-03-17T18:04:20.000Z",
 			"status": "active",
-			"workspace_id": "6e5a9f93-ae3a-46b4-a87d-2464d373ef7e",
-			"id": "b8bde110-222b-11f1-84d4-024c88f9cbd3"
+			"workspace_id": "00000000-0000-4000-8000-b3ae5b217e6e",
+			"id": "00000000-0000-4000-8000-8e344d3d4791"
 		},
 		{
-			"first_name": "Carol",
-			"last_name": "Li",
+			"first_name": "sample-0749c9e2",
+			"last_name": "sample-15dd2595",
 			"org_role": "admin",
 			"role": "member",
 			"created_at": "2026-02-09T14:45:27.000Z",
 			"last_updated_at": "2026-02-09T14:45:27.000Z",
 			"status": "active",
-			"workspace_id": "6e5a9f93-ae3a-46b4-a87d-2464d373ef7e",
-			"id": "f94a2f90-05c5-11f1-84d4-024c88f9cbd3"
+			"workspace_id": "00000000-0000-4000-8000-b3ae5b217e6e",
+			"id": "00000000-0000-4000-8000-660b92e82443"
 		},
 		{
-			"first_name": "Scott",
-			"last_name": "Benson",
+			"first_name": "sample-61a9a08f",
+			"last_name": "sample-21fcb92e",
 			"org_role": "owner",
 			"role": "admin",
 			"created_at": "2025-12-30T15:38:09.000Z",
 			"last_updated_at": "2025-12-30T15:38:09.000Z",
 			"status": "active",
-			"workspace_id": "6e5a9f93-ae3a-46b4-a87d-2464d373ef7e",
-			"id": "8acddd9f-e595-11f0-84d4-024c88f9cbd3"
+			"workspace_id": "00000000-0000-4000-8000-b3ae5b217e6e",
+			"id": "00000000-0000-4000-8000-af0ffdf397e0"
 		}
 	],
 	"object": "workspace"
