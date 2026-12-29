@@ -11,6 +11,10 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** `get_api_key` no longer takes `reveal`. Portkey ignores it since backend 1.32.1, and only shows a raw key to signed-in users.
+
 ### Fixed
 
 - Log and audit reads mask three more forms: JSON search text that was cut off and has a `value` member, the value after a credential name in a flat list like `["api_key", "..."]`, and the user and password in a query value like `?next=//user:password@host`, percent-encoded or not.

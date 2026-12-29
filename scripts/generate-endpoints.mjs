@@ -135,6 +135,7 @@ const DOMAINS = [
 		routes: [
 			"GET/POST `/virtual-keys`; GET/PUT/DELETE `/virtual-keys/{slug}`",
 			"GET `/api-keys`; POST `/api-keys/{type}/{subType}`; GET/PUT/DELETE `/api-keys/{id}`; POST `/api-keys/{id}/rotate`",
+			"POST `/api-keys/{id}/reveal` has no tool because Portkey refuses it for API-key requests.",
 		],
 	},
 	{

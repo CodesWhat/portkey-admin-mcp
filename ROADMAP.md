@@ -589,8 +589,6 @@ an appropriately scoped tenant can supply live contract evidence.
 Revisit these items when a stable public contract or the required live evidence
 becomes available:
 
-- API-key reveal behavior in [Portkey OpenAPI #176](https://github.com/Portkey-AI/openapi/pull/176).
-
 - Prompt and partial share/fork/unshare, shared-type filters, and share metadata.
 - Agent Gateway management.
 - SDK-only MCP integration sync, credential, client-info, access-check, and richer
