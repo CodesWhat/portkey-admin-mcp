@@ -46,7 +46,24 @@ describe("supply-chain configuration", () => {
 			}>;
 		};
 
-		assert.deepEqual(renovate.baseBranchPatterns, [`dev/${major}.${minor}`]);
+		// One line at a time: the published minor's, or the next once it's cut. The
+		// contributor and release docs have to name the same one.
+		const [line = "", ...others] = renovate.baseBranchPatterns ?? [];
+		assert.deepEqual(others, []);
+		assert.ok(
+			[Number(minor), Number(minor) + 1].some(
+				(next) => line === `dev/${major}.${next}`,
+			),
+			`unexpected Renovate base branch: ${line}`,
+		);
+		for (const doc of ["../CONTRIBUTING.md", "../docs/RELEASE.md"]) {
+			const text = readFileSync(new URL(doc, import.meta.url), "utf8");
+			assert.deepEqual(
+				[...new Set(text.match(/\bdev\/\d+\.\d+/g))],
+				[line],
+				`${doc} names another development line`,
+			);
+		}
 		assert.equal(renovate.minimumReleaseAge, "7 days");
 		assert.equal(renovate.lockFileMaintenance?.automerge, false);
 		assert.ok(
