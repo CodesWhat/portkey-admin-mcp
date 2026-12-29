@@ -15,7 +15,7 @@ export const REDACTED = "[REDACTED]";
  * can't overflow the stack, and nothing past the cap comes back unscrubbed.
  * Real logs and configs nest a few levels.
  */
-const MAX_REDACTION_DEPTH = 64;
+export const MAX_REDACTION_DEPTH = 64;
 
 const SENSITIVE_KEY =
 	/(?:secret|password|passwd|passphrase|credential|privatekey|apikey|accesskey|authorization|bearer|cookie|serviceaccountjson)/;
@@ -182,14 +182,17 @@ function redactedDiffOptions(): DiffJsonOptions {
  * `diffRedacted` for a tool result: stops at DIFF_MAX_CHANGES changes or
  * DIFF_MAX_BYTES of estimated size, so a long key path repeated across many
  * changes can't grow the result without bound. Returns the `changes` that fit
- * and, only when the walk stopped early, a `changes_truncated` note.
+ * and, only when the walk stopped early, a `changes_truncated` note. A tool
+ * whose reads mask by more than key names passes those reads as `shown`.
  */
 export function diffRedactedForResult(
 	before: unknown,
 	after: unknown,
+	shown?: DiffJsonOptions["shown"],
 ): { changes: JsonChange[]; changes_truncated?: string } {
 	const { changes, truncated } = diffJsonBounded(before, after, {
 		...redactedDiffOptions(),
+		shown,
 		maxChanges: DIFF_MAX_CHANGES,
 		maxBytes: DIFF_MAX_BYTES,
 	});
@@ -275,6 +278,8 @@ function collectRedactedMarkers(
 					`${path}[${index}]`,
 					found,
 					depth + 1,
+					// A list's items keep its name, as the reads mask them.
+					key,
 				);
 			}
 			return;
@@ -511,9 +516,9 @@ function maskUrlUserinfo(
 
 // `name=value` after `?`, `&`, `#` or `;`. A value runs to the next `&` or `#`,
 // and stops at a `;` only when `name=` follows, so a `;` inside a secret leaves
-// no tail showing. Each look ahead ends at the next delimiter, so the scan is
-// linear. In free text a space or quote also ends the URL; a URL field is one
-// URL from end to end.
+// no tail showing. That name holds no white space, in a URL field too. Each look
+// ahead ends at the next delimiter, so the scan is linear. In free text a space
+// or quote also ends the URL; a URL field is one URL from end to end.
 //
 // The name and the value are matched apart. The scan steps over the value of a
 // credential and goes on inside any other, where an unencoded URL nested there
@@ -538,9 +543,21 @@ const EMBEDDED_QUERY_PARAM: UrlPatterns = {
 };
 const URL_FIELD_QUERY_PARAM: UrlPatterns = {
 	name: /[?&#;]([^?&#;=]*)=/g,
-	value: /[^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*/y,
+	value: /[^&#;]*(?:;(?![^?&#;=\s]+=)[^&#;]*)*/y,
 	encoded: {
 		name: /(?:[?&#;]|%(?:3F|26|23|3B))((?:(?!%(?:3F|26|23|3B|3D))[^?&#;=])*)%3D/gi,
+		value: /(?:(?!%(?:26|23))[^&#;]|;(?![^?&#;=\s]+=))*/y,
+	},
+};
+// A sent URL field is split at any `;name=`, white space in the name or not, as
+// 0.17.2 split it: an upstream that parses it there echoes one piece. Reads
+// don't, or the end of a secret would show. `wholeUrlSecrets` adds what they
+// mask.
+const SENT_FIELD_QUERY_PARAM: UrlPatterns = {
+	name: URL_FIELD_QUERY_PARAM.name,
+	value: /[^&#;]*(?:;(?![^?&#;=]+=)[^&#;]*)*/y,
+	encoded: {
+		name: URL_FIELD_QUERY_PARAM.encoded.name,
 		value: /(?:(?!%(?:26|23))[^&#;]|;(?![^?&#;=]+=))*/y,
 	},
 };
@@ -697,10 +714,13 @@ function maskQueryCredentials(
  * The userinfo and query credentials of any URL in a string that isn't a URL
  * field, such as a header value.
  */
-function maskEmbeddedUrls(value: string): string {
+function maskEmbeddedUrls(
+	value: string,
+	isSecretName = isCredentialQueryName,
+): string {
 	const masked = maskUrlUserinfo(value);
 	return URL_MENTION.test(value)
-		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM)
+		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM, isSecretName)
 		: masked;
 }
 
@@ -710,12 +730,13 @@ const QUERY_OR_FRAGMENT = /[?#]|%3F|%23/i;
 /**
  * `maskEmbeddedUrls` for a log's header value, which can also hold a URL with no
  * scheme (`/v1?api_key=k`, `a.com/x?sig=s`). A `;` alone doesn't start a query:
- * Accept and Content-Type are full of them.
+ * Accept and Content-Type are full of them. An ID in a query stays readable, as
+ * in the rest of the log.
  */
 function maskHeaderString(value: string): string {
-	const masked = maskEmbeddedUrls(value);
+	const masked = maskEmbeddedUrls(value, isAuditQueryName);
 	return QUERY_OR_FRAGMENT.test(value) && !URL_MENTION.test(value)
-		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM)
+		? maskQueryCredentials(masked, EMBEDDED_QUERY_PARAM, isAuditQueryName)
 		: masked;
 }
 
@@ -738,7 +759,7 @@ export function urlSecrets(value: string, key: string): string[] {
 	}
 	const isUrlField = holdsWholeUrl(normalized);
 	if (isUrlField || value.includes("://")) {
-		const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
+		const param = isUrlField ? SENT_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
 		for (const [, secret] of credentialQueryValues(value, param)) {
 			found.push(secret);
 		}
@@ -753,7 +774,7 @@ export function urlSecrets(value: string, key: string): string[] {
 export function encodedUrlSecrets(value: string, key: string): string[] {
 	const isUrlField = holdsWholeUrl(normalizeKey(key));
 	if (!isUrlField && !URL_MENTION.test(value)) return [];
-	const param = isUrlField ? URL_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
+	const param = isUrlField ? SENT_FIELD_QUERY_PARAM : EMBEDDED_QUERY_PARAM;
 	const found = credentialQueryValues(value, param.encoded).map(
 		([, secret]) => secret,
 	);
@@ -761,6 +782,21 @@ export function encodedUrlSecrets(value: string, key: string): string[] {
 		found.push(...userinfo.split(/%3A|:/i));
 	}
 	return found;
+}
+
+/**
+ * The query values of a sent URL field as a read masks them, plain and encoded,
+ * where that is more than `urlSecrets` and `encodedUrlSecrets` split off.
+ */
+export function wholeUrlSecrets(value: string, key: string): string[] {
+	if (!value.includes(";") || !holdsWholeUrl(normalizeKey(key))) return [];
+	const read = ({ encoded, ...plain }: UrlPatterns) =>
+		[
+			...credentialQueryValues(value, plain),
+			...credentialQueryValues(value, encoded),
+		].map(([, secret]) => secret);
+	const split = new Set(read(SENT_FIELD_QUERY_PARAM));
+	return read(URL_FIELD_QUERY_PARAM).filter((secret) => !split.has(secret));
 }
 
 /**
@@ -785,9 +821,33 @@ function maskCustomHostUserinfo(value: string): string {
 }
 
 /** A custom host with its userinfo and credential query values masked. */
-function redactCustomHost(value: string): string {
+function redactCustomHost(
+	value: string,
+	isSecretName = isCredentialQueryName,
+): string {
 	const masked = maskCustomHostUserinfo(value);
-	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM);
+	return maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM, isSecretName);
+}
+
+/** Masks userinfo after each comma too, where hosts are joined in one string. */
+function maskJoinedUserinfo(value: string): string {
+	return value
+		.split(/(,\s+)/)
+		.map(maskCustomHostUserinfo)
+		.join("");
+}
+
+// A list under a host name can hold property names, as `dependentRequired` does,
+// and one such as JSON-LD's `@type` has nothing before its `@` to hide.
+const BARE_AT_NAME = /^@[\w-]*$/;
+
+/**
+ * A host string in a log or audit read: every joined host loses its userinfo,
+ * and an ID in a query stays readable. A bare `@type` has no userinfo to lose.
+ */
+function redactReadHost(value: string): string {
+	if (BARE_AT_NAME.test(value)) return value;
+	return maskJoinedUserinfo(redactCustomHost(value, isAuditQueryName));
 }
 
 /**
@@ -797,6 +857,18 @@ function redactCustomHost(value: string): string {
  */
 function isCustomHostNormalized(normalized: string): boolean {
 	return normalized === "customhost" || normalized === "host";
+}
+
+/**
+ * `isCustomHostNormalized` for the log and audit reads, which also take a list
+ * of hosts under a plural name. Config reads and the write guard don't.
+ */
+function isReadHostKey(normalized: string): boolean {
+	return (
+		isCustomHostNormalized(normalized) ||
+		normalized === "hosts" ||
+		normalized === "customhosts"
+	);
 }
 
 /**
@@ -1035,10 +1107,7 @@ function redactPortkeyConfigValue(value: unknown, depth: number): unknown {
  * rule is applied again to each part.
  */
 function maskCustomHostHeader(value: string): string {
-	return redactCustomHost(maskHeaderString(value))
-		.split(/(,\s+)/)
-		.map(maskCustomHostUserinfo)
-		.join("");
+	return redactReadHost(maskHeaderString(value));
 }
 
 /**
@@ -1173,15 +1242,92 @@ const LOG_HEADER_MAP_KEYS = new Set([
 // Keys that hold a URL or a path, or a list of them, in a log or audit record.
 const URL_OR_PATH_KEY = /(?:url|uri|endpoint|path|href)s?$/;
 
-/** The value under a `URL_OR_PATH_KEY`: a string, or lists of them. */
-function redactLogUrls(value: unknown, depth: number): unknown {
+// Keys that hold query parameters in a gateway log.
+const LOG_QUERY_KEYS: ReadonlySet<string> = new Set(["queryparams", "query"]);
+
+/**
+ * The value under a host key or a `URL_OR_PATH_KEY`: a string, or lists of
+ * them, each masked by `mask`.
+ */
+function redactLogUrls(
+	value: unknown,
+	depth: number,
+	mask: (url: string) => string = redactAuditUri,
+): unknown {
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
-		return value.map((item) => redactLogUrls(item, depth + 1));
+		return value.map((item) => redactLogUrls(item, depth + 1, mask));
 	}
-	return typeof value === "string"
-		? redactUrlUserinfo(value)
-		: redactLogNode(value, depth);
+	return typeof value === "string" ? mask(value) : redactLogNode(value, depth);
+}
+
+// How cut-off JSON data opens: a quoted name and `:`, a quoted item and `,`, or
+// a list or object inside a list. Search text such as `[[Runbook]] how` or
+// `["timeout"] errors`, a `{name}` template and a GraphQL query don't.
+const JSON_DATA_START =
+	/^[\s\u200B-\u200D\u2060\uFEFF]*(?:\{\s*"[^"]*(?:"\s*:|"?\s*$)|\[\s*"[^"]*(?:"\s*,|"?\s*$)|\[\s*[{[]\s*(?:"|$))/;
+// One run with no space that reads as `name=value`, with or without its `?`.
+const BARE_PARAMETERS = /^[^\s=]+=\S*$/;
+// What cut-off JSON can start with: an object at its first name, a list at a
+// string, object or list, or a list at a number, `true`, `false` or `null` and
+// its `,`. `[warn]`, `[1]` and `{name}` can't go on to be JSON.
+const CUT_JSON_START =
+	/^[\s\u200B-\u200D\u2060\uFEFF]*(?:\{\s*"|\[\s*(?:["{[]|(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)\s*,))/;
+// A quoted name, escapes and all, then `:` or `,`. It is tried from every quote,
+// and the length bound keeps that linear.
+const QUOTED_NAME = /(?="((?:[^"\\]|\\.){1,128})"\s*[:,])/g;
+
+/** True when text that can be cut-off JSON goes on to name a credential. */
+function namesCredential(text: string): boolean {
+	if (!CUT_JSON_START.test(text)) return false;
+	for (const [, written = ""] of text.matchAll(QUOTED_NAME)) {
+		let name = written;
+		try {
+			if (written.includes("\\")) name = JSON.parse(`"${written}"`) as string;
+		} catch {
+			// Not a JSON escape, so the name is read as written.
+		}
+		if (isAuditQueryName(name)) return true;
+	}
+	return false;
+}
+
+/** True when a string parses as a JSON object or list. */
+function holdsJsonData(text: string): boolean {
+	try {
+		const parsed: unknown = JSON.parse(text);
+		return parsed !== null && typeof parsed === "object";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The query parameters of a gateway log. An object or list, or a JSON string of
+ * one, gets the log rules first, so a header map in it stays masked, then the
+ * query rules. With `searchable`, any other string is often search text or a
+ * filter: only one run of `name=value` is read as parameters, JSON data that
+ * doesn't parse is withheld, as is unparsed text that starts as JSON can and
+ * names a credential (`namesCredential`), and the rest loses just its URL
+ * credentials.
+ * Without it, any other string is a query string.
+ */
+function redactLogQuery(
+	value: string | object,
+	searchable: boolean,
+	depth: number,
+): unknown {
+	if (typeof value === "string" && searchable && !holdsJsonData(value)) {
+		if (JSON_DATA_START.test(value) || namesCredential(value)) {
+			return REDACTED;
+		}
+		return BARE_PARAMETERS.test(value)
+			? redactQueryString(value)
+			: maskEmbeddedUrls(value);
+	}
+	return redactQueryParamsAt(value, depth, (params) =>
+		redactLogNode(params, depth),
+	);
 }
 
 /** Keys that hold a header map in a gateway log. */
@@ -1202,7 +1348,9 @@ function isLogHeaderMapKey(key: string): boolean {
  * URL-named key (`url`, `request_url`, `endpoint`, `path`, `href`, `urls`) loses
  * the `user:pass@` of any URL in it and the value of each credential query
  * parameter. A header value does too, with or without a scheme. So does a
- * `host` or `custom_host`, which also loses userinfo written with no scheme.
+ * `host`, `custom_host`, `hosts` or `custom_hosts`, which also loses userinfo
+ * written with no scheme, as does a path that opens with `//`. An object, list
+ * or string under `query_params` or `query` is read as `redactLogQuery` says.
  */
 export function redactLogHeaders(log: unknown): unknown {
 	return redactLogNode(log, 0);
@@ -1227,8 +1375,15 @@ function redactLogNode(node: unknown, depth: number): unknown {
 				}
 			}
 			const normalized = normalizeKey(key);
-			if (typeof value === "string" && isCustomHostNormalized(normalized)) {
-				return [key, redactCustomHost(value)];
+			if (
+				LOG_QUERY_KEYS.has(normalized) &&
+				(typeof value === "string" || (value && typeof value === "object"))
+			) {
+				const searchable = normalized === "query";
+				return [key, redactLogQuery(value, searchable, depth + 1)];
+			}
+			if (isReadHostKey(normalized)) {
+				return [key, redactLogUrls(value, depth + 1, redactReadHost)];
 			}
 			if (URL_OR_PATH_KEY.test(normalized)) {
 				return [key, redactLogUrls(value, depth + 1)];
@@ -1322,8 +1477,8 @@ function redactQueryMember(
 ): unknown {
 	if (isAuditQueryName(name)) return isUnset(value) ? value : REDACTED;
 	if (typeof value === "string") {
-		return isCustomHostNormalized(normalizeKey(name))
-			? redactCustomHost(value)
+		return isReadHostKey(normalizeKey(name))
+			? redactReadHost(value)
 			: redactAuditUri(value);
 	}
 	if (!value || typeof value !== "object") return value;
@@ -1340,55 +1495,144 @@ function redactQueryMember(
 }
 
 /**
+ * One item of a list of query parameters: a `[name, value]` pair, a longer list
+ * that opens with a credential name, or a `{ name, value }` or `{ key, value }`
+ * object, its members spelled in any case. The name stays readable, and each
+ * value is read as a member of that name. A string that is one run of
+ * `name=value` is read as parameters. Anything else is read as a parsed value
+ * with no name.
+ */
+function redactQueryListEntry(entry: unknown, depth: number): unknown {
+	if (depth < MAX_REDACTION_DEPTH) {
+		if (Array.isArray(entry)) {
+			const [name, ...values] = entry as unknown[];
+			if (
+				typeof name === "string" &&
+				(values.length === 1 || (values.length > 1 && isAuditQueryName(name)))
+			) {
+				return [
+					redactAuditUri(name),
+					...values.map((value) => redactQueryMember(name, value, depth + 1)),
+				];
+			}
+		} else if (isPlainObject(entry)) {
+			const keys = Object.keys(entry);
+			// `name` before `key`.
+			const nameKeys = ["name", "key"].flatMap((wanted) =>
+				keys.filter(
+					(key) =>
+						key.toLowerCase() === wanted && typeof entry[key] === "string",
+				),
+			);
+			const [nameKey] = nameKeys;
+			if (
+				nameKey !== undefined &&
+				keys.some((key) => key.toLowerCase() === "value")
+			) {
+				// With both, a credential name under either one decides.
+				const names = nameKeys.map((key) => entry[key] as string);
+				const name = names.find(isAuditQueryName) ?? (entry[nameKey] as string);
+				return Object.fromEntries(
+					Object.entries(entry).map(([key, inner]) => [
+						key,
+						key === nameKey
+							? redactAuditUri(inner)
+							: redactQueryMember(
+									key.toLowerCase() === "value" ? name : key,
+									inner,
+									depth + 1,
+								),
+					]),
+				);
+			}
+		}
+	}
+	if (typeof entry === "string" && BARE_PARAMETERS.test(entry)) {
+		// The URL rules first: they know a path that opens with `//`.
+		return redactQueryString(redactAuditUri(entry));
+	}
+	return redactQueryMember("", entry, depth);
+}
+
+/** Parsed query parameters: an object of them, or a list. */
+function redactQueryParams(params: unknown, depth: number): unknown {
+	if (!Array.isArray(params)) return redactQueryMember("", params, depth);
+	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
+	return params.map((entry) => redactQueryListEntry(entry, depth + 1));
+}
+
+/**
  * Masks credentials in an audit record's `query_params`: a query string, with or
- * without its `?`, a JSON string of an object, or the object itself. A value
- * with nothing to mask comes back exactly as it was. A string that opens like
- * JSON but doesn't parse can't be searched, so it comes back as `[REDACTED]`.
+ * without its `?`, a JSON string of an object or list, or the object or list
+ * itself. A value with nothing to mask comes back exactly as it was. A string
+ * that opens like JSON but doesn't parse can't be searched, so it comes back as
+ * `[REDACTED]`.
  */
 export function redactAuditQueryParams(raw: unknown): unknown {
-	if (typeof raw !== "string") return redactQueryMember("", raw, 0);
-	if (!INLINE_CONFIG_START.test(raw)) {
-		// The `?` lets the first name of a bare query be read like the rest.
-		const query = raw.startsWith("?") ? raw : `?${raw}`;
-		const masked = redactAuditUri(query);
-		return masked === query ? raw : masked.slice(query.length - raw.length);
-	}
+	return redactQueryParamsAt(raw, 0);
+}
+
+/** A query string, with or without its `?`, its credentials masked. */
+function redactQueryString(raw: string): string {
+	// The `?` lets the first name of a bare query be read like the rest.
+	const query = raw.startsWith("?") ? raw : `?${raw}`;
+	const masked = redactAuditUri(query);
+	return masked === query ? raw : masked.slice(query.length - raw.length);
+}
+
+/**
+ * `redactAuditQueryParams` for parameters `depth` levels down a larger walk.
+ * `first` runs on parsed parameters ahead of the query rules.
+ */
+function redactQueryParamsAt(
+	raw: unknown,
+	depth: number,
+	first: (params: unknown) => unknown = (params) => params,
+): unknown {
+	if (typeof raw !== "string") return redactQueryParams(first(raw), depth);
+	if (!INLINE_CONFIG_START.test(raw)) return redactQueryString(raw);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
 		return REDACTED;
 	}
-	const redacted = safeStringify(redactQueryMember("", parsed, 0));
+	const redacted = safeStringify(redactQueryParams(first(parsed), depth));
 	if (redacted === undefined) return REDACTED;
 	return redacted === safeStringify(parsed) && !hasDuplicateJsonMembers(raw)
 		? raw
 		: redacted;
 }
 
+/** How an audit body's strings under `key` are masked, if they need to be. */
+function auditBodyMask(key: string): ((value: string) => string) | undefined {
+	const normalized = normalizeKey(key);
+	if (isReadHostKey(normalized)) return redactReadHost;
+	return URL_OR_PATH_KEY.test(normalized) ? redactAuditUri : undefined;
+}
+
 /**
- * Masks the paths and hrefs of an audit body. `redactCredentials` reads a URL
- * under a url-named key but not a path, and config reads share it, so this is
- * for audit bodies alone. `underUrl` is true under a `URL_OR_PATH_KEY`.
+ * Masks the paths, hrefs and host lists of an audit body. `redactCredentials`
+ * reads a URL under a url-named key or a single host, but not a path or a list
+ * under `hosts`, and config reads share it, so this is for audit bodies alone.
+ * `mask` is `auditBodyMask` of the key the value sits under.
  */
 function maskAuditPaths(
 	value: unknown,
-	underUrl: boolean,
+	mask: ((value: string) => string) | undefined,
 	depth: number,
 ): unknown {
-	if (typeof value === "string") {
-		return underUrl ? redactAuditUri(value) : value;
-	}
+	if (typeof value === "string") return mask ? mask(value) : value;
 	if (!value || typeof value !== "object" || depth >= MAX_REDACTION_DEPTH) {
 		return value;
 	}
 	if (Array.isArray(value)) {
-		return value.map((item) => maskAuditPaths(item, underUrl, depth + 1));
+		return value.map((item) => maskAuditPaths(item, mask, depth + 1));
 	}
 	return Object.fromEntries(
 		Object.entries(value).map(([key, inner]) => [
 			key,
-			maskAuditPaths(inner, URL_OR_PATH_KEY.test(normalizeKey(key)), depth + 1),
+			maskAuditPaths(inner, auditBodyMask(key), depth + 1),
 		]),
 	);
 }
@@ -1411,7 +1655,7 @@ export function redactAuditRequestBody(
 	const providerWrite = isProviderKeyWrite(uri, resourceType);
 	const scrub = (value: unknown): unknown => {
 		const members = providerWrite ? maskBareKeyMembers(value) : value;
-		return maskAuditPaths(redactCredentials(members), false, 0);
+		return maskAuditPaths(redactCredentials(members), undefined, 0);
 	};
 	if (typeof raw !== "string") return scrub(raw);
 	if (raw === "") return raw;
@@ -1477,14 +1721,49 @@ const SCHEMA_VALUE_KEYWORDS: ReadonlySet<string> = new Set([
 	"examples",
 ]);
 
-/** `secret` is true under a parameter whose name says it holds a credential. */
-function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
+/** True for a list of plain values, which `enum` and a list of names are. */
+function isScalarList(value: unknown): boolean {
+	return (
+		Array.isArray(value) &&
+		value.every((item) => item === null || typeof item !== "object")
+	);
+}
+
+// What a strict walk shows under a credential name, besides the name maps and
+// the value keywords. Any other member there isn't schema, so it is a value.
+const SCHEMA_KEYWORDS: ReadonlySet<string> = new Set(
+	`$anchor $comment $dynamicAnchor $dynamicRef $id $recursiveAnchor $recursiveRef
+	$ref $schema $vocabulary additionalItems additionalProperties allOf anyOf
+	contains contentEncoding contentMediaType contentSchema deprecated description
+	discriminator else enum exclusiveMaximum exclusiveMinimum format id if items
+	mapping maxContains maxItems maxLength maxProperties maximum minContains
+	minItems minLength minProperties minimum multipleOf not nullable oneOf pattern
+	prefixItems propertyName propertyNames propertyOrdering readOnly required then
+	title type unevaluatedItems unevaluatedProperties uniqueItems writeOnly`.split(
+		/\s+/,
+	),
+);
+
+/**
+ * `secret` is true under a parameter whose name says it holds a credential.
+ * `strict` shows only schema members there. `name` is the member a value sits
+ * under, which the strings of a list keep.
+ */
+function redactSchema(
+	value: unknown,
+	secret: boolean,
+	depth: number,
+	strict: boolean,
+	name = "",
+): unknown {
 	if (!value || typeof value !== "object") {
-		return redactCredentialsAt(value, depth);
+		return redactCredentialsAt(value, depth, name);
 	}
 	if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
 	if (Array.isArray(value)) {
-		return value.map((item) => redactSchema(item, secret, depth + 1));
+		return value.map((item) =>
+			redactSchema(item, secret, depth + 1, strict, itemName(item, name)),
+		);
 	}
 	return Object.fromEntries(
 		Object.entries(value).map(([key, inner]) => {
@@ -1494,14 +1773,21 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 				isPlainObject(inner.mapping) &&
 				depth + 2 < MAX_REDACTION_DEPTH
 			) {
-				return [key, redactDiscriminator(inner, secret, depth + 1)];
+				return [key, redactDiscriminator(inner, secret, depth + 1, strict)];
 			}
 			if (SCHEMA_NAME_MAPS.has(key) && isPlainObject(inner)) {
-				return [key, redactSchemaNames(inner, secret, depth + 1)];
+				return [key, redactSchemaNames(key, inner, secret, depth + 1, strict)];
 			}
+			const unmasked = isUnset(inner) || typeof inner === "boolean";
 			if (SCHEMA_VALUE_KEYWORDS.has(key) && key !== "enum" && secret) {
-				const unmasked = isUnset(inner) || typeof inner === "boolean";
 				return [key, unmasked ? inner : maskAllLeaves(inner, depth + 1)];
+			}
+			if (
+				strict &&
+				secret &&
+				(!SCHEMA_KEYWORDS.has(key) || (key === "enum" && !isScalarList(inner)))
+			) {
+				return [key, unmasked ? inner : REDACTED];
 			}
 			if (
 				SCHEMA_VALUE_KEYWORDS.has(key) ||
@@ -1516,7 +1802,7 @@ function redactSchema(value: unknown, secret: boolean, depth: number): unknown {
 				);
 				return [key, (masked as Record<string, unknown>)[key]];
 			}
-			return [key, redactSchema(inner, secret, depth + 1)];
+			return [key, redactSchema(inner, secret, depth + 1, strict, key)];
 		}),
 	);
 }
@@ -1549,8 +1835,9 @@ function redactDiscriminator(
 	discriminator: Record<string, unknown>,
 	secret: boolean,
 	depth: number,
+	strict: boolean,
 ): unknown {
-	const shown = redactSchema(discriminator, secret, depth) as Record<
+	const shown = redactSchema(discriminator, secret, depth, strict) as Record<
 		string,
 		unknown
 	>;
@@ -1566,27 +1853,46 @@ function redactDiscriminator(
 	return { ...shown, mapping };
 }
 
+/** `keyword` is the name map's own, such as `properties`. */
 function redactSchemaNames(
+	keyword: string,
 	names: Record<string, unknown>,
 	secret: boolean,
 	depth: number,
+	strict: boolean,
 ): Record<string, unknown> {
+	// The two maps whose lists are property names. A strict walk takes any other
+	// list under a credential name as a value.
+	const isNameList = (list: unknown) =>
+		strict
+			? (keyword === "dependentRequired" || keyword === "dependencies") &&
+				isScalarList(list)
+			: Array.isArray(list);
 	return Object.fromEntries(
 		Object.entries(names).map(([name, schema]) => {
 			const named =
 				secret || isRedactedKey(name) || normalizeKey(name) === "auth";
 			if (isPlainObject(schema)) {
-				return [name, redactSchema(schema, named, depth + 1)];
+				return [name, redactSchema(schema, named, depth + 1, strict)];
 			}
 			// A list of parameter names, or a boolean schema. Anything else under a
 			// credential name isn't a schema, so it is a value.
 			const harmless =
 				!named ||
-				Array.isArray(schema) ||
+				isNameList(schema) ||
 				typeof schema === "boolean" ||
 				isUnset(schema);
 			if (!harmless) return [name, REDACTED];
-			return [name, maskAuthMembers(redactCredentialsAt(schema, depth), depth)];
+			// The name is kept, for the rules a URL field's name adds.
+			const shown = named
+				? redactCredentialsAt(schema, depth, name)
+				: (
+						redactCredentialsAt({ [name]: schema }, depth) as Record<
+							string,
+							unknown
+						>
+					)[name];
+			return [name, maskAuthMembers(shown, depth)];
 		}),
 	);
 }
@@ -1642,7 +1948,7 @@ export function redactToolDefinition(definition: unknown): unknown {
 		"outputSchema",
 	]) {
 		if (Object.hasOwn(definition, key)) {
-			masked[key] = redactSchema(definition[key], false, 1);
+			masked[key] = redactSchema(definition[key], false, 1, false);
 		}
 	}
 	if (isPlainObject(definition.function)) {
@@ -1651,11 +1957,80 @@ export function redactToolDefinition(definition: unknown): unknown {
 	return masked;
 }
 
+/** How deep a guardrail check's schema sits: `checks[0].parameters.schema`. */
+const CHECK_SCHEMA_DEPTH = 3;
+
 /**
- * What a read would mask in the definitions, for a write's error and log scrubbing.
+ * A JSON schema that stands on its own, such as a guardrail check's or a model's
+ * output schema. It reads like a tool's parameters, except that under a
+ * credential name only schema members show. `depth` is how far down the payload
+ * it sits, so the depth cap falls where the rest of the payload's does.
+ */
+export function redactParameterSchema(
+	schema: unknown,
+	depth = CHECK_SCHEMA_DEPTH,
+): unknown {
+	return redactSchema(schema, false, depth, true);
+}
+
+// A URL credential is userinfo before an `@`, or a query value after an `=`,
+// either of them percent-encoded in a nested URL.
+const MAY_HOLD_URL_CREDENTIAL = /[=@]|%3D|%40/i;
+
+/**
+ * What `redact` would mask in the values, for a write's error and log scrubbing.
  * Given them whole, it would also count the `type` and `description` of a
  * parameter named `password` as secret, and cut those words out of errors.
  */
+export function maskedSecrets(
+	values: unknown[],
+	redact: (value: unknown) => unknown,
+): unknown {
+	const secret: unknown[] = [];
+	const url: unknown[] = [];
+	// Only its member name marks a host or a URL written with no scheme, so that
+	// name is kept. Any other value takes the rules of the list it goes into.
+	const named = (name: string, sent: unknown) =>
+		holdsWholeUrl(normalizeKey(name)) ? { [name]: sent } : sent;
+	// A value masked whole can hold a URL that neither its name nor a scheme
+	// marks, so each string in it that can hold a URL credential is also read as
+	// one. The rest are left out, so they don't use up the scrub budget. The walk
+	// has a stack of its own, because the value can nest very deep.
+	const readAsUrls = (masked: unknown) => {
+		const stack = [masked];
+		while (stack.length > 0) {
+			const item = stack.pop();
+			if (typeof item === "string") {
+				if (MAY_HOLD_URL_CREDENTIAL.test(item)) url.push(item);
+			} else if (item && typeof item === "object") {
+				for (const inner of Object.values(item)) stack.push(inner);
+			}
+		}
+	};
+	const collect = (sent: unknown, shown: unknown, name: string) => {
+		if (sent === shown) return;
+		if (shown === REDACTED) {
+			secret.push(named(name, sent));
+			readAsUrls(sent);
+		}
+		// A changed string that isn't the marker had a URL credential in it.
+		else if (typeof sent === "string") url.push(named(name, sent));
+		else if (sent && typeof sent === "object") {
+			for (const [key, value] of Object.entries(sent)) {
+				// A list's items keep its name, as the scrubber reads them.
+				collect(
+					value,
+					(shown as Record<string, unknown>)[key],
+					Array.isArray(sent) ? name : key,
+				);
+			}
+		}
+	};
+	for (const value of values) collect(value, redact(value), "");
+	return { secret, url };
+}
+
+/** `maskedSecrets` for a prompt's tool and function definitions. */
 export function definitionSecrets({
 	tools,
 	functions,
@@ -1663,32 +2038,37 @@ export function definitionSecrets({
 	tools?: unknown[];
 	functions?: unknown[];
 }): unknown {
-	const secret: unknown[] = [];
-	const url: string[] = [];
-	const collect = (sent: unknown, shown: unknown) => {
-		if (sent === shown) return;
-		if (shown === REDACTED) secret.push(sent);
-		// A changed string that isn't the marker had a URL credential in it.
-		else if (typeof sent === "string") url.push(sent);
-		else if (sent && typeof sent === "object") {
-			for (const [key, value] of Object.entries(sent)) {
-				collect(value, (shown as Record<string, unknown>)[key]);
-			}
-		}
-	};
-	for (const definition of [...(tools ?? []), ...(functions ?? [])]) {
-		collect(definition, redactToolDefinition(definition));
-	}
-	return { secret, url };
+	return maskedSecrets(
+		[...(tools ?? []), ...(functions ?? [])],
+		redactToolDefinition,
+	);
 }
 
-function redactCredentialsAt(value: unknown, depth: number): unknown {
+/** The name a list's item keeps from its list. */
+function itemName(item: unknown, name: string): string {
+	return typeof item === "string" && BARE_AT_NAME.test(item) ? "" : name;
+}
+
+/**
+ * `name` is the member a value sits under. A list's items keep it, so each
+ * string in a list of hosts or URLs is read as one.
+ */
+function redactCredentialsAt(
+	value: unknown,
+	depth: number,
+	name = "",
+): unknown {
 	if (typeof value === "string") {
+		const normalized = normalizeKey(name);
+		if (isCustomHostNormalized(normalized)) return redactCustomHost(value);
+		if (isUrlFieldNormalized(normalized)) return redactUrlUserinfo(value);
 		return URL_MENTION.test(value) ? maskEmbeddedUrls(value) : value;
 	}
 	if (Array.isArray(value)) {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
-		return value.map((item) => redactCredentialsAt(item, depth + 1));
+		return value.map((item) =>
+			redactCredentialsAt(item, depth + 1, itemName(item, name)),
+		);
 	}
 	if (value && typeof value === "object") {
 		if (depth >= MAX_REDACTION_DEPTH) return REDACTED;
@@ -1703,14 +2083,7 @@ function redactCredentialsAt(value: unknown, depth: number): unknown {
 					// of the record be refused.
 					return [key, isUnset(inner) ? inner : REDACTED];
 				}
-				if (isCustomHostNormalized(normalized) && typeof inner === "string") {
-					return [key, redactCustomHost(inner)];
-				}
-				if (isUrlFieldNormalized(normalized) && typeof inner === "string") {
-					const masked = maskUrlUserinfo(inner);
-					return [key, maskQueryCredentials(masked, URL_FIELD_QUERY_PARAM)];
-				}
-				return [key, redactCredentialsAt(inner, depth + 1)];
+				return [key, redactCredentialsAt(inner, depth + 1, key)];
 			}),
 		);
 	}

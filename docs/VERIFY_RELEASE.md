@@ -61,6 +61,25 @@ not the `.cdx.json`. The signed SBOM is carried inside that attestation, so the
 asset fails there. Releases published before the attestations were added have
 neither asset.
 
+The release also carries the signed build provenance bundle for the tarball and
+the extension, named after the file it covers:
+`portkey-admin-mcp-<version>.tgz.intoto.jsonl` and
+`portkey-admin-mcp-<version>.mcpb.intoto.jsonl`. The download command above
+already fetches them. Pass one with `--bundle` to verify against the file
+instead of looking the attestation up through GitHub's attestation API. With
+`--bundle`, `gh` checks the repository by the name recorded in the signing
+certificate:
+
+```bash
+gh attestation verify portkey-admin-mcp-<version>.tgz --repo CodesWhat/portkey-admin-mcp \
+  --bundle portkey-admin-mcp-<version>.tgz.intoto.jsonl
+gh attestation verify portkey-admin-mcp-<version>.mcpb --repo CodesWhat/portkey-admin-mcp \
+  --bundle portkey-admin-mcp-<version>.mcpb.intoto.jsonl
+```
+
+Releases up to 0.17.2 don't have the `.intoto.jsonl` files. The SBOM
+attestation isn't attached, so verify it as shown above.
+
 ## Rebuild the extension and compare
 
 The `.mcpb` is reproducible: two builds of the same commit give the same

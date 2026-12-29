@@ -25,7 +25,7 @@ const PARTIALS_TOOL_SCHEMAS = {
 			.string()
 			.optional()
 			.describe(
-				"Filter by collection ID. Optional — omit to list all partials across collections",
+				"Filter by collection ID. Optional. Omit to list all partials across collections",
 			),
 	},
 	getPromptPartial: {

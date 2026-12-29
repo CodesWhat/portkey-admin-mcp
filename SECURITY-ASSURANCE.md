@@ -249,7 +249,7 @@ sits next to the seeded differential and property tests and the mutation run.
 The weekly `Mutation` workflow runs Stryker over the security and core files
 (auth, the HTTP app and its guards, credential and value redaction, caller
 keys, base-URL handling, the base service and discover mode), the MCP server
-setup, the tool wrapper, and every service module. It's split into four shards
+setup, the tool wrapper, and every service module. It's split into five shards
 that run two at a time, and each shard fails below an 85% mutation score.
 Surviving mutants are either killed with a new test or recorded, with the
 reason they can't change behavior, next to the tests for that file.

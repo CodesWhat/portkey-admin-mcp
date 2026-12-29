@@ -1,8 +1,8 @@
 {
-	"id": "1494bc71-1f66-487c-952d-7a57bdde16be",
-	"collection_id": "98fa680b-4195-465a-879e-ea91ffef08c6",
-	"name": "gira-summarize-thread",
-	"slug": "pp-gira-summa-5cd6b6",
+	"id": "00000000-0000-4000-8000-07dc9702f3ef",
+	"collection_id": "00000000-0000-4000-8000-df9c189ee881",
+	"name": "sample-092b2cf0",
+	"slug": "pp-sample-4d118241",
 	"created_at": "2026-05-29T01:11:58.000Z",
 	"last_updated_at": "2026-05-29T01:12:03.000Z",
 	"status": "active",
@@ -14,17 +14,17 @@
 	"allow_all_workspaces": 0,
 	"forked_from_prompt_id": null,
 	"forked_from_prompt_version_id": null,
-	"prompt_owning_workspace_id": "6e5a9f93-ae3a-46b4-a87d-2464d373ef7e",
+	"prompt_owning_workspace_id": "00000000-0000-4000-8000-b3ae5b217e6e",
 	"model": "claude-sonnet-4-6",
-	"prompt_version_id": "7b114a17-cff0-4dcb-9a15-24c3c7c1194b",
+	"prompt_version_id": "00000000-0000-4000-8000-22290fa3e781",
 	"prompt_version": 1,
-	"prompt_version_description": "v1 — TL;DR summarizer for long gira ticket threads (Phase 6). Manual button on tickets with many comments; renders a markdown catch-up summary.",
+	"prompt_version_description": "Made-up text 6a0f4b30.",
 	"prompt_version_status": "active",
-	"string": "[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"You are summarizing an internal support ticket thread so a teammate can catch up in seconds. Produce a tight TL;DR — no preamble, no sign-off, do not restate the ticket title back.\\n\\nTicket: {{ticket_key}} — {{ticket_title}}\\n\\nThread (chronological — the ticket description first, then each comment with its author):\\n{{thread}}\\n\\nWrite the summary as GitHub-flavored Markdown using these sections. OMIT any section that has nothing real to say — never pad.\\n\\n**Status** — one line on where things stand right now.\\n\\n**Key points**\\n- 2–5 bullets capturing the substantive facts, decisions, and findings so far.\\n\\n**Open / blockers**\\n- Anything unresolved, disputed, or waiting on a specific person or team. Omit the whole section if nothing is open.\\n\\n**Next step** — the single most useful next action, if one is clear.\\n\\nRules: Be specific — keep names, dates, ticket/asset keys (e.g. IT-106), and exact error messages. When the thread contradicts itself, trust the most recent message. Stay factual and neutral; do not invent details that aren't in the thread. No filler, no \\\"In summary\\\", no restating these instructions.\"}]}]",
+	"string": "[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Made-up text 9327476d.\"}]}]",
 	"variable_components": {
 		"partials": [],
 		"sections": [],
-		"variables": ["ticket_key", "ticket_title", "thread"],
+		"variables": ["sample-be629090", "sample-fd8e91af", "sample-0011cfe9"],
 		"sectionVariables": {},
 		"variablePartials": []
 	},
@@ -42,6 +42,6 @@
 	"prompt_version_label_name": null,
 	"is_raw_template": 0,
 	"prompt_version_labels": [],
-	"virtual_key": "anthropic",
+	"virtual_key": "sample-4baedc90",
 	"object": "prompt"
 }

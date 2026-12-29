@@ -5,6 +5,7 @@ import {
 	isPlainHeaderName,
 	isRedactedKey,
 	urlSecrets,
+	wholeUrlSecrets,
 } from "./credential-redaction.js";
 import { redactNamedCredentials } from "./error-text-redaction.js";
 import { REDACTED_VALUE, redactStringValues } from "./redact-values.js";
@@ -93,6 +94,11 @@ interface SentValues {
 	 * the credentials of percent-encoded URLs.
 	 */
 	after: string[];
+	/**
+	 * URL query values a read masks whole and an upstream can split. Removed last,
+	 * as the others leave them, so they take nothing from another match.
+	 */
+	whole: string[];
 }
 
 interface SentNode {
@@ -117,6 +123,7 @@ function sentValues(sent: unknown): SentValues | undefined {
 	const anywhere = new Set<string>();
 	const asWords = new Set<string>();
 	const after = new Set<string>();
+	const whole = new Set<string>();
 	// Header values whose word tails may be in `asWords`, to redo if also sent as
 	// a credential.
 	const plainSecrets = new Set<string>();
@@ -128,7 +135,8 @@ function sentValues(sent: unknown): SentValues | undefined {
 		for (const text of texts) {
 			chars += text.length;
 			if (
-				anywhere.size + asWords.size + after.size > MAX_SENT_VALUES ||
+				anywhere.size + asWords.size + after.size + whole.size >
+					MAX_SENT_VALUES ||
 				chars > MAX_SENT_CHARS
 			) {
 				over = true;
@@ -192,6 +200,11 @@ function sentValues(sent: unknown): SentValues | undefined {
 				spellOut(part, false, after);
 				spellOut(decodePercent(part), false, after);
 			}
+			for (const part of wholeUrlSecrets(value, key)) {
+				keep(asEchoed(part), whole);
+				keep(asEchoed(decodePercent(part)), whole);
+				keep([encodeURIComponent(part)], whole);
+			}
 		} else if (value && typeof value === "object") {
 			const isList = Array.isArray(value);
 			for (const [name, inner] of Object.entries(value)) {
@@ -208,13 +221,13 @@ function sentValues(sent: unknown): SentValues | undefined {
 			}
 		}
 	}
-	if (over || anywhere.size + asWords.size + after.size > MAX_SENT_VALUES) {
-		return;
-	}
+	const count = anywhere.size + asWords.size + after.size + whole.size;
+	if (over || count > MAX_SENT_VALUES) return;
 	return {
 		anywhere: [...anywhere],
 		asWords: [...asWords].filter((text) => !anywhere.has(text)),
 		after: [...after].filter((text) => !anywhere.has(text)),
+		whole: [...whole],
 	};
 }
 
@@ -268,19 +281,35 @@ function removeValues(
 /**
  * `text` without the credentials `sent` holds, longest first. Text too costly
  * to scrub is replaced whole, keeping the HTTP `status` when there is one.
+ * `piecesOnly` leaves out the values a URL read masks whole.
  */
 export function scrubSentCredentials(
 	text: string,
 	sent: unknown,
 	status?: number,
+	piecesOnly = false,
 ): string {
 	const withheld = `${WITHHELD}${status === undefined ? "" : ` (HTTP ${status})`}.`;
 	try {
 		const values = sentValues(sent);
-		if (values?.anywhere.length === 0 && values.after.length === 0) return text;
+		if (
+			values?.anywhere.length === 0 &&
+			values.after.length === 0 &&
+			values.whole.length === 0
+		) {
+			return text;
+		}
 		if (!values || text.length > MAX_SCRUBBED_TEXT) return withheld;
-		const { anywhere, asWords, after } = values;
-		return removeValues(removeValues(text, anywhere, asWords), after, []);
+		const { anywhere, asWords, after, whole } = values;
+		const scrub = (from: string) =>
+			removeValues(removeValues(from, anywhere, asWords), after, []);
+		const scrubbed = scrub(text);
+		if (piecesOnly || whole.length === 0) return scrubbed;
+		// What the removals above leave of each whole value, found in one pass.
+		const left = scrub(whole.join("\0"))
+			.split("\0")
+			.filter((rest) => rest !== "" && rest !== REDACTED_VALUE);
+		return removeValues(scrubbed, left, []);
 	} catch {
 		// A value that can't be spelled out, such as a lone surrogate.
 		return withheld;

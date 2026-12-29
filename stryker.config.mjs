@@ -15,25 +15,25 @@
 // for tsconfig files that extend or reference files outside the project, and ours
 // doesn't, so skipping it is safe. tsx still reads tsconfig.json from the sandbox.
 // Files to mutate, grouped into the shards the weekly workflow runs as separate
-// jobs. The full list takes well over the 150 minute job timeout in one run
-// (the core group alone is about 90 minutes, mcp-server.ts about 40 and
-// tools/index.ts about 90), so mutation.yml reads this object to build its
-// matrix. Order inside a group is kept; a plain `npm run test:mutation` still
-// mutates every shard's files. The services shard holds the 24 service files
+// jobs. The full list takes well over the 240 minute job timeout in one run
+// (mcp-server.ts is about 40 minutes and tools/index.ts about 90, and core timed
+// out at 150 minutes on 2026-12-25 before redaction was split from it), so
+// mutation.yml reads this object to build its matrix. Order inside a group is
+// kept; a plain `npm run test:mutation` still mutates every shard's files. The
+// services shard holds the 24 service files
 // other than base.service.ts, which stays in core. Scoped runs took about 12
 // minutes for 23 files and 2 minutes for analytics, so it should run in about
 // 14 minutes.
 export const mutationShards = {
+	redaction: ["src/lib/credential-redaction.ts", "src/lib/redact-values.ts"],
 	core: [
 		"src/lib/auth.ts",
 		"src/lib/security.ts",
 		"src/lib/http-app.ts",
-		"src/lib/credential-redaction.ts",
 		"src/lib/limits.ts",
 		"src/lib/request-path.ts",
 		"src/lib/path-segment.ts",
 		"src/services/base.service.ts",
-		"src/lib/redact-values.ts",
 		"src/lib/caller-key.ts",
 		"src/lib/base-url.ts",
 		"src/tools/discover.ts",

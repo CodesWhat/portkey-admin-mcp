@@ -1,0 +1,32 @@
+[
+	{
+		"rule": "js/insufficient-password-hash",
+		"path": "tests/property-caller-key.test.ts",
+		"line": "return createHash(\"sha256\").update(key).digest(\"hex\").slice(0, 12);",
+		"reason": "Test fixture. Labels synthetic property-test keys in stub responses so a test can tell which key reached the upstream. No password is stored or verified."
+	},
+	{
+		"rule": "js/insufficient-password-hash",
+		"path": "tests/caller-key.test.ts",
+		"line": ".update(key ?? \"none\")",
+		"reason": "Test fixture. Labels fixture keys in a loopback upstream for the caller-key isolation assertions. No password is stored or verified."
+	},
+	{
+		"rule": "js/insufficient-password-hash",
+		"path": "src/services/index.ts",
+		"line": ".update(apiKey)",
+		"reason": "False positive. HMAC-SHA256 with a random per-process key over a Portkey API key, used only as the lookup key of the in-memory shared service Map. Nothing is persisted and no password is verified."
+	},
+	{
+		"rule": "js/incomplete-url-substring-sanitization",
+		"path": "tests/tools-redaction-marker.test.ts",
+		"line": "assert.ok(result.includes(\"https://llm.example.com\"));",
+		"reason": "Test assertion that a non-credential custom_host survives masking. It sanitizes nothing and makes no access decision."
+	},
+	{
+		"rule": "js/missing-rate-limiting",
+		"path": "src/lib/http-app.ts",
+		"line": "app.use(mcpAuthMiddleware);",
+		"reason": "False positive. rateLimitMiddleware is mounted on the line above and limits MCP requests by client IP before credentials are checked, and principalRateLimitMiddleware follows auth. CodeQL doesn't recognize the custom limiter."
+	}
+]

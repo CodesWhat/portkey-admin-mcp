@@ -111,7 +111,7 @@ describe("Contract: Workspaces API", () => {
 
 	it("CreateWorkspaceResponse schema validates expected shape", () => {
 		const synthetic = {
-			id: "6e5a9f93-ae3a-46b4-a87d-2464d373ef7e",
+			id: "00000000-0000-4000-8000-000000000001",
 			name: "Test Workspace",
 			slug: "test-workspace-abc",
 			description: null,

@@ -23,8 +23,18 @@ and catalog scanners can detect published versions.
 5. Promote that line to protected `main` through a separate reviewed PR, and
    confirm both trees match before publication.
 6. Before approving the promotion PR, check its CodeQL results. Default setup
-   only analyzes `main` and PRs into `main`, so dev pushes and PRs into dev never
-   get a CodeQL run, and an alert query on the dev ref always comes back empty.
+   only analyzes `main` and PRs into `main`. PRs into dev get their own scan from
+   `.github/workflows/codeql-dev.yml`, which fails on errors and on `high` or
+   higher security findings but doesn't upload its results. The alert list for
+   the dev ref therefore stays empty, and this promotion check still applies.
+
+   If the dev scan flags a false positive, add an entry to
+   `.github/codeql/reviewed.json` with the `rule` id, the `path`, the flagged
+   source `line` (the exact text, trimmed) and a `reason`. An entry covers any
+   line with that text in that file for that rule, and editing the line gets it
+   flagged again. The file only affects the dev scan, so dismiss the alert on
+   GitHub too if it shows up on the promotion PR.
+
    Once the PR's CodeQL checks finish (swap in the PR number for `<n>`):
 
    ```sh
@@ -108,7 +118,8 @@ Everything after the merge is automatic:
     It creates GitHub artifact attestations for the tarball and the MCPB bundle
     (build provenance) and for the tarball's SBOM, then attaches
     `portkey-admin-mcp-<version>.tgz`, `portkey-admin-mcp-<version>.cdx.json`
-    and `portkey-admin-mcp-<version>.mcpb`
+    and `portkey-admin-mcp-<version>.mcpb`, plus the signed build provenance
+    bundles for the tarball and the MCPB as `<asset>.intoto.jsonl`,
     to the GitHub Release with `gh release upload --clobber`, so a rerun
     replaces the assets instead of failing on them. `publish-npm` does not wait
     for it and its `--provenance` publish is unchanged, so an attestation

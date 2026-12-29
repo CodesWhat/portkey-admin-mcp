@@ -26,6 +26,8 @@ import {
 // brace after a prefix character the check doesn't skip, slugs, valid JSON with
 // nothing to mask).
 //
+// Plain values are fuzz text, trimmed where it could read as a credential.
+//
 // Invariants:
 //   - No planted secret survives JSON.stringify of any output.
 //   - The output is the expected one: every non-credential name and value is
@@ -392,6 +394,17 @@ class Builder {
 		return this.input.consumeString(max).replaceAll("S3C", "s3c");
 	}
 
+	/**
+	 * Fuzz text for a header or config value that must come back unchanged. The
+	 * masking needs an `=`, `@` or `%` to find a credential, and only beside a
+	 * `?`, `#`, `%` or the `:` of a scheme, so ordinary text such as `a=b;q=1` or
+	 * `x@y` is left as generated.
+	 */
+	private harmless(max: number, risky = /[?#%:]/): string {
+		const value = this.text(max);
+		return risky.test(value) ? value.replace(/[=@%]/g, "-") : value;
+	}
+
 	private spell(words: readonly string[]): string {
 		const mask = this.input.consumeBooleans(12);
 		let letter = 0;
@@ -424,7 +437,7 @@ class Builder {
 	private plainValue(): unknown {
 		switch (this.int(0, 5)) {
 			case 0:
-				return this.text(12);
+				return this.harmless(12);
 			case 1:
 				return this.int(-1000, 1000);
 			case 2:
@@ -432,9 +445,9 @@ class Builder {
 			case 3:
 				return null;
 			case 4:
-				return [this.text(6), this.text(6)];
+				return [this.harmless(6), this.harmless(6)];
 			default:
-				return { [this.text(4)]: this.text(6), n: 1 };
+				return { [this.text(4)]: this.harmless(6), n: 1 };
 		}
 	}
 
@@ -454,7 +467,7 @@ class Builder {
 	private target(depth: number): { input: unknown; expected: unknown } {
 		const base = {
 			provider: this.pick(PROVIDERS),
-			override_params: { model: this.text(6), temperature: 0.2 },
+			override_params: { model: this.harmless(6), temperature: 0.2 },
 		};
 		const input: Record<string, unknown> = { ...base, api_key: this.secret() };
 		const expected: Record<string, unknown> = { ...base, api_key: REDACTED };
@@ -751,7 +764,8 @@ class Builder {
 			if (used.has(carrier)) continue;
 			used.add(carrier);
 			const holder: Record<string, unknown> = {
-				url: this.text(12),
+				// A URL field also reads `&name=`, `;name=` and `//user@`.
+				url: this.harmless(12, /[?#%:&;]|^\/\//),
 				status: this.int(100, 599),
 			};
 			const first = this.collection();

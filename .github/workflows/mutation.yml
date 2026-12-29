@@ -5,10 +5,10 @@ name: Mutation
 # takes a long time and the CodesWhat repos share one Actions runner pool.
 #
 # The run is sharded. stryker.config.mjs exports mutationShards, a map of shard
-# name to files (core, server, tools), and a plan job turns it into a matrix.
-# One job per shard keeps each under its own 150 minute timeout, since all the
-# files in one job would take about 220 minutes. max-parallel is 2 so the run
-# never holds more than two runners of the shared pool.
+# name to files (redaction, core, server, tools, services), and a plan job turns
+# it into a matrix. One job per shard keeps each under its own 240 minute
+# timeout, which all the files in one job would not fit. max-parallel is 2 so the
+# run never holds more than two runners of the shared pool.
 #
 # The break threshold in stryker.config.mjs (85%) applies to each shard on its
 # own, not to a combined score. The first full run scored 88.82% over the core
@@ -106,7 +106,7 @@ jobs:
     name: mutation (${{ matrix.shard.name }})
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     permissions:
       contents: read
     strategy:

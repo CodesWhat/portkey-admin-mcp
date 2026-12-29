@@ -4478,15 +4478,15 @@
 			"contextualCompleteness": 3,
 			"justifications": {
 				"purpose_clarity": {
-					"justification": "The description clearly states the verb ('Create') and resource ('new prompt collection'), specifies the purpose ('organizing prompts by app'), and distinguishes from siblings by mentioning specific app names (hourlink, apizone, research-pilot) that aren't in the schema. This goes beyond just restating the tool name.",
+					"justification": "The description clearly states the verb ('Create') and resource ('new prompt collection'), specifies the purpose ('organizing prompts by app'), and distinguishes from siblings by mentioning specific app names (sample-app, docs-bot, search-assistant) that aren't in the schema. This goes beyond just restating the tool name.",
 					"score": 5
 				},
 				"usage_guidelines": {
-					"justification": "The description provides explicit usage guidance: 'Use one collection per app' with named examples (hourlink, apizone, research-pilot). This tells the agent when to use this tool (for organizing prompts by app) and implies when not to use it (don't create multiple collections for the same app).",
+					"justification": "The description provides explicit usage guidance: 'Use one collection per app' with named examples (sample-app, docs-bot, search-assistant). This tells the agent when to use this tool (for organizing prompts by app) and implies when not to use it (don't create multiple collections for the same app).",
 					"score": 5
 				},
 				"parameter_semantics": {
-					"justification": "Schema description coverage is 100%, so the schema already documents both parameters thoroughly. The description adds minimal value beyond the schema - it provides example values for the 'name' parameter (hourlink, apizone, research-pilot) but doesn't explain parameter interactions or provide context not in the schema. Baseline 3 is appropriate when schema does the heavy lifting.",
+					"justification": "Schema description coverage is 100%, so the schema already documents both parameters thoroughly. The description adds minimal value beyond the schema - it provides example values for the 'name' parameter (sample-app, docs-bot, search-assistant) but doesn't explain parameter interactions or provide context not in the schema. Baseline 3 is appropriate when schema does the heavy lifting.",
 					"score": 3
 				},
 				"conciseness_structure": {

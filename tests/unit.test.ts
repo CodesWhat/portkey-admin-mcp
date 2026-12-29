@@ -1089,7 +1089,7 @@ describe("PromptsService.updatePrompt", () => {
 				string: '[{"role":"system","content":"Be helpful"}]',
 				model: "claude-3-opus",
 				version_description: "v2",
-				template_metadata: { app: "hourlink", env: "prod" },
+				template_metadata: { app: "sample-app", env: "prod" },
 			}),
 		);
 
@@ -1100,7 +1100,7 @@ describe("PromptsService.updatePrompt", () => {
 			model: "claude-3-opus",
 			version_description: "v2",
 			patch: true,
-			prompt_metadata: { app: "hourlink", env: "prod" },
+			prompt_metadata: { app: "sample-app", env: "prod" },
 		});
 		assert.equal(
 			"template_metadata" in ((request.body as Record<string, unknown>) || {}),
@@ -1839,7 +1839,7 @@ describe("Curated tool responses", () => {
 								},
 							],
 							tool_choice: "auto",
-							template_metadata: { app: "hourlink", env: "prod" },
+							template_metadata: { app: "sample-app", env: "prod" },
 							virtual_key: "vk_support",
 							object: "prompt",
 						}),
@@ -1882,7 +1882,7 @@ describe("Curated tool responses", () => {
 			virtual_key: "vk_support",
 			template: '[{"role":"system","content":"Be helpful"}]',
 			parameters: { team: "support" },
-			metadata: { app: "hourlink", env: "prod" },
+			metadata: { app: "sample-app", env: "prod" },
 			function_names: ["lookup_ticket"],
 			tool_names: ["search_docs"],
 			functions: [

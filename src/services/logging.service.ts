@@ -279,11 +279,42 @@ const MODEL_OUTPUT_LISTS: ReadonlySet<string> = new Set([
 	"prompt_token_ids",
 ]);
 
-function withoutModelOutputLists(value: unknown): unknown {
+// Gemini's, llama.cpp's and vLLM's lists of per-token entries. Only the token
+// text is left out of these, so a credential elsewhere in one is still found.
+const MODEL_OUTPUT_ENTRIES: ReadonlySet<string> = new Set([
+	"logprobsResult",
+	"completion_probabilities",
+	"prompt_logprobs",
+]);
+const TOKEN_TEXT_KEYS: ReadonlySet<string> = new Set([
+	"token",
+	"decoded_token",
+]);
+
+function withoutTokenText(value: unknown): unknown {
+	// vLLM's request field of the same name is a number.
+	if (!value || typeof value !== "object") return value;
 	return JSON.parse(
 		JSON.stringify(value, (key, inner) =>
-			MODEL_OUTPUT_LISTS.has(key) ? undefined : inner,
+			TOKEN_TEXT_KEYS.has(key) && typeof inner === "string" ? undefined : inner,
 		),
+	);
+}
+
+function withoutModelOutputLists(value: unknown): unknown {
+	return JSON.parse(
+		JSON.stringify(value, (key, inner) => {
+			if (MODEL_OUTPUT_LISTS.has(key)) return undefined;
+			// vLLM's IDs to stop at. Anything but a list of numbers stays.
+			if (
+				key === "stop_token_ids" &&
+				Array.isArray(inner) &&
+				inner.every((id) => typeof id === "number")
+			) {
+				return undefined;
+			}
+			return MODEL_OUTPUT_ENTRIES.has(key) ? withoutTokenText(inner) : inner;
+		}),
 	);
 }
 
@@ -331,8 +362,12 @@ export function insertLogSecrets(
 		]) {
 			if (isCredentialHeaderName(name)) secret.push(value);
 			// Can hold a user and password with no scheme before them.
-			else if (name.toLowerCase() === "x-portkey-custom-host")
-				custom_host.push(value);
+			else if (name.toLowerCase() === "x-portkey-custom-host") {
+				// A comma can join two hosts, and only the first one's credentials
+				// are found in the whole value. A password can hold a comma, so the
+				// whole value stays too.
+				custom_host.push(value, ...value.split(",").map((part) => part.trim()));
+			}
 			// The config header: an ID, or inline JSON.
 			else if (!isPlainHeaderName(name)) configs.push(parsedConfig(value));
 			else plain.push(value);

@@ -888,7 +888,7 @@ export function registerIntegrationsTools(
 		"list_integrations",
 		{
 			description:
-				"List org-level AI provider connections with optional workspace, type, or tag filters. Use this to find integration slugs before model or workspace updates. Returns total plus id, name, slug, provider, status, description, workspace counts, and config summary.",
+				"List org-level AI provider connections with optional workspace, type, or tag filters. Use this to find integration slugs before model or workspace updates. Returns total plus id, name, slug, provider, status, description, organisation id, tags, and timestamps.",
 			inputSchema: INTEGRATIONS_TOOL_SCHEMAS.listIntegrations,
 		},
 		async (params) => {
@@ -910,6 +910,7 @@ export function registerIntegrationsTools(
 					status: integration.status,
 					description: integration.description,
 					organisation_id: integration.organisation_id,
+					tags: integration.tags,
 					created_at: integration.created_at,
 					last_updated_at: integration.last_updated_at,
 				})),

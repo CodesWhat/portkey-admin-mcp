@@ -183,7 +183,7 @@ export const PromptAppIdentifierSchema = z
 	.string()
 	.min(1)
 	.describe(
-		"App identifier (REQUIRED). Use your deployed app name, for example 'hourlink' or 'support-console'.",
+		"App identifier (REQUIRED). Use your deployed app name, for example 'sample-app' or 'support-console'.",
 	);
 
 export const PromptEnvironmentIdentifierSchema = z

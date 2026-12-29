@@ -63,6 +63,10 @@ export interface WorkspaceUser {
 	status: "active";
 	created_at: string;
 	last_updated_at: string;
+	workspace_id?: string;
+	email?: string;
+	scopes?: string[];
+	settings?: Record<string, unknown> | null;
 }
 
 export interface SingleWorkspaceResponse {

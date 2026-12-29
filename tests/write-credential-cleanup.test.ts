@@ -7,7 +7,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+	maskedSecrets,
+	redactCredentials,
+} from "../src/lib/credential-redaction.js";
 import { createMcpServer } from "../src/lib/mcp-server.js";
+import { configSecrets, schemaSecrets } from "../src/lib/secret-shapes.js";
+import { scrubSentCredentials } from "../src/lib/sent-credentials.js";
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -20,6 +26,8 @@ let originalFetch: typeof globalThis.fetch;
 let calls: Call[];
 let writeFailure: string | undefined;
 let networkFailure: string | undefined;
+/** When set, a GET succeeds with this, so only the write after it fails. */
+let storedRecord: Json | undefined;
 
 beforeEach(() => {
 	process.env.PORTKEY_API_KEY = "test-key-write-credential-cleanup";
@@ -28,6 +36,7 @@ beforeEach(() => {
 	calls = [];
 	writeFailure = undefined;
 	networkFailure = undefined;
+	storedRecord = undefined;
 	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const method = init?.method ?? "GET";
 		const body =
@@ -36,6 +45,7 @@ beforeEach(() => {
 				: (JSON.parse(String(init.body)) as Json);
 		calls.push({ method, path: new URL(String(input)).pathname, body });
 		if (networkFailure !== undefined) throw new TypeError(networkFailure);
+		if (method === "GET" && storedRecord) return Response.json(storedRecord);
 		if (writeFailure !== undefined) {
 			return Response.json(
 				{ error: { message: writeFailure } },
@@ -105,7 +115,8 @@ async function failing(
 		assert.equal(result.isError, true, result.text);
 		text = result.text;
 	});
-	assert.equal(calls.length, 1, `${name} should send one request`);
+	const reads = storedRecord ? 1 : 0;
+	assert.equal(calls.length, reads + 1, `${name} should send one write`);
 	return { text, logged };
 }
 
@@ -367,6 +378,23 @@ const WRITES: Write[] = [
 		ordinary: "cannot reach llm.example.com:8080",
 	},
 	{
+		label: "insert_log, a custom host header that joins two hosts",
+		tool: "insert_log",
+		args: {
+			request_headers: {
+				"x-portkey-custom-host":
+					"made-up-log-user-186:made-up-log-pass-187@a.example.com, made-up-log-user-188:made-up-log-pass-189@b.example.com",
+			},
+		},
+		secrets: [
+			"made-up-log-user-186",
+			"made-up-log-pass-187",
+			"made-up-log-user-188",
+			"made-up-log-pass-189",
+		],
+		ordinary: "cannot reach a.example.com or b.example.com",
+	},
+	{
 		label: "insert_log, a config ID header",
 		tool: "insert_log",
 		args: {
@@ -405,7 +433,7 @@ const WRITES: Write[] = [
 		args: {
 			prompt_id: "p1",
 			variables: { password: "made-up-run-var-171", topic: "billing" },
-			metadata: { client_id: "c", app: "hourlink", env: "dev" },
+			metadata: { client_id: "c", app: "sample-app", env: "dev" },
 			hyperparameters: {
 				tools: [
 					{
@@ -730,6 +758,35 @@ function schema(secret: string): Json {
 
 const SCHEMA_ERROR = "answer field expected string, got object";
 
+function typed(of: Json): Json {
+	return { type: "json_schema", schema: of };
+}
+
+/** A credential-named property with a secret everywhere a value can sit. */
+function loaded(): Json {
+	return {
+		type: "object",
+		properties: {
+			password: {
+				type: "string",
+				const: "made-up-const-241",
+				examples: ["made-up-example-242"],
+				value: "made-up-unknown-243",
+				"x-samples": ["made-up-extension-244"],
+			},
+			api_key: ["made-up-not-a-schema-245"],
+		},
+	};
+}
+
+const LOADED_SECRETS = [
+	"made-up-const-241",
+	"made-up-example-242",
+	"made-up-unknown-243",
+	"made-up-extension-244",
+	"made-up-not-a-schema-245",
+];
+
 /** A failure whose upstream text holds no credential reaches both as sent. */
 async function assertReadable(
 	tool: string,
@@ -861,6 +918,45 @@ const SCHEMA_WRITES: Array<
 			},
 		}),
 	],
+	...(
+		[
+			["output_format.schema", (s) => ({ output_format: typed(s) })],
+			[
+				"output_config.format.schema",
+				(s) => ({ output_config: { format: typed(s) } }),
+			],
+			[
+				"generationConfig.responseSchema",
+				(s) => ({ generationConfig: { responseSchema: s } }),
+			],
+			[
+				"generationConfig.responseJsonSchema",
+				(s) => ({ generationConfig: { responseJsonSchema: s } }),
+			],
+			["guided_json", (s) => ({ guided_json: s })],
+			["structured_outputs.json", (s) => ({ structured_outputs: { json: s } })],
+			[
+				"generationConfig.responseFormat.text.schema",
+				(s) => ({
+					generationConfig: { responseFormat: { text: { schema: s } } },
+				}),
+			],
+			[
+				"response.text.format.schema",
+				(s) => ({
+					type: "response.completed",
+					response: { text: { format: typed(s) } },
+				}),
+			],
+		] as Array<[string, (schema: Json) => Json]>
+	).map(([path, body]): (typeof SCHEMA_WRITES)[number] => [
+		`a logged ${path}`,
+		"insert_log",
+		(secret) => ({
+			request_body: body(schema(secret)),
+			response_body: body(schema(secret)),
+		}),
+	]),
 ];
 
 describe("a JSON schema's property names aren't credentials", () => {
@@ -882,6 +978,110 @@ describe("a JSON schema's property names aren't credentials", () => {
 			);
 		});
 	}
+});
+
+describe("a value in a credential-named property is still removed", () => {
+	const cases: Array<[string, string, Json]> = [
+		[
+			"a guardrail's jsonSchema check",
+			"update_guardrail",
+			{
+				guardrail_id: "guard_plain",
+				checks: [
+					{ id: "default.jsonSchema", parameters: { schema: loaded() } },
+				],
+			},
+		],
+		[
+			"a logged output_config.format.schema",
+			"insert_log",
+			{ request_body: { output_config: { format: typed(loaded()) } } },
+		],
+		[
+			"a logged guided_json",
+			"insert_log",
+			{ request_body: { guided_json: loaded() } },
+		],
+	];
+	for (const [label, tool, args] of cases) {
+		it(label, async () => {
+			await assertRemoved(tool, args, LOADED_SECRETS, SCHEMA_ERROR);
+		});
+	}
+});
+
+describe("insert_log leaves other providers' output tokens readable", () => {
+	const words = ["The", " request", " is", " missing", " a", " trace", " id"];
+	const message = "The request is missing a trace id. See 101 and 102.";
+	const shapes: Array<[string, Json]> = [
+		[
+			"Gemini logprobsResult",
+			{
+				candidates: [
+					{
+						logprobsResult: {
+							chosenCandidates: words.map((token) => ({ token })),
+							topCandidates: [
+								{ candidates: words.map((token) => ({ token })) },
+							],
+						},
+					},
+				],
+			},
+		],
+		[
+			"llama.cpp completion_probabilities",
+			{
+				completion_probabilities: words.map((token) => ({
+					id: 1,
+					token,
+					top_probs: [{ token, prob: 0.5 }],
+				})),
+			},
+		],
+		[
+			"vLLM prompt_logprobs",
+			{
+				prompt_logprobs: [
+					null,
+					...words.map((decoded_token) => ({ 5: { decoded_token } })),
+				],
+			},
+		],
+		["vLLM stop_token_ids", { stop_token_ids: [101, 102] }],
+	];
+
+	for (const [label, body] of shapes) {
+		it(label, async () => {
+			await assertReadable(
+				"insert_log",
+				{ request_body: body, response_body: body },
+				message,
+			);
+		});
+	}
+
+	it("still removes a credential inside those lists", async () => {
+		const secrets = [
+			"made-up-gemini-251",
+			"made-up-llama-252",
+			"made-up-vllm-253",
+			"made-up-stop-254",
+		];
+		await assertRemoved(
+			"insert_log",
+			{
+				request_body: {
+					logprobsResult: { api_key: secrets[0] },
+					completion_probabilities: [{ password: secrets[1] }],
+					prompt_logprobs: [{ 5: { client_secret: secrets[2] } }],
+					stop_token_ids: secrets[3],
+				},
+			},
+			secrets,
+			"The request is missing a trace id.",
+		);
+	});
 });
 
 describe("MCP OAuth metadata stays readable", () => {
@@ -1019,13 +1219,13 @@ describe("run_prompt_completion keeps a metadata credential out", () => {
 				variables: {},
 				metadata: {
 					client_id: "client-plain",
-					app: "hourlink",
+					app: "sample-app",
 					env: "dev",
 					password: "made-up-meta-238",
 				},
 			},
 			["made-up-meta-238"],
-			"client-plain has no quota for hourlink",
+			"client-plain has no quota for sample-app",
 		);
 	});
 });
@@ -1130,7 +1330,7 @@ const MASKED_WRITES: Array<
 		"migrate_prompt",
 		{
 			name: "n",
-			app: "hourlink",
+			app: "sample-app",
 			env: "dev",
 			collection_id: "c",
 			string: "hi",
@@ -1302,5 +1502,605 @@ describe("create_virtual_key's generic refusal", () => {
 		assert.match(text, /secret_mappings targeting/);
 		assert.match(text, /model_config\.vertexServiceAccountJson/);
 		assert.match(text, /model_config\.azureEntraClientSecret/);
+	});
+});
+
+/** A config's JSON schemas, in each kind of place one can be. */
+const CONFIG_SCHEMAS: Array<[string, (schema: Json) => Json]> = [
+	[
+		"response_format",
+		(s) => ({
+			override_params: {
+				response_format: { json_schema: { schema: s } },
+			},
+		}),
+	],
+	[
+		"tool parameters",
+		(s) => ({
+			override_params: {
+				tools: [{ type: "function", function: { parameters: s } }],
+			},
+		}),
+	],
+	[
+		"functions",
+		(s) => ({ default_params: { functions: [{ parameters: s }] } }),
+	],
+	[
+		"hook check",
+		(s) => ({
+			before_request_hooks: [
+				{
+					id: "h",
+					checks: [{ id: "default.jsonSchema", parameters: { schema: s } }],
+				},
+			],
+		}),
+	],
+	[
+		"guardrail shorthand",
+		(s) => ({ output_guardrails: [{ jsonSchema: { schema: s } }] }),
+	],
+	[
+		"structured_outputs.json",
+		(s) => ({ override_params: { structured_outputs: { json: s } } }),
+	],
+	[
+		"responseFormat schema",
+		(s) => ({
+			default_params: {
+				generationConfig: { responseFormat: { text: { schema: s } } },
+			},
+		}),
+	],
+];
+
+describe("a config's JSON schemas in a failed write", () => {
+	for (const [place, at] of CONFIG_SCHEMAS) {
+		const writes: Array<[string, (schema: Json) => [string, Json]]> = [
+			[
+				"create_config",
+				(s) => ["create_config", { name: "new", targets: [at(s)] }],
+			],
+			[
+				"update_config with targets",
+				(s) => {
+					storedRecord = { slug: "pc-1", config: {} };
+					return [
+						"update_config",
+						{ slug: "pc-1", targets: [{ targets: [at(s)] }] },
+					];
+				},
+			],
+			[
+				"update_config of a stored config",
+				(s) => {
+					storedRecord = { slug: "pc-1", config: at(s) };
+					return ["update_config", { slug: "pc-1", cache_mode: "simple" }];
+				},
+			],
+		];
+		for (const [write, build] of writes) {
+			it(`${write} leaves the error readable with a ${place}`, async () => {
+				const [tool, args] = build(schema("made-up-schema-default-341"));
+
+				await assertReadable(tool, args, SCHEMA_ERROR);
+			});
+
+			it(`${write} still removes the values in a ${place}`, async () => {
+				const [tool, args] = build(loaded());
+
+				await assertRemoved(tool, args, LOADED_SECRETS, SCHEMA_ERROR);
+			});
+		}
+	}
+
+	it("still removes the credentials beside and inside a schema", async () => {
+		const secrets = [
+			"made-up-target-key-342",
+			"made-up-header-343",
+			"made-up-url-password-344",
+			"made-up-host-password-345",
+		];
+		const [key, header, password, host] = secrets;
+
+		await assertRemoved(
+			"create_config",
+			{
+				name: "new",
+				targets: [
+					{
+						api_key: key,
+						custom_headers: { "x-auth": header },
+						custom_host: `https://u:${host}@llm.example`,
+						override_params: {
+							guided_json: {
+								type: "object",
+								description: `see https://u:${password}@docs.example`,
+							},
+						},
+					},
+				],
+			},
+			secrets,
+			SCHEMA_ERROR,
+		);
+	});
+
+	it("removes a guardrail check's strings under a credential name", async () => {
+		await assertRemoved(
+			"create_config",
+			{
+				name: "new",
+				targets: [
+					{
+						input_guardrails: [
+							{
+								api_key: {
+									id: "default.jsonSchema",
+									schema: { description: "made-up-named-check-346" },
+								},
+							},
+						],
+					},
+				],
+			},
+			["made-up-named-check-346"],
+			SCHEMA_ERROR,
+		);
+	});
+});
+
+// A host written with no scheme, which only its member name marks as one.
+const SCHEMELESS = "svcuser:zqx-1-made-up-val@llm.example";
+const SCHEMELESS_SECRETS = ["svcuser", "zqx-1-made-up-val"];
+const HOST_ERROR = "could not resolve the upstream host";
+
+const HOST_SCHEMAS: Array<[string, Json]> = [
+	["a custom_host", { type: "object", custom_host: SCHEMELESS }],
+	["a host", { type: "object", host: SCHEMELESS }],
+	[
+		"a custom_host under a header map",
+		{ type: "object", headers: { custom_host: SCHEMELESS } },
+	],
+	[
+		"a list of custom hosts under a header map",
+		{ type: "object", headers: { custom_host: [SCHEMELESS] } },
+	],
+	["a list of custom hosts", { type: "object", custom_host: [SCHEMELESS] }],
+	["a nested list of hosts", { type: "object", host: [[SCHEMELESS]] }],
+	[
+		"a list of hosts beside a credential's name",
+		{
+			type: "object",
+			properties: {
+				password: { type: "object", dependentRequired: { host: [SCHEMELESS] } },
+			},
+		},
+	],
+	[
+		"a custom_host under a credential name",
+		{
+			type: "object",
+			properties: {
+				password: { type: "string", custom_host: SCHEMELESS },
+			},
+		},
+	],
+	[
+		"a custom_host in a credential's default",
+		{
+			type: "object",
+			properties: {
+				password: {
+					type: "string",
+					default: { custom_host: SCHEMELESS },
+				},
+			},
+		},
+	],
+];
+
+const logged = (body: Json): [string, Json] => [
+	"insert_log",
+	{
+		request_url: "https://a.example",
+		request_method: "POST",
+		response_status: 200,
+		request_body: body,
+	},
+];
+const toolOf = (parameters: Json) => [
+	{ type: "function", function: { name: "f", parameters } },
+];
+
+/** Every write that walks a JSON schema as a schema. */
+const HOST_WRITES: Array<[string, (schema: Json) => [string, Json]]> = [
+	[
+		"create_config",
+		(s) => [
+			"create_config",
+			{ name: "n", targets: [{ override_params: { guided_json: s } }] },
+		],
+	],
+	[
+		"update_config of a stored config",
+		(s) => {
+			storedRecord = {
+				slug: "pc-1",
+				config: { override_params: { guided_json: s } },
+			};
+			return ["update_config", { slug: "pc-1", cache_mode: "simple" }];
+		},
+	],
+	[
+		"a guardrail write",
+		(s) => [
+			"create_guardrail",
+			{
+				name: "hook",
+				checks: [{ id: "default.jsonSchema", parameters: { schema: s } }],
+				actions: { deny: true },
+			},
+		],
+	],
+	[
+		"a prompt's tools",
+		(s) => ["update_prompt", { prompt_id: "p1", tools: toolOf(s) }],
+	],
+	[
+		"a prompt's functions",
+		(s) => [
+			"update_prompt",
+			{ prompt_id: "p1", functions: [{ name: "f", parameters: s }] },
+		],
+	],
+	[
+		"a prompt's response_format",
+		(s) => [
+			"update_prompt",
+			{
+				prompt_id: "p1",
+				parameters: {
+					response_format: {
+						type: "json_schema",
+						json_schema: { name: "a", schema: s },
+					},
+				},
+			},
+		],
+	],
+	[
+		"a completion's tools",
+		(s) => [
+			"run_prompt_completion",
+			{
+				prompt_id: "p1",
+				variables: {},
+				metadata: { client_id: "c", app: "a", env: "dev" },
+				hyperparameters: { tools: toolOf(s) },
+			},
+		],
+	],
+	["a logged guided_json", (s) => logged({ guided_json: s })],
+	[
+		"a logged response_format",
+		(s) =>
+			logged({
+				response_format: {
+					type: "json_schema",
+					json_schema: { name: "a", schema: s },
+				},
+			}),
+	],
+	["a logged tool", (s) => logged({ tools: toolOf(s) })],
+];
+
+describe("a host with no scheme inside a schema", () => {
+	for (const [write, build] of HOST_WRITES) {
+		for (const [label, hostSchema] of HOST_SCHEMAS) {
+			it(`${write} removes the password of ${label}`, async () => {
+				const [tool, args] = build(hostSchema);
+
+				await assertRemoved(tool, args, SCHEMELESS_SECRETS, HOST_ERROR);
+			});
+		}
+
+		// Only a host member marks such a string as a host, so nothing else is cut.
+		it(`${write} leaves the same words elsewhere`, async () => {
+			const [tool, args] = build({
+				type: "object",
+				description: SCHEMELESS,
+				custom_host: "llm.example",
+			});
+
+			await assertReadable(
+				tool,
+				args,
+				"llm.example refused svcuser with zqx-1-made-up-val",
+			);
+		});
+	}
+});
+
+// A URL member's query is read with no scheme too, again because of its name.
+describe("a query credential in a schema's URL member under a credential name", () => {
+	const query = "/v1?api_key=made-up-query-361";
+	const under = (member: Json) => ({
+		type: "object",
+		properties: { password: { type: "string", ...member } },
+	});
+	const schemas: Array<[string, Json]> = [
+		["a url", under({ url: query })],
+		["an endpoint", under({ endpoint: query })],
+		["a redirect_uri", { type: "object", headers: { redirect_uri: query } }],
+	];
+	for (const [write, build] of HOST_WRITES) {
+		for (const [label, urlSchema] of schemas) {
+			it(`${write} removes the one in ${label}`, async () => {
+				const [tool, args] = build(urlSchema);
+
+				await assertRemoved(tool, args, ["made-up-query-361"], HOST_ERROR);
+			});
+		}
+	}
+});
+
+describe("a query credential in a schema's list of URLs with no scheme", () => {
+	const query = "/v1?api_key=made-up-query-362";
+	const schemas: Array<[string, Json]> = [
+		["url", { type: "object", url: [query] }],
+		["uri", { type: "object", uri: [query] }],
+		["endpoint", { type: "object", endpoint: [[query]] }],
+		["base_url", { type: "object", base_url: [query] }],
+	];
+	for (const [write, build] of HOST_WRITES) {
+		for (const [member, urlSchema] of schemas) {
+			it(`${write} removes the one under ${member}`, async () => {
+				const [tool, args] = build(urlSchema);
+
+				await assertRemoved(tool, args, ["made-up-query-362"], HOST_ERROR);
+			});
+		}
+
+		it(`${write} leaves a plain list and other lists readable`, async () => {
+			const [tool, args] = build({
+				type: "object",
+				url: ["llm.example/v1/chat"],
+				description: [query],
+			});
+
+			await assertReadable(
+				tool,
+				args,
+				"llm.example/v1/chat refused made-up-query-362",
+			);
+		});
+	}
+});
+
+// The read masks each of these whole, so no member name says it holds a URL.
+describe("a query credential in a schema value masked whole", () => {
+	const encoded =
+		"?api_key=made-up-query-363&next=https%3A%2F%2Fa.example&mode=batch";
+	const bare = "/v1?api_key=made-up-query-363&mode=batch";
+	const under = (value: unknown) => ({
+		type: "object",
+		properties: { headers: { "x-extra": value } },
+	});
+	const schemas: Array<[string, Json]> = [
+		["a string with an encoded URL", under(encoded)],
+		["a string with no URL in it", under(bare)],
+		["an object", under({ next: encoded })],
+		["a list", under([[encoded]])],
+	];
+	// A tool's parameters are read loosely, and show a string with no URL in it.
+	const loose = new Set([
+		"a prompt's tools",
+		"a prompt's functions",
+		"a completion's tools",
+		"a logged tool",
+	]);
+	for (const [write, build] of HOST_WRITES) {
+		for (const [label, masked] of schemas) {
+			if (label === "a string with no URL in it" && loose.has(write)) continue;
+			it(`${write} removes the one in ${label}`, async () => {
+				const [tool, args] = build(masked);
+
+				await assertRemoved(
+					tool,
+					args,
+					["made-up-query-363"],
+					"the batch mode is not on",
+				);
+			});
+		}
+
+		it(`${write} leaves other words of such a value readable`, async () => {
+			const [tool, args] = build(under("batch mode, not streaming"));
+
+			await assertReadable(tool, args, "the batch mode is not on");
+		});
+	}
+});
+
+// A string where a schema goes keeps the rules for any string. vLLM takes
+// `structured_outputs.json` that way.
+describe("an output schema sent as a string", () => {
+	const value = "http:made-up-user-347:made-up-password-348@llm.example";
+	const places: Array<[string, Json]> = [
+		["structured_outputs.json", { structured_outputs: { json: value } }],
+		[
+			"responseFormat schema",
+			{ generationConfig: { responseFormat: { text: { schema: value } } } },
+		],
+	];
+	for (const [place, params] of places) {
+		const writes: Array<[string, Json]> = [
+			[
+				"create_config",
+				{ name: "new", targets: [{ override_params: params }] },
+			],
+			logged(params),
+			[
+				"run_prompt_completion",
+				{
+					prompt_id: "p1",
+					variables: {},
+					metadata: { client_id: "c", app: "a", env: "dev" },
+					hyperparameters: params,
+				},
+			],
+		];
+		for (const [tool, args] of writes) {
+			it(`${tool} still removes a URL password from a ${place}`, async () => {
+				await assertRemoved(
+					tool,
+					args,
+					["made-up-user-347", "made-up-password-348"],
+					SCHEMA_ERROR,
+				);
+			});
+		}
+	}
+});
+
+// Only a string that can hold a URL credential is also read as a URL, so a large
+// value masked whole doesn't use up the scrub budget.
+describe("a large schema value masked whole", () => {
+	const values = [
+		...Array<string>(30_000).fill("made-up-default-364"),
+		"h.example/x?api_key=made-up-query-365",
+		"made-up-user-366@h.example",
+		// No `=` or `@` in these, only the percent-encoded forms.
+		"h.example/x%3Fapi_key%3Dmade-up-query-367",
+		"h.example/y%3fapi_key%3dmade-up-query-369",
+		"https%3A%2F%2Fu%3Amade-up-password-368%40h",
+	];
+	const sent = { type: "object", properties: { password: values } };
+	const echo = [
+		"made-up-default-364",
+		"made-up-query-365",
+		"made-up-query-367",
+		"made-up-query-369",
+		"made-up-password-368",
+	];
+
+	it("leaves the error readable, without its secrets", () => {
+		const text = scrubSentCredentials(
+			`rejected ${echo.join(" and ")}; ${SCHEMA_ERROR}`,
+			schemaSecrets([sent]),
+		);
+
+		assertNoSecrets(text, echo, "the error");
+		assert.ok(text.endsWith(SCHEMA_ERROR), text);
+	});
+
+	// A userinfo is found in the whole value too, so only the list itself shows
+	// that `@` and `%40` are read.
+	it("reads as URLs only the strings that can hold a URL credential", () => {
+		const read = ["a=1", "u@h", "x%3Dy", "x%3dy", "u%40h"];
+		const { url } = maskedSecrets(
+			[{ password: [...read, "plain", "a%3Ab", ""] }],
+			redactCredentials,
+		) as { url: string[] };
+
+		assert.deepEqual(url.sort(), [...read].sort());
+	});
+});
+
+// configSecrets runs before every config write, so a large stored config can't
+// be allowed to stall one.
+describe("a stored config with very many checks", () => {
+	const check = { id: "default.jsonSchema", schema: { type: "string" } };
+	const many = (length: number) =>
+		Object.fromEntries(
+			Array.from({ length }, (_, index) => [`c${index}`, check]),
+		);
+	const shapes: Array<[string, Json]> = [
+		["in one input_guardrails entry", { input_guardrails: [many(20_000)] }],
+		[
+			"in as many entries",
+			{ input_guardrails: Array.from({ length: 20_000 }, () => many(1)) },
+		],
+	];
+	for (const [label, config] of shapes) {
+		it(`is read in linear time with its checks ${label}`, () => {
+			const before = JSON.stringify(config);
+			const started = performance.now();
+
+			const { sent } = configSecrets(config) as { sent: Json };
+
+			assert.ok(performance.now() - started < 5000);
+			assert.ok(!JSON.stringify(sent).includes('"schema"'));
+			assert.equal(JSON.stringify(config), before);
+		});
+	}
+
+	it("copes with a schema nested 3,000 levels", () => {
+		let deep: Json = { type: "string" };
+		for (let level = 0; level < 3000; level += 1) {
+			deep = { type: "object", properties: { child: deep } };
+		}
+		const config = { override_params: { guided_json: deep } };
+
+		const { sent } = configSecrets(config) as { sent: Json };
+
+		assert.deepEqual(sent, { override_params: {} });
+		assert.equal(config.override_params.guided_json, deep);
+	});
+});
+
+// The read takes this string for a URL, which a `description` name alone would not.
+describe("a query credential in a schema string with an encoded URL", () => {
+	it("is still removed", async () => {
+		await assertRemoved(
+			"create_guardrail",
+			{
+				name: "hook",
+				checks: [
+					{
+						id: "default.jsonSchema",
+						parameters: {
+							schema: {
+								type: "object",
+								description:
+									"?api_key=made-up-query-351&next=https%3A%2F%2Fa.example",
+							},
+						},
+					},
+				],
+				actions: { deny: true },
+			},
+			["made-up-query-351"],
+			HOST_ERROR,
+		);
+	});
+});
+
+describe("a deeply nested stored config", () => {
+	it("is still written by update_config", async () => {
+		let deep: Json = { type: "string" };
+		for (let level = 0; level < 1500; level += 1) {
+			deep = { type: "object", properties: { child: deep } };
+		}
+		const config = {
+			targets: [{ provider: "openai" }],
+			override_params: { guided_json: deep },
+		};
+		storedRecord = { slug: "pc-1", config };
+
+		const result = await callTool("update_config", {
+			slug: "pc-1",
+			cache_mode: "simple",
+		});
+
+		assert.equal(result.isError, false, result.text.slice(0, 300));
+		const put = calls.find((call) => call.method === "PUT");
+		assert.equal(
+			JSON.stringify(put?.body?.config),
+			JSON.stringify({ ...config, cache: { mode: "simple" } }),
+		);
 	});
 });

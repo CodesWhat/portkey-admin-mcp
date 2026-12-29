@@ -668,12 +668,14 @@ jobs:
           } >>"$GITHUB_OUTPUT"
 
       - name: Attest tarball build provenance
+        id: attest-tarball
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ steps.assets.outputs.tarball }}
 
       - name: Attest MCPB build provenance
         if: needs.package-mcpb.result == 'success'
+        id: attest-mcpb
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ steps.assets.outputs.mcpb }}
@@ -695,6 +697,8 @@ jobs:
           TARBALL: ${{ steps.assets.outputs.tarball }}
           SBOM: ${{ steps.assets.outputs.sbom }}
           MCPB: ${{ steps.assets.outputs.mcpb }}
+          TARBALL_BUNDLE: ${{ steps.attest-tarball.outputs.bundle-path }}
+          MCPB_BUNDLE: ${{ steps.attest-mcpb.outputs.bundle-path }}
         run: |
           set -euo pipefail
 
@@ -712,6 +716,24 @@ jobs:
           if [[ -n "$MCPB" ]]; then
             assets+=("$MCPB")
           fi
+
+          # Ship each signed provenance bundle as <asset>.intoto.jsonl, for
+          # offline lookup and for Scorecard's Signed-Releases check.
+          attach_provenance() {
+            local asset="$1" bundle="$2" copy
+            if [[ ! -s "$bundle" ]]; then
+              echo "Missing or empty provenance bundle for $(basename "$asset")" >&2
+              exit 1
+            fi
+            copy="${RUNNER_TEMP}/$(basename "$asset").intoto.jsonl"
+            cp "$bundle" "$copy"
+            assets+=("$copy")
+          }
+          attach_provenance "$TARBALL" "$TARBALL_BUNDLE"
+          if [[ -n "$MCPB" ]]; then
+            attach_provenance "$MCPB" "$MCPB_BUNDLE"
+          fi
+
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
 
   publish-registry:

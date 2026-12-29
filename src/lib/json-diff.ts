@@ -21,6 +21,13 @@ export interface DiffJsonOptions {
 	isSensitiveKey?: (key: string) => boolean;
 	mask?: (value: unknown, key?: string) => unknown;
 	redact?: (value: unknown, key?: string) => unknown;
+	/**
+	 * Masked copies of `before` and `after`, in the same shapes. Changes are
+	 * still found on the raw values, but each one reports what the copies hold at
+	 * its path, and `mask` and `redact` aren't used. A change inside an object or
+	 * array that a copy has replaced whole is reported there.
+	 */
+	shown?: ShownValues;
 	/** Stop walking once this many changes are collected. Unbounded when unset. */
 	maxChanges?: number;
 	/**
@@ -29,6 +36,11 @@ export interface DiffJsonOptions {
 	 * Unbounded when unset.
 	 */
 	maxBytes?: number;
+}
+
+interface ShownValues {
+	before: unknown;
+	after: unknown;
 }
 
 export interface BoundedJsonDiff {
@@ -111,6 +123,7 @@ function emit(
 	before: unknown,
 	after: unknown,
 	key: string | undefined,
+	shown: ShownValues | undefined,
 ): void {
 	if (state.truncated) return;
 	const { mask, redact, maxChanges, maxBytes } = state.options;
@@ -136,9 +149,24 @@ function emit(
 		return redact ? redact(value, key) : value;
 	};
 	const change: JsonChange = { path, op };
-	if (op !== "add") change.before = show(before);
-	if (op !== "remove") change.after = show(after);
+	if (op !== "add") change.before = shown ? shown.before : show(before);
+	if (op !== "remove") change.after = shown ? shown.after : show(after);
 	state.out.push(change);
+}
+
+/** The masked copies one level down, at `key`. */
+function within(
+	shown: ShownValues | undefined,
+	key: string | number,
+): ShownValues | undefined {
+	const at = (value: unknown) =>
+		isRecord(value) ? ownValue(value, String(key)) : undefined;
+	return shown && { before: at(shown.before), after: at(shown.after) };
+}
+
+/** True when the masked copy has a plain value where there's an object. */
+function isHidden(value: unknown, shown: unknown): boolean {
+	return isRecord(value) && !isRecord(shown);
 }
 
 function walk(
@@ -148,15 +176,26 @@ function walk(
 	sensitive: boolean,
 	state: WalkState,
 	key: string | undefined,
+	shown: ShownValues | undefined,
 ): void {
 	if (state.truncated) return;
 	if (before === undefined && after === undefined) return;
 	if (before === undefined) {
-		emit(state, sensitive, path, "add", before, after, key);
+		emit(state, sensitive, path, "add", before, after, key, shown);
 		return;
 	}
 	if (after === undefined) {
-		emit(state, sensitive, path, "remove", before, after, key);
+		emit(state, sensitive, path, "remove", before, after, key, shown);
+		return;
+	}
+	// Going further in would put names from a hidden value into the paths.
+	if (
+		shown &&
+		(isHidden(before, shown.before) || isHidden(after, shown.after))
+	) {
+		if (diffJsonBounded(before, after, { maxChanges: 1 }).changes.length > 0) {
+			emit(state, sensitive, path, "replace", before, after, key, shown);
+		}
 		return;
 	}
 
@@ -170,6 +209,7 @@ function walk(
 				sensitive,
 				state,
 				undefined,
+				within(shown, i),
 			);
 		}
 		for (let i = shared; i < after.length && !state.truncated; i++) {
@@ -181,6 +221,7 @@ function walk(
 				undefined,
 				after[i],
 				undefined,
+				within(shown, i),
 			);
 		}
 		for (let i = shared; i < before.length && !state.truncated; i++) {
@@ -192,6 +233,7 @@ function walk(
 				before[i],
 				undefined,
 				undefined,
+				within(shown, i),
 			);
 		}
 		return;
@@ -199,7 +241,7 @@ function walk(
 
 	if (isRecord(before) && isRecord(after)) {
 		if (Array.isArray(before) || Array.isArray(after)) {
-			emit(state, sensitive, path, "replace", before, after, key);
+			emit(state, sensitive, path, "replace", before, after, key, shown);
 			return;
 		}
 		const keys = new Set([...definedKeys(before), ...definedKeys(after)]);
@@ -217,6 +259,7 @@ function walk(
 				// Below a sensitive key the name is dropped, so `mask` is told a key
 				// only for a change at the sensitive key itself.
 				sensitive ? undefined : key,
+				within(shown, key),
 			);
 		}
 		return;
@@ -225,7 +268,7 @@ function walk(
 	// Primitives, null, and any mismatch of kind (object vs array, null vs
 	// object, string vs number) replace the value at this path as a whole.
 	if (before !== after) {
-		emit(state, sensitive, path, "replace", before, after, key);
+		emit(state, sensitive, path, "replace", before, after, key, shown);
 	}
 }
 
@@ -255,6 +298,6 @@ export function diffJsonBounded(
 	options: DiffJsonOptions = {},
 ): BoundedJsonDiff {
 	const state: WalkState = { out: [], options, bytes: 0, truncated: false };
-	walk(before, after, "", false, state, undefined);
+	walk(before, after, "", false, state, undefined, options.shown);
 	return { changes: state.out, truncated: state.truncated };
 }

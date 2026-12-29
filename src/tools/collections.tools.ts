@@ -15,7 +15,7 @@ const COLLECTIONS_TOOL_SCHEMAS = {
 		name: z
 			.string()
 			.describe(
-				"Collection name (e.g., 'hourlink', 'apizone', 'research-pilot')",
+				"Collection name (e.g., 'sample-app', 'docs-bot', 'search-assistant')",
 			),
 		workspace_id: z
 			.string()
@@ -53,7 +53,7 @@ export function registerCollectionsTools(
 		"list_collections",
 		{
 			description:
-				"List prompt collections in the workspace, optionally filtering by name or workspace. Returns ids, names, slugs, parent collection ids, and timestamps so you can choose a collection_id before create_prompt, get_collection, or list_prompts.",
+				"List prompt collections in the workspace, optionally filtering by name or workspace. Returns ids, names, slugs, parent collection ids, default flag, status, child and prompt counts, and timestamps so you can choose a collection_id before create_prompt, get_collection, or list_prompts.",
 			inputSchema: COLLECTIONS_TOOL_SCHEMAS.listCollections,
 		},
 		async (params) => {
@@ -71,6 +71,9 @@ export function registerCollectionsTools(
 					slug: collection.slug,
 					workspace_id: collection.workspace_id,
 					parent_collection_id: collection.parent_collection_id,
+					is_default: collection.is_default,
+					status: collection.status,
+					collection_details: collection.collection_details,
 					created_at: collection.created_at,
 					last_updated_at: collection.last_updated_at,
 				})),
@@ -101,7 +104,7 @@ export function registerCollectionsTools(
 		"get_collection",
 		{
 			description:
-				"Fetch one collection by id or slug and return its name, slug, workspace, parent collection id, child collections with prompt counts, and timestamps. Use list_collections when browsing and get_collection when you already know the target.",
+				"Fetch one collection by id or slug and return its name, slug, workspace, parent collection id, default flag, status, child collections with prompt counts, and timestamps. Use list_collections when browsing and get_collection when you already know the target.",
 			inputSchema: COLLECTIONS_TOOL_SCHEMAS.getCollection,
 		},
 		async (params) => {
@@ -114,6 +117,8 @@ export function registerCollectionsTools(
 				slug: collection.slug,
 				workspace_id: collection.workspace_id,
 				parent_collection_id: collection.parent_collection_id,
+				is_default: collection.is_default,
+				status: collection.status,
 				child_collections: collection.child_collections,
 				created_at: collection.created_at,
 				last_updated_at: collection.last_updated_at,
