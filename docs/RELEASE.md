@@ -155,8 +155,8 @@ MCPB attestations, install from `@rc`, and run the smoke checks on the published
 artifacts. MCP Registry publication and Vercel production builds are reserved
 for stable versions. Preview deployments can build the candidate. Refresh the
 stable catalogs when the GA tag ships.
-Keep Renovate on the currently published minor line through the candidate.
-Roll its base branch forward with the stable minor release.
+Renovate already targets the new line by then. Patch the published minor by hand
+on its own `dev/<minor>` branch until the stable release.
 
 When the optional live smoke step runs, check its tenant access summary. It
 reports verified access when a workspace, configuration, or API key list
