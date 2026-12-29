@@ -30,7 +30,7 @@ release until that reference and the release notes say so.
 ### Removed
 
 - **Breaking:** `get_api_key` no longer takes `reveal`. Portkey ignores it since backend 1.32.1, and only shows a raw key to signed-in users.
-- **Breaking:** Clerk authentication (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings are gone, and `/auth/info` no longer returns a `clerk` object. This comes ahead of the 2027-01-31 date announced earlier. A server still set to `clerk` fails to start. Set `MCP_AUTH_MODE=bearer` and `MCP_AUTH_TOKEN` before you upgrade. See the migration notes in [COMPATIBILITY.md](COMPATIBILITY.md).
+- **Breaking:** Clerk authentication (`MCP_AUTH_MODE=clerk`) and its `CLERK_*` settings are gone, and `/auth/info` no longer returns a `clerk` object. This comes ahead of the 2027-01-31 date announced earlier. An HTTP server still set to `clerk` fails to start. Set `MCP_AUTH_MODE=bearer` and `MCP_AUTH_TOKEN` before you upgrade. See the migration notes in [COMPATIBILITY.md](COMPATIBILITY.md).
 - `jose` is no longer a runtime dependency.
 
 ### Fixed

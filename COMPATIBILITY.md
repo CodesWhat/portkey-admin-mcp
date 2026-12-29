@@ -50,7 +50,7 @@ upgrade to 0.15.0.
 ## Migration notes
 
 0.18.0 removes Clerk authentication (`MCP_AUTH_MODE=clerk`), deprecated since
-0.16.10. A server still set to `clerk` fails to start and doesn't fall back to
+0.16.10. An HTTP server still set to `clerk` fails to start and doesn't fall back to
 another mode. To migrate, set `MCP_AUTH_MODE=bearer`, configure
 `MCP_AUTH_TOKEN` with a long random value, and update clients to send it as an
 Authorization Bearer credential over HTTPS. Remove the `CLERK_*` settings, which
