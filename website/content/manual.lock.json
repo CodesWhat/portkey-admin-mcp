@@ -1,60 +1,60 @@
 {
-  "commit": "1052f2c5763581722efdbafd2c2fc93c4e110962",
-  "tag": "v0.17.3",
+  "commit": "a198990050b83a825bcc3ca8b2652bd252a8422a",
+  "tag": "v0.18.0",
   "pages": [
     {
       "source": "README.md",
       "route": "/docs/manual",
-      "sourceSha256": "5fb9b07e99f4aa2151b2616c159cd639297a1299bbd5a7c6b51d7ca354e83a80",
-      "generatedSha256": "c6af506aca4a7d2c9aaf44e5b30c9cc45c845d24a82c0efa0eff28aa8b5fe2c6"
+      "sourceSha256": "f7e3896c9a2ef2529986cb6ace1543cb5346e1d8292c686832af717860092be5",
+      "generatedSha256": "eef8b331b5065b5382958a2a52afa938466080ece4e0ef4e1f4b965ce3712b37"
     },
     {
       "source": "ENDPOINTS.md",
       "route": "/docs/tools",
-      "sourceSha256": "c946ba7ed5b30faf8bf9a43eea2d0b4ecbd81063ef764ee69399c8db8bd3d0e9",
-      "generatedSha256": "a5a277caa1df2b360dc3f810d0c60317a9523fee8049254e5c27525e5c3b09f1"
+      "sourceSha256": "f9d2b7c55e95d4435f4f95996fc099337b8278edabfd074415d615dc04c73f26",
+      "generatedSha256": "5986029b3d3e33c74e51bcf578d79ffb550b28b6c81f617c3d679df9ea83071a"
     },
     {
       "source": "COMPATIBILITY.md",
       "route": "/docs/compatibility",
-      "sourceSha256": "31604df8372cfdd8db51ec5da6084023a293943f4c489308000d0d3a9824a1ac",
-      "generatedSha256": "e188dde0ff9dd3b0e284062fa4e21f564236c5c0aeca7157ddd941584e108939"
+      "sourceSha256": "ee8eb638ed113f82341cc4a536c0dfd967ccdee2fb1b682f6ab171ca8e3f8d04",
+      "generatedSha256": "4c59a10194ab287fc157dcce75c6aaa5d41152219aad1e140153a7696678ffd6"
     },
     {
       "source": "docs/ARCHITECTURE.md",
       "route": "/docs/architecture",
-      "sourceSha256": "aac091bab84a19213b35230f7c71acfda74234391ba14ad8b46a631688b4c7bc",
-      "generatedSha256": "b777028b22702405caface1405de1f1222573e638c9d0b776657461d9c8077c8"
+      "sourceSha256": "c89569dd05b78fbe5b3264bef31f3eefbcb06323d133ab183f8ec8ffb0308a61",
+      "generatedSha256": "7d152fc96364db51ff5d011ad6420cbceabe0d3c3aabbb509f0dec0f5ddc8f2b"
     },
     {
       "source": "docs/VERCEL_DEPLOYMENT.md",
       "route": "/docs/http-deployment",
-      "sourceSha256": "2aa9e5f1b2348e792ededb8739f37ee095c094b359c8204c4fb37496198ff438",
-      "generatedSha256": "30521ecabc3823171ddb8e53d6a0dac7079c5a9534bb754184d995407cb8baa5"
+      "sourceSha256": "e3ed63c35397133118587d3bb97fe587fcea511d000df014a02d53935d339c45",
+      "generatedSha256": "d6a10594b00c4a1521e1f59598fdfa717b1ae4f5feb5b4b93ffe36ee977384a4"
     },
     {
       "source": "SECURITY-ASSURANCE.md",
       "route": "/docs/security",
-      "sourceSha256": "9b8375b4843e4eaca8173e37cd11cb86b4390172e25370daec25d87e48f88045",
-      "generatedSha256": "aab2b496b95d362b5e1a88ba0c32e6991a02bddac42c4e1693538cc20ed7b1e0"
+      "sourceSha256": "7760708e19115b264d92e917927c708a6fbc9ffad8cc676203496bc245b2c1b5",
+      "generatedSha256": "4c44776587e3a4f060584e200d3139c171d4b9e14eaf1b3c2977b17c798aa80f"
     },
     {
       "source": "docs/PRISMA_AIRS_INTEROPERABILITY.md",
       "route": "/docs/prisma-airs",
       "sourceSha256": "58bd2f6cebac2274d00cdeb822a05cc0c8cc6545f6eb76fef2f9c98668d094ba",
-      "generatedSha256": "20b2479e23b1872d45c1cddd76d0468aed478a911edaf5cf1a85e3dae390282a"
+      "generatedSha256": "43e6865b0acfbb6526fb624e2b4c0953b9241d8c22699f1caedae57772ef6a5b"
     },
     {
       "source": "docs/DISTRIBUTION.md",
       "route": "/docs/distribution",
-      "sourceSha256": "989cc401e624927b5aee7c7ec07d85141359b993ccfbe784b84cd8e4559be27a",
-      "generatedSha256": "d06a57522678996671919cdd04f9187d4e02b98ccf147aa497c82013b5d28972"
+      "sourceSha256": "93b672de1690a0223c2de8dfa2176ae56d7dcd783d21e2b4fbd3d50069510f8b",
+      "generatedSha256": "10bad2221cf1f51d73b69965351da7beb1de311c318f147e1016d5199fd890e5"
     },
     {
       "source": "docs/VERIFY_RELEASE.md",
       "route": "/docs/verify-release",
       "sourceSha256": "b990d61a1264d49a6fc1b9106e93df9d53aa71d1e8fb1067d967b0593e596cf8",
-      "generatedSha256": "2667ee95e25c35d08ed08c0aef3165043f6e57058933d5461a55e076f39a8592"
+      "generatedSha256": "bed2712b85c20823c592041d6bc8d034e95775abf201f79332c0fc5a5657b262"
     }
   ]
 }
