@@ -80,6 +80,9 @@ In 0.18.0, tools refuse a top-level argument they don't declare. The error names
 the argument, and nothing is sent to Portkey. Remove extra arguments from your
 calls before you upgrade.
 
+A bad `PORTKEY_TOOL_DOMAINS` or `PORTKEY_BASE_URL` value stops the stdio server
+at startup in 0.18.0. Before, the server started and then failed every request.
+
 ## Interrupted requests
 
 The SDK v2 server keeps older `initialize` clients working on `/mcp` without

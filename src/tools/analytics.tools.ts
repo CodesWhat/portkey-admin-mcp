@@ -681,7 +681,7 @@ export function registerAnalyticsTools(
 		"get_cache_summary",
 		{
 			description:
-				"Enterprise-gated. Get cache summary metrics for a workspace or organisation and time range: hits, average cache-hit latency, total requests, and percentage speedup. Choose workspace_slug, include_all_workspaces=true, or exclude_workspace_slugs. Use the graph cache tools when you need changes over time instead of one aggregate.",
+				"Get cache summary metrics for a workspace or organisation and time range: hits, average cache-hit latency, total requests, and percentage speedup. Choose workspace_slug, include_all_workspaces=true, or exclude_workspace_slugs. Use the graph cache tools when you need changes over time instead of one aggregate.",
 			inputSchema: cacheSummarySchema,
 		},
 		async (params) => {
@@ -773,7 +773,7 @@ export function registerAnalyticsTools(
 		"get_analytics_group_providers",
 		{
 			description:
-				"Enterprise-gated. Get provider-grouped analytics for one workspace or organisation-wide and a time range with selectable metrics, ordering, pagination, and optional total count. Choose workspace_slug, include_all_workspaces=true, or exclude_workspace_slugs. Use this when comparing provider traffic or reliability; requested metric fields are preserved in each provider row.",
+				"Get provider-grouped analytics for one workspace or organisation-wide and a time range with selectable metrics, ordering, pagination, and optional total count. Choose workspace_slug, include_all_workspaces=true, or exclude_workspace_slugs. Use this when comparing provider traffic or reliability; requested metric fields are preserved in each provider row.",
 			inputSchema: providerGroupAnalyticsSchema,
 		},
 		async (params) => {

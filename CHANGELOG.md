@@ -20,10 +20,12 @@ release until that reference and the release notes say so.
 - Log exports can include `api_key_id`.
 - `next_usage_reset_at` on the create and update tools for API keys, virtual keys and providers.
 - `grouped_gateway_base_url` on `register_deployment` and `update_deployment`.
+- `portkey-admin-mcp --help` (`-h`) and `--version` (`-v`) print and exit, without an API key or starting the server.
 
 ### Changed
 
 - **Breaking:** tools refuse a top-level argument they don't know, instead of ignoring it. The error names the argument and nothing is sent.
+- The stdio server checks `PORTKEY_TOOL_DOMAINS` and `PORTKEY_BASE_URL` at startup and exits on a bad value. A server that used to start with a typo there, and fail on each request, now stops.
 
 ### Removed
 
@@ -31,6 +33,9 @@ release until that reference and the release notes say so.
 
 ### Fixed
 
+- When a bad setting stops the stdio server, it prints a one-line message instead of a stack trace.
+- The error investigation runbook no longer reads as if only the provider grouping needs Enterprise. Every analytics tool does.
+- Eight deployment and analytics tool descriptions said "Enterprise-gated" twice.
 - `insert_log` no longer says "Successfully" when Portkey answers `success: false`.
 - Log and audit reads mask three more forms: JSON search text that was cut off and has a `value` member, the value after a credential name in a flat list like `["api_key", "..."]`, and the user and password in a query value like `?next=//user:password@host`, percent-encoded or not.
 - The error from a failed write no longer shows the password of an `http:user:pass@host` URL in a schema or tool description, or a piece of 8 or more characters from a URL value you sent that was cut at a `;`.

@@ -285,6 +285,15 @@ describe("enterprise note", () => {
 	});
 });
 
+describe("enterprise wording", () => {
+	it("says Enterprise-gated once in each gated description", () => {
+		for (const [name, tool] of register()) {
+			const description = tool.config.description as string;
+			assert.ok(description.split("Enterprise-gated").length <= 2, name);
+		}
+	});
+});
+
 describe("result envelope", () => {
 	it("wraps a plain payload as ok/data and mirrors it in the text", async () => {
 		const result = await egressEntry({ id: "e1" }).handler({ id: "e1" }, {});

@@ -24,7 +24,7 @@ import {
 	TOOL_DOMAIN_NAMES,
 	type ToolDomain,
 } from "../tools/index.js";
-import { parseStrictBooleanFlag } from "./config.js";
+import { ConfigError, parseStrictBooleanFlag } from "./config.js";
 import { Logger } from "./logger.js";
 import { registerRunbookPrompts } from "./runbook-prompts.js";
 
@@ -43,7 +43,7 @@ function readPackageVersion(): string {
 	return "0.0.0";
 }
 
-const PACKAGE_VERSION = readPackageVersion();
+export const PACKAGE_VERSION = readPackageVersion();
 const SERVER_INSTRUCTIONS =
 	"Portkey Admin API server. Use list_* tools for discovery and get_* tools for details. " +
 	"Analytics tools require time_of_generation_min/max. " +
@@ -177,7 +177,7 @@ export function parseConfiguredToolDomains(
 		.filter((value) => value.length > 0);
 
 	if (requestedDomains.length === 0) {
-		throw new Error(
+		throw new ConfigError(
 			`Invalid PORTKEY_TOOL_DOMAINS value. Expected one or more domains from: ${TOOL_DOMAIN_NAMES.join(", ")}`,
 		);
 	}
@@ -186,7 +186,7 @@ export function parseConfiguredToolDomains(
 		(value): value is string => !isToolDomain(value),
 	);
 	if (invalidDomains.length > 0) {
-		throw new Error(
+		throw new ConfigError(
 			`Unknown tool domains in PORTKEY_TOOL_DOMAINS: ${invalidDomains.join(", ")}. Valid domains: ${TOOL_DOMAIN_NAMES.join(", ")}`,
 		);
 	}
@@ -249,7 +249,7 @@ export function parseToolMode(
 		return mode;
 	}
 
-	throw new Error(
+	throw new ConfigError(
 		`Invalid PORTKEY_TOOL_MODE value: ${trimmed}. Must be 'full' or 'discover'`,
 	);
 }
@@ -309,7 +309,7 @@ export function resolveToolNameFilter(
 		}
 	}
 	if (problems.length > 0) {
-		throw new Error(
+		throw new ConfigError(
 			`Unknown tool names in ${problems.join("; ")}. Names must match a tool exactly`,
 		);
 	}
@@ -351,7 +351,7 @@ function assertToolsRegistered(
 		"PORTKEY_TOOL_DOMAINS",
 		...(readOnly ? ["PORTKEY_READ_ONLY"] : []),
 	];
-	throw new Error(
+	throw new ConfigError(
 		`${listVars.join(" and ")} leave no tools registered after combining with ${alongside.join(" and ")}. Widen the lists or the other filters`,
 	);
 }

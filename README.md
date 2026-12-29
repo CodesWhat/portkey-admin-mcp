@@ -143,6 +143,8 @@ Set `PORTKEY_TOOL_DOMAINS` in the server's `env` (for example `"PORTKEY_TOOL_DOM
 PORTKEY_API_KEY=your_key npx -y portkey-admin-mcp
 ```
 
+`--help` lists the main environment variables and `--version` prints the version. Neither needs an API key.
+
 To expose only a focused subset of tools in stdio clients, set `PORTKEY_TOOL_DOMAINS`:
 
 ```bash
