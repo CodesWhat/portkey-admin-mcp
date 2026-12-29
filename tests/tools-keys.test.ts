@@ -1639,10 +1639,10 @@ describe("key usage limit type and reset cadence", () => {
 });
 
 // ---------------------------------------------------------------------------
-// allowed_ips and reveal
+// allowed_ips and get_api_key
 // ---------------------------------------------------------------------------
 
-describe("api key allowed_ips and reveal", () => {
+describe("api key allowed_ips and get_api_key", () => {
 	const KEY_ID = "550e8400-e29b-41d4-a716-446655440000";
 
 	function setupFetch(responseBody: unknown) {
@@ -1719,10 +1719,10 @@ describe("api key allowed_ips and reveal", () => {
 		}
 	});
 
-	it("get_api_key with reveal=true requests ?reveal=true and returns the key", async () => {
+	it("get_api_key sends no query string and never returns the key value", async () => {
 		const ctx = setupFetch({
 			id: KEY_ID,
-			key: "raw-secret",
+			key: "pk-made-up-raw-value",
 			allowed_ips: ["203.0.113.10"],
 		});
 		try {
@@ -1732,32 +1732,35 @@ describe("api key allowed_ips and reveal", () => {
 			})) as { content: Array<{ text: string }> };
 			assert.equal(
 				ctx.calls[0]?.url,
-				`https://api.example.com/v1/api-keys/${KEY_ID}?reveal=true`,
+				`https://api.example.com/v1/api-keys/${KEY_ID}`,
 			);
-			const payload = JSON.parse(result.content[0]?.text ?? "{}");
-			assert.equal(payload.key, "raw-secret");
+			const text = result.content[0]?.text ?? "{}";
+			assert.equal(text.includes("pk-made-up-raw-value"), false);
+			const payload = JSON.parse(text);
+			assert.equal("key" in payload, false);
 			assert.deepEqual(payload.allowed_ips, ["203.0.113.10"]);
 		} finally {
 			ctx.restore();
 		}
 	});
 
-	it("get_api_key without reveal sends no query string and omits the key", async () => {
-		const ctx = setupFetch({ id: KEY_ID, key: "masked", allowed_ips: null });
-		try {
-			const result = (await ctx.callbacks.get("get_api_key")?.({
-				id: KEY_ID,
-			})) as { content: Array<{ text: string }> };
-			assert.equal(
-				ctx.calls[0]?.url,
-				`https://api.example.com/v1/api-keys/${KEY_ID}`,
-			);
-			const payload = JSON.parse(result.content[0]?.text ?? "{}");
-			assert.equal("key" in payload, false);
-			assert.equal(payload.allowed_ips, null);
-		} finally {
-			ctx.restore();
-		}
+	it("get_api_key does not declare a reveal argument", () => {
+		let schema: Record<string, unknown> = {};
+		registerKeysTools(
+			{
+				registerTool(name: string, config: { inputSchema?: object }) {
+					if (name === "get_api_key") {
+						const input = config.inputSchema as {
+							shape?: Record<string, unknown>;
+						};
+						schema = input.shape ?? (input as Record<string, unknown>);
+					}
+					return {};
+				},
+			} as never,
+			{ keys: {} } as never,
+		);
+		assert.deepEqual(Object.keys(schema), ["id"]);
 	});
 
 	it("list_api_keys keeps allowed_ips in the lean projection", async () => {
@@ -1992,4 +1995,108 @@ describe("keys tools mutation-testing guards", () => {
 		assert.equal(payload.key, "new-secret");
 		assert.equal(payload.key_transition_expires_at, "2026-12-12T01:00:00.000Z");
 	});
+});
+
+describe("key next_usage_reset_at", () => {
+	const AT = "2031-01-01T00:00:00Z";
+	const STORED = "2030-01-01T00:00:00Z";
+	const ID = "550e8400-e29b-41d4-a716-446655440000";
+	const stored = {
+		type: "cost",
+		credit_limit: 10,
+		periodic_reset: "monthly",
+		next_usage_reset_at: STORED,
+	};
+
+	const tools = [
+		{
+			name: "create_virtual_key",
+			args: { name: "k", provider: "openai", key: "made-up" },
+		},
+		{ name: "update_virtual_key", args: { slug: "vk" } },
+		{
+			name: "create_api_key",
+			args: {
+				name: "k",
+				type: "organisation",
+				sub_type: "service",
+				organisation_id: "org-1",
+				scopes: ["logs.view"],
+			},
+		},
+		{ name: "update_api_key", args: { id: ID } },
+	];
+
+	function setup() {
+		const sent: Array<Record<string, unknown> | undefined> = [];
+		const schemas = new Map<string, z.ZodRawShape>();
+		const write = async (...args: unknown[]) => {
+			const body = args.at(-1) as { usage_limits?: Record<string, unknown> };
+			sent.push(body.usage_limits);
+			return { success: true, data: { slug: "vk" } };
+		};
+		const keys = {
+			createVirtualKey: write,
+			updateVirtualKey: write,
+			createApiKey: write,
+			updateApiKey: write,
+			getVirtualKey: async () => ({ usage_limits: stored }),
+			getApiKey: async () => ({ usage_limits: stored }),
+		};
+		const callbacks = registerToolCallbacks((server) => {
+			registerKeysTools(server as never, { keys } as never);
+		});
+		registerKeysTools(
+			{
+				registerTool(name: string, config: { inputSchema: z.ZodRawShape }) {
+					schemas.set(name, config.inputSchema);
+					return {};
+				},
+			} as never,
+			{ keys } as never,
+		);
+		return { sent, callbacks, schemas };
+	}
+
+	for (const { name, args } of tools) {
+		it(`${name} sends a supplied value and validates it`, async () => {
+			const { sent, callbacks, schemas } = setup();
+			await callbacks.get(name)?.({ ...args, next_usage_reset_at: AT });
+			assert.equal(sent[0]?.next_usage_reset_at, AT);
+
+			const field = schemas.get(name)?.next_usage_reset_at as z.ZodType;
+			assert.equal(field.safeParse(AT).success, true);
+			assert.equal(field.safeParse(undefined).success, true);
+			for (const bad of ["tomorrow", "2031-01-01", null]) {
+				assert.equal(field.safeParse(bad).success, false, String(bad));
+			}
+		});
+	}
+
+	for (const { name, args } of tools.filter((tool) =>
+		tool.name.startsWith("create_"),
+	)) {
+		it(`${name} leaves it out when not supplied`, async () => {
+			const { sent, callbacks } = setup();
+			await callbacks.get(name)?.({ ...args, credit_limit: 5 });
+			assert.ok(sent[0] && !("next_usage_reset_at" in sent[0]));
+		});
+	}
+
+	for (const { name, args } of tools.filter((tool) =>
+		tool.name.startsWith("update_"),
+	)) {
+		it(`${name} keeps the stored value, and a supplied one wins with a cadence change`, async () => {
+			const { sent, callbacks } = setup();
+			await callbacks.get(name)?.({ ...args, credit_limit: 5 });
+			assert.equal(sent[0]?.next_usage_reset_at, STORED);
+			await callbacks.get(name)?.({
+				...args,
+				periodic_reset: "weekly",
+				next_usage_reset_at: AT,
+			});
+			assert.equal(sent[1]?.next_usage_reset_at, AT);
+			assert.equal(sent[1]?.periodic_reset, "weekly");
+		});
+	}
 });

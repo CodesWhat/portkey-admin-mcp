@@ -227,6 +227,7 @@ describe("annotation inference", () => {
 		["delete_config", false, true, false],
 		["remove_workspace_member", false, true, false],
 		["cancel_log_export", false, true, false],
+		["delete_log_export", false, true, false],
 		["reset_usage_limit_entity", false, true, false],
 		["update_collection", false, true, false],
 		["archive_deployment", false, true, false],
@@ -280,6 +281,15 @@ describe("enterprise note", () => {
 		for (const name of ["list_configs", TOOL, "create_collection"]) {
 			const description = tools.get(name)?.config.description as string;
 			assert.ok(!description.includes("Enterprise-gated"), name);
+		}
+	});
+});
+
+describe("enterprise wording", () => {
+	it("says Enterprise-gated once in each gated description", () => {
+		for (const [name, tool] of register()) {
+			const description = tool.config.description as string;
+			assert.ok(description.split("Enterprise-gated").length <= 2, name);
 		}
 	});
 });

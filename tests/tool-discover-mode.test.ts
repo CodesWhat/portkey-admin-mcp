@@ -119,6 +119,7 @@ const FULL_MODE_TOOL_NAMES = [
 	"delete_guardrail",
 	"delete_integration",
 	"delete_integration_model",
+	"delete_log_export",
 	"delete_mcp_integration",
 	"delete_mcp_server",
 	"delete_prompt",
@@ -518,7 +519,7 @@ describe("PORTKEY_TOOL_MODE parsing", () => {
 
 describe("full mode is unchanged", () => {
 	it("lists exactly the base commit's tool names and count when the mode is unset, empty or full", async () => {
-		assert.equal(FULL_MODE_TOOL_NAMES.length, 226);
+		assert.equal(FULL_MODE_TOOL_NAMES.length, 227);
 		const envs: Array<Record<string, string>> = [
 			{},
 			{ PORTKEY_TOOL_MODE: "" },
@@ -527,7 +528,7 @@ describe("full mode is unchanged", () => {
 		for (const env of envs) {
 			const { client } = await connect(env);
 			const names = await listedNames(client);
-			assert.equal(names.length, 226);
+			assert.equal(names.length, 227);
 			assert.deepEqual(names, FULL_MODE_TOOL_NAMES);
 			assert.equal(
 				names.some((name) => DISCOVER_TOOL_NAMES.some((d) => d === name)),
@@ -619,7 +620,7 @@ describe("describe_tool", () => {
 		const full = await connectFull();
 		const { client } = await connectDiscover();
 		const { tools } = await full.client.listTools();
-		assert.equal(tools.length, 226);
+		assert.equal(tools.length, 227);
 
 		for (const tool of tools) {
 			const result = await callDirect(client, "describe_tool", {
@@ -656,7 +657,7 @@ describe("call_tool", () => {
 		const full = await connectFull();
 		const { client } = await connectDiscover();
 		const { tools } = await full.client.listTools();
-		assert.equal(tools.length, 226);
+		assert.equal(tools.length, 227);
 
 		let succeeded = 0;
 		let invalidArguments = 0;
@@ -686,7 +687,7 @@ describe("call_tool", () => {
 		assert.ok(succeeded > 0, "no tool succeeded with {}");
 		assert.ok(invalidArguments > 0, "no tool rejected {}");
 		assert.ok(reachedUpstream > 0, "no tool reached the upstream stub");
-		assert.equal(succeeded + invalidArguments + otherErrors, 226);
+		assert.equal(succeeded + invalidArguments + otherErrors, 227);
 	});
 
 	it("matches a direct call for valid arguments, upstream requests included", async () => {
@@ -827,7 +828,7 @@ describe("filters apply to discover mode", () => {
 		const { allowed, client } = await assertMatchesFullMode({
 			PORTKEY_READ_ONLY: "true",
 		});
-		assert.ok(allowed.size > 0 && allowed.size < 226);
+		assert.ok(allowed.size > 0 && allowed.size < 227);
 		assert.equal(allowed.has("update_config"), false);
 
 		const { tools, total } = await search(client, "config", 50);
@@ -861,7 +862,7 @@ describe("filters apply to discover mode", () => {
 		const { allowed, client } = await assertMatchesFullMode({
 			PORTKEY_TOOLS_EXCLUDE: "list_configs, update_config",
 		});
-		assert.equal(allowed.size, 224);
+		assert.equal(allowed.size, 225);
 		assert.equal(allowed.has("list_configs"), false);
 
 		const names = (await search(client, "config", 50)).tools.map(
@@ -1066,7 +1067,7 @@ describe("search_tools", () => {
 				hits.set(hit.name, hit);
 			}
 		}
-		assert.equal(hits.size, 226);
+		assert.equal(hits.size, 227);
 		for (const hit of hits.values()) {
 			assert.ok(
 				hit.summary.length <= 160,
@@ -1286,6 +1287,8 @@ describe("call_tool applies the input element budget to the inner arguments", ()
 	// not eat into the target's own budget.
 	const BUDGET = 10_000;
 	// list_configs { current_page, padding } has two members before the padding.
+	// padding is undeclared: under the cap the schema refuses it, which shows the
+	// budget, checked first, let it through.
 	const BASE_MEMBERS = 2;
 
 	function flatPadding(elements: number): unknown[] {
@@ -1316,13 +1319,7 @@ describe("call_tool applies the input element budget to the inner arguments", ()
 
 	it("accepts exactly the cap and rejects one over, the same as a direct call", async () => {
 		const atCap = await bothWays(flatPadding(BUDGET - BASE_MEMBERS));
-		assert.notEqual(atCap.direct.isError, true, "direct call at the cap");
-		assert.ok(atCap.directCalls.length > 0);
-		assert.notEqual(
-			atCap.dispatched.isError,
-			true,
-			`call_tool at the cap: ${JSON.stringify(atCap.dispatched.content).slice(0, 200)}`,
-		);
+		assert.match(textOf(atCap.direct), /Unrecognized key: "padding"/);
 		assert.deepEqual(atCap.dispatched, atCap.direct);
 		assert.deepEqual(atCap.dispatchedCalls, atCap.directCalls);
 
@@ -1351,9 +1348,11 @@ describe("call_tool applies the input element budget to the inner arguments", ()
 		] as const) {
 			const { direct, dispatched, dispatchedCalls, directCalls } =
 				await bothWays(nestedPadding(depth));
-			assert.equal(direct.isError === true, rejected, `direct, depth ${depth}`);
+			const overBudget = (result: CallToolResult) =>
+				/more than the maximum/.test(textOf(result));
+			assert.equal(overBudget(direct), rejected, `direct, depth ${depth}`);
 			assert.equal(
-				dispatched.isError === true,
+				overBudget(dispatched),
 				rejected,
 				`call_tool, depth ${depth}`,
 			);
@@ -2042,7 +2041,7 @@ describe("discover mode over HTTP", () => {
 				"call_tool",
 			]);
 			process.env.PORTKEY_TOOL_MODE = "full";
-			assert.equal((await listTools()).length, 226);
+			assert.equal((await listTools()).length, 227);
 		} finally {
 			await runtime.closeHttpApp().catch(() => {});
 			await new Promise<void>((resolveClose) => {

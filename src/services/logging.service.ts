@@ -176,7 +176,8 @@ export type LogExportField =
 	| "mode"
 	| "config"
 	| "prompt_slug"
-	| "metadata";
+	| "metadata"
+	| "api_key_id";
 
 export type LogExportStatus =
 	| "draft"
@@ -454,6 +455,18 @@ export class LoggingService extends BaseService {
 	async cancelLogExport(exportId: string): Promise<LogExportActionResponse> {
 		return this.post<LogExportActionResponse>(
 			`/logs/exports/${this.encodePathSegment(exportId)}/cancel`,
+		);
+	}
+
+	/**
+	 * Delete a log export. The response body isn't documented, so it's ignored
+	 * and may be empty.
+	 */
+	async deleteLogExport(exportId: string): Promise<void> {
+		await this.delete(
+			`/logs/exports/${this.encodePathSegment(exportId)}`,
+			undefined,
+			{ allowEmptyBody: true },
 		);
 	}
 

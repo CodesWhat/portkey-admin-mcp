@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { resolveBaseUrlEnv } from "../lib/base-url.js";
+import { ConfigError } from "../lib/config.js";
 import {
 	buildQueryString,
 	FetchError,
@@ -9,7 +10,7 @@ import {
 	type PortkeyApiError,
 	parseErrorResponse,
 	ResponseBodyTooLargeError,
-	readBoundedJson,
+	readBoundedText,
 } from "../lib/fetch.js";
 import { Logger } from "../lib/logger.js";
 import { isInvalidPathSegment } from "../lib/path-segment.js";
@@ -241,20 +242,20 @@ export function validateUrl(url: string): void {
 		parsed = new URL(url);
 	} catch (error) {
 		if (error instanceof TypeError) {
-			throw new Error(`Invalid base URL: ${url}`);
+			throw new ConfigError(`Invalid base URL: ${url}`);
 		}
 		throw error;
 	}
 
 	if (!["http:", "https:"].includes(parsed.protocol)) {
-		throw new Error(`Invalid URL protocol: ${parsed.protocol}`);
+		throw new ConfigError(`Invalid URL protocol: ${parsed.protocol}`);
 	}
 
 	const allowPrivate = /^(1|true|yes)$/i.test(
 		process.env.PORTKEY_ALLOW_PRIVATE_BASE_URL?.trim() ?? "",
 	);
 	if (!allowPrivate && isPrivateOrLocalHost(parsed.hostname)) {
-		throw new Error(
+		throw new ConfigError(
 			`Refusing to use a loopback or private-network PORTKEY_BASE_URL host: ${parsed.hostname}. ${PRIVATE_BASE_URL_OVERRIDE_HINT}`,
 		);
 	}
@@ -263,7 +264,7 @@ export function validateUrl(url: string): void {
 		process.env.PORTKEY_ALLOW_INSECURE_HTTP?.trim() ?? "",
 	);
 	if (parsed.protocol === "http:" && !allowInsecureHttp) {
-		throw new Error(
+		throw new ConfigError(
 			`Refusing insecure HTTP PORTKEY_BASE_URL: ${parsed.origin}. ${INSECURE_HTTP_OVERRIDE_HINT}`,
 		);
 	}
@@ -275,6 +276,8 @@ interface ExecuteRequestOptions {
 	params?: object;
 	body?: unknown;
 	allowNoContent?: boolean;
+	/** A successful response with no body also counts as no content. */
+	allowEmptyBody?: boolean;
 	baseUrl?: string;
 	authenticate?: boolean;
 	/** Credentials in the body, removed from an error before it is logged. */
@@ -512,7 +515,9 @@ export class BaseService {
 			}
 
 			try {
-				return await readBoundedJson<T>(response, maxBodyBytes);
+				const text = await readBoundedText(response, maxBodyBytes);
+				if (options.allowEmptyBody && text === "") return NO_CONTENT;
+				return JSON.parse(text) as T;
 			} catch (error) {
 				if (error instanceof ResponseBodyTooLargeError) {
 					// Never truncate: a partial JSON body is useless, so say what
@@ -659,10 +664,12 @@ export class BaseService {
 	protected async delete<T>(
 		path: string,
 		params?: object,
+		{ allowEmptyBody = false } = {},
 	): Promise<T | NoContent> {
 		return this.executeRequest<T>("DELETE", path, {
 			params,
 			allowNoContent: true,
+			allowEmptyBody,
 		});
 	}
 

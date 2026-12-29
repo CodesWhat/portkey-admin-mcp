@@ -1967,3 +1967,82 @@ describe("providers tools — list_providers and get_provider curated output", (
 		assert.equal(payload.rate_limits, null);
 	});
 });
+
+describe("provider next_usage_reset_at", () => {
+	const AT = "2031-01-01T00:00:00Z";
+	const STORED = "2030-01-01T00:00:00Z";
+
+	function setup() {
+		const sent: Array<Record<string, unknown> | undefined> = [];
+		const write = async (...args: unknown[]) => {
+			const body = (args.length > 1 ? args[1] : args[0]) as {
+				usage_limits?: Record<string, unknown>;
+			};
+			sent.push(body.usage_limits);
+			return { id: "p1", slug: "p" };
+		};
+		const callbacks = registerToolCallbacks((server) => {
+			registerProvidersTools(
+				server as never,
+				{
+					providers: {
+						createProvider: write,
+						updateProvider: write,
+						getProvider: async () => ({
+							usage_limits: {
+								type: "cost",
+								periodic_reset: "monthly",
+								next_usage_reset_at: STORED,
+							},
+						}),
+					},
+				} as never,
+			);
+		});
+		return { sent, callbacks };
+	}
+
+	const create = { name: "p", integration_id: "int-1" };
+
+	it("sends it on create, only when supplied", async () => {
+		const { sent, callbacks } = setup();
+		const call = callbacks.get("create_provider");
+		await call?.({ ...create, next_usage_reset_at: AT });
+		await call?.({ ...create, credit_limit: 5 });
+		assert.equal(sent[0]?.next_usage_reset_at, AT);
+		assert.ok(sent[1] && !("next_usage_reset_at" in sent[1]));
+	});
+
+	it("keeps the stored value on update, and a supplied one wins with a cadence change", async () => {
+		const { sent, callbacks } = setup();
+		const call = callbacks.get("update_provider");
+		await call?.({ slug: "p", credit_limit: 5 });
+		await call?.({
+			slug: "p",
+			periodic_reset: "weekly",
+			next_usage_reset_at: AT,
+		});
+		assert.equal(sent[0]?.next_usage_reset_at, STORED);
+		assert.equal(sent[1]?.next_usage_reset_at, AT);
+		assert.equal(sent[1]?.periodic_reset, "weekly");
+	});
+
+	it("rejects a bad value and names the field when usage_limits is passed", async () => {
+		const { sent, callbacks } = setup();
+		for (const [name, args] of [
+			["create_provider", create],
+			["update_provider", { slug: "p" }],
+		] as const) {
+			await assert.rejects(
+				async () =>
+					callbacks.get(name)?.({ ...args, next_usage_reset_at: "tomorrow" }),
+				/next_usage_reset_at/,
+			);
+			await assert.rejects(
+				async () => callbacks.get(name)?.({ ...args, usage_limits: {} }),
+				/periodic_reset_days or next_usage_reset_at/,
+			);
+		}
+		assert.deepEqual(sent, []);
+	});
+});

@@ -12,6 +12,10 @@ const deploymentTagsSchema = resourceTagsSchema;
 
 const authSettingsSchema = {
 	gateway_base_url: z.url().optional().describe("Self-hosted Gateway base URL"),
+	grouped_gateway_base_url: z
+		.url()
+		.optional()
+		.describe("Gateway base URL for grouped deployments"),
 	mcp_gateway_base_url: z.url().optional().describe("MCP Gateway base URL"),
 	is_dataservice_hosted: binaryFlagSchema
 		.optional()
@@ -146,6 +150,7 @@ function authSettingsFrom(
 ): Record<string, unknown> | undefined {
 	const keys = [
 		"gateway_base_url",
+		"grouped_gateway_base_url",
 		"mcp_gateway_base_url",
 		"is_dataservice_hosted",
 		"is_playground_proxy_allowed",
@@ -186,7 +191,7 @@ export function registerDeploymentsTools(
 		"list_deployments",
 		{
 			description:
-				"Enterprise-gated. List registered self-hosted Gateway deployments with status, type, default state, and connection health. Use this before get_deployment, update_deployment, or archive_deployment to resolve a deployment ID.",
+				"List registered self-hosted Gateway deployments with status, type, default state, and connection health. Use this before get_deployment, update_deployment, or archive_deployment to resolve a deployment ID.",
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.listDeployments,
 		},
 		async (params) => {
@@ -199,7 +204,7 @@ export function registerDeploymentsTools(
 		"register_deployment",
 		{
 			description:
-				"Enterprise-gated. Register a self-hosted Gateway deployment when onboarding a new control-plane target; use list_deployments for existing registrations. The response can contain authentication and registry credentials exactly once, exposed to this MCP transcript, so store them securely immediately and never log them.",
+				"Register a self-hosted Gateway deployment when onboarding a new control-plane target; use list_deployments for existing registrations. The response can contain authentication and registry credentials exactly once, exposed to this MCP transcript, so store them securely immediately and never log them.",
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.registerDeployment,
 		},
 		async (params) => {
@@ -227,7 +232,7 @@ export function registerDeploymentsTools(
 		"get_deployment",
 		{
 			description:
-				"Enterprise-gated. Get one registered Gateway deployment by UUID, or use self when authenticating as that deployment. Use list_deployments to resolve an ID; read responses contain only masked authentication and registry credential values.",
+				"Get one registered Gateway deployment by UUID, or use self when authenticating as that deployment. Use list_deployments to resolve an ID; read responses contain only masked authentication and registry credential values.",
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.getDeployment,
 		},
 		async ({ id, organisation_id }) =>
@@ -238,7 +243,7 @@ export function registerDeploymentsTools(
 		"update_deployment",
 		{
 			description:
-				"Enterprise-gated. Update a registered Gateway deployment, its workspace or JWT-sub access, or rotate its authentication secret. Use get_deployment first to inspect current settings. Rotation returns the new secret once in this MCP transcript, so store it securely immediately.",
+				"Update a registered Gateway deployment, its workspace or JWT-sub access, or rotate its authentication secret. Use get_deployment first to inspect current settings. Rotation returns the new secret once in this MCP transcript, so store it securely immediately.",
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.updateDeployment,
 		},
 		async (params) => {
@@ -271,7 +276,7 @@ export function registerDeploymentsTools(
 		"archive_deployment",
 		{
 			description:
-				"Enterprise-gated. Archive a registered Gateway deployment by UUID. Use get_deployment first to confirm the target. Portkey soft-deletes the record; this stops treating it as active but does not permanently remove its history.",
+				"Archive a registered Gateway deployment by UUID. Use get_deployment first to confirm the target. Portkey soft-deletes the record; this stops treating it as active but does not permanently remove its history.",
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.archiveDeployment,
 		},
 		async ({ id }) => {
@@ -284,7 +289,7 @@ export function registerDeploymentsTools(
 		"ping_deployment",
 		{
 			description:
-				"Enterprise-gated. Run a two-way connectivity check on a registered Gateway deployment: the control plane calls the Gateway health endpoint, then waits up to 10 seconds for the Gateway to call back with a one-time code. Returns overall status (healthy, partial, or unhealthy) plus separate outbound and inbound results with the reported Gateway version. Fails with 400 when the deployment has no gateway_base_url. Use list_deployments to resolve an ID; this is a live check, not a read of cached connection_status.",
+				"Run a two-way connectivity check on a registered Gateway deployment: the control plane calls the Gateway health endpoint, then waits up to 10 seconds for the Gateway to call back with a one-time code. Returns overall status (healthy, partial, or unhealthy) plus separate outbound and inbound results with the reported Gateway version. Fails with 400 when the deployment has no gateway_base_url. Use list_deployments to resolve an ID; this is a live check, not a read of cached connection_status.",
 			inputSchema: DEPLOYMENTS_TOOL_SCHEMAS.pingDeployment,
 			annotations: {
 				title: "Ping Deployment",

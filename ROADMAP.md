@@ -1,8 +1,8 @@
 # Portkey Admin MCP roadmap
 
-> Last reviewed: 2026-12-24
+> Last reviewed: 2026-12-29
 > Status: active compatibility maintenance
-> Current catalog: 226 tools across 23 domains, including 58 Enterprise-gated tools
+> Current catalog: 227 tools across 23 domains, including 59 Enterprise-gated tools
 
 Portkey continues to publish control-plane additions after its acquisition by
 Palo Alto Networks. This project follows the stable public Portkey OpenAPI and
@@ -16,7 +16,7 @@ track and is not treated as a compatible `PORTKEY_BASE_URL`.
 | Users             |    10 | Accepted users, invitations, stats, lifecycle                                                                                                                                    |
 | Workspaces        |    14 | Workspace lifecycle, members, SCIM mappings/groups                                                                                                                               |
 | Configs           |     6 | Gateway configuration lifecycle and versions                                                                                                                                     |
-| Deployments       |     5 | Self-hosted Gateway registration, tags, reads, updates, archival                                                                                                                 |
+| Deployments       |     6 | Self-hosted Gateway registration, tags, reads, updates, archival                                                                                                                 |
 | Keys              |    11 | Virtual Keys and API keys, rotation, IP allowlists, limits/defaults; keys and providers take `usage_limit_type` plus `periodic_reset` or `periodic_reset_days` for reset cadence |
 | Collections       |     5 | Prompt collections, including nested collections                                                                                                                                 |
 | Prompts           |    14 | Lifecycle, versions, render, completion, migration, promotion                                                                                                                    |
@@ -30,7 +30,7 @@ track and is not treated as a compatible `PORTKEY_BASE_URL`.
 | Labels            |     5 | Prompt version labels                                                                                                                                                            |
 | Partials          |     7 | Prompt partial lifecycle and versions                                                                                                                                            |
 | Tracing           |     2 | Feedback creation and updates                                                                                                                                                    |
-| Logging           |    10 | Logs, export jobs, downloads, field restrictions                                                                                                                                 |
+| Logging           |    11 | Logs, export jobs, downloads, field restrictions                                                                                                                                 |
 | Providers         |     5 | Workspace provider configurations                                                                                                                                                |
 | Secret References |     5 | External-secret reference lifecycle                                                                                                                                              |
 | Integrations      |    11 | Provider integrations, tags, models, workspace access, public pricing, `configurations` passthrough                                                                              |
@@ -49,8 +49,8 @@ checks whose schemas have a property like `password`, returns fields that
 several reads dropped, and masks credentials in more places. See the
 [changelog](./CHANGELOG.md#0173---2026-12-29) for the full list.
 
-Clerk auth mode still works in 0.17.3 and is deprecated. Its removal is planned
-for 0.18.0, on or after January 31, 2027.
+Clerk auth mode still works in 0.17.3 and is deprecated. 0.18.0 removes it, ahead
+of the January 31, 2027 date announced earlier.
 
 ## Completed 2026-12-29 (0.17.3)
 
@@ -588,8 +588,6 @@ an appropriately scoped tenant can supply live contract evidence.
 
 Revisit these items when a stable public contract or the required live evidence
 becomes available:
-
-- API-key reveal behavior in [Portkey OpenAPI #176](https://github.com/Portkey-AI/openapi/pull/176).
 
 - Prompt and partial share/fork/unshare, shared-type filters, and share metadata.
 - Agent Gateway management.

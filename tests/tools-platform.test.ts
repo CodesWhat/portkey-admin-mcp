@@ -4326,3 +4326,58 @@ describe("workspaces tools guards", () => {
 		}
 	});
 });
+
+describe("deployment grouped_gateway_base_url", () => {
+	const URL_VALUE = "https://grouped.example.com";
+
+	function setup() {
+		const sent: unknown[] = [];
+		const service = {
+			deployments: {
+				registerDeployment: async (data: unknown) => {
+					sent.push(data);
+					return { id: "dep-1" };
+				},
+				updateDeployment: async (_id: string, data: unknown) => {
+					sent.push(data);
+					return {};
+				},
+			},
+		};
+		const callbacks = registerToolCallbacks((server) => {
+			registerDeploymentsTools(server as never, service as never);
+		});
+		const schemas = registerToolSchemas((server) =>
+			registerDeploymentsTools(server as never, service as never),
+		);
+		return { sent, callbacks, schemas };
+	}
+
+	for (const [tool, args] of [
+		["register_deployment", { name: "Edge" }],
+		["update_deployment", { id: "dep-1" }],
+	] as const) {
+		it(`${tool} sends it inside auth_settings only when supplied`, async () => {
+			const { sent, callbacks, schemas } = setup();
+			await callbacks.get(tool)?.({
+				...args,
+				grouped_gateway_base_url: URL_VALUE,
+			});
+			await callbacks.get(tool)?.({
+				...args,
+				gateway_base_url: "https://edge.example.com",
+			});
+			const { id: _id, ...base } = args as { id?: string; name?: string };
+			assert.deepEqual(sent, [
+				{ ...base, auth_settings: { grouped_gateway_base_url: URL_VALUE } },
+				{
+					...base,
+					auth_settings: { gateway_base_url: "https://edge.example.com" },
+				},
+			]);
+			const field = schemas.get(tool)?.grouped_gateway_base_url;
+			assert.equal(field?.safeParse(URL_VALUE).success, true);
+			assert.equal(field?.safeParse("not a url").success, false);
+		});
+	}
+});

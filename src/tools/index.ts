@@ -245,6 +245,7 @@ const ENTERPRISE_GATED_TOOL_NAMES = new Set([
 	"get_log_export",
 	"start_log_export",
 	"cancel_log_export",
+	"delete_log_export",
 	"download_log_export",
 	"update_log_export",
 	"get_log_export_field_restrictions",
@@ -1048,7 +1049,9 @@ function wrapToolCallback(
 	};
 }
 
-const registrationSchemas = new WeakMap<object, unknown>();
+// Inputs and outputs are cached apart: only an input is made strict.
+const inputRegistrationSchemas = new WeakMap<object, unknown>();
+const outputRegistrationSchemas = new WeakMap<object, unknown>();
 const patchedRegistrationSchemas = new Map<string, unknown>();
 const outputSchemasByTool = new Map<string, unknown>();
 
@@ -1184,29 +1187,54 @@ function memoizeJsonSchemaConversion(
 	});
 }
 
-function normalizeRegistrationSchema(
-	schema: unknown,
-	toolName?: string,
-): unknown {
+/**
+ * The input schema with unknown top-level arguments refused instead of
+ * stripped, so a misspelled or unsupported argument can't turn into a smaller
+ * request that reports success. Refinements are kept. An object that already
+ * declares what to do with other keys (strict, loose or a catchall) is left as
+ * is, and nested objects aren't touched.
+ */
+function refuseUnknownArguments(schema: Record<string, unknown>): object {
+	if (!("~standard" in schema)) return z.strictObject(schema as z.ZodRawShape);
+	return schema instanceof z.ZodObject && !schema.def.catchall
+		? schema.strict()
+		: schema;
+}
+
+function normalizeInputSchema(schema: unknown, toolName: string): unknown {
 	if (!isRecord(schema)) return schema;
-	const patch = toolName ? TOOL_INPUT_SCHEMA_PATCHES[toolName] : undefined;
-	if (toolName && patch) {
+	const patch = TOOL_INPUT_SCHEMA_PATCHES[toolName];
+	if (patch) {
 		let patched = patchedRegistrationSchemas.get(toolName);
 		if (!patched) {
 			patched = memoizeJsonSchemaConversion(
-				"~standard" in schema ? schema : z.object(schema as z.ZodRawShape),
+				refuseUnknownArguments(schema),
 				patch,
 			);
 			patchedRegistrationSchemas.set(toolName, patched);
 		}
 		return patched;
 	}
-	if (registrationSchemas.has(schema)) return registrationSchemas.get(schema);
-	const normalized = memoizeJsonSchemaConversion(
-		"~standard" in schema ? schema : z.object(schema as z.ZodRawShape),
-	);
-	registrationSchemas.set(schema, normalized);
-	return normalized;
+	if (!inputRegistrationSchemas.has(schema)) {
+		inputRegistrationSchemas.set(
+			schema,
+			memoizeJsonSchemaConversion(refuseUnknownArguments(schema)),
+		);
+	}
+	return inputRegistrationSchemas.get(schema);
+}
+
+function normalizeOutputSchema(schema: unknown): unknown {
+	if (!isRecord(schema)) return schema;
+	if (!outputRegistrationSchemas.has(schema)) {
+		outputRegistrationSchemas.set(
+			schema,
+			memoizeJsonSchemaConversion(
+				"~standard" in schema ? schema : z.object(schema as z.ZodRawShape),
+			),
+		);
+	}
+	return outputRegistrationSchemas.get(schema);
 }
 
 function getRegistrationOutputSchema(toolName: string): unknown {
@@ -1273,8 +1301,8 @@ function createSafeToolServer(
 			{
 				...config,
 				...(description === undefined ? {} : { description }),
-				inputSchema: normalizeRegistrationSchema(config.inputSchema, name),
-				outputSchema: normalizeRegistrationSchema(
+				inputSchema: normalizeInputSchema(config.inputSchema, name),
+				outputSchema: normalizeOutputSchema(
 					config.outputSchema ?? getRegistrationOutputSchema(name),
 				),
 				annotations,

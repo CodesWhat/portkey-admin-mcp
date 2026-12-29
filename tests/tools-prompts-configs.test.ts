@@ -1244,7 +1244,12 @@ describe("configuration tool input schemas", () => {
 						cache_mode,
 					);
 				}
-				for (const strategy_mode of ["loadbalance", "fallback"]) {
+				for (const strategy_mode of [
+					"single",
+					"loadbalance",
+					"fallback",
+					"conditional",
+				]) {
 					assert.equal(
 						parsedData(schema, { ...base, strategy_mode }).strategy_mode,
 						strategy_mode,
@@ -1255,7 +1260,7 @@ describe("configuration tool input schemas", () => {
 					false,
 				);
 				assert.equal(
-					schema.safeParse({ ...base, strategy_mode: "single" }).success,
+					schema.safeParse({ ...base, strategy_mode: "random" }).success,
 					false,
 				);
 			});
@@ -1397,7 +1402,7 @@ describe("configuration tool guard mutants", () => {
 			return error?.issues?.map((issue) => issue.message);
 		};
 		assert.deepEqual(await messagesFor({ name: "Empty" }), [
-			"At least one config setting (auto_caching, cache_mode, retry_attempts, strategy_mode, or targets) must be provided",
+			"At least one config setting (config, auto_caching, cache_mode, retry_attempts, strategy_mode, or targets) must be provided",
 		]);
 		assert.deepEqual(await messagesFor({ name: "Bad", targets: [{}] }), [
 			TARGET_MESSAGE,

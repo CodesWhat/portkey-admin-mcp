@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 // the current directory. Run it after `npm ci`.
 //
 // `npm sbom --omit=dev` is not usable here: npm 11 drops runtime packages that
-// a dev dependency also pulls in (zod, jose), and the space form
+// a dev dependency also pulls in (such as zod), and the space form
 // `--omit dev` is ignored. So take the full tree and drop the components npm
 // itself marks as dev-only, which matches `npm ls --omit=dev --all`.
 const output = process.argv[2];

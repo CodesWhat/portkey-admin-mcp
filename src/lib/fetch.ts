@@ -2,6 +2,7 @@
  * HTTP fetch utilities with timeout support
  */
 
+import { ConfigError } from "./config.js";
 import { redactErrorText, type ScrubExact } from "./error-text-redaction.js";
 
 export class FetchError extends Error {
@@ -36,7 +37,7 @@ export function resolveByteLimit(envName: string, fallback: number): number {
 		parsed < 1 ||
 		parsed > MAX_CONFIGURABLE_BYTES
 	) {
-		throw new Error(
+		throw new ConfigError(
 			`Invalid ${envName} value: ${raw}. Must be a positive integer number of bytes (1-${MAX_CONFIGURABLE_BYTES})`,
 		);
 	}

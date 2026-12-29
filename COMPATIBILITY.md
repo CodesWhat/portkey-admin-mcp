@@ -1,14 +1,15 @@
 # Compatibility and deprecations
 
-Last reviewed: 2026-12-24. Package versions, SDK versions, and negotiated MCP
+Last reviewed: 2026-12-29. Package versions, SDK versions, and negotiated MCP
 protocol revisions are separate compatibility boundaries.
 
 ## Release lines
 
 | Package release | MCP SDK                                              | MCP protocol                                                | Support and behavior                                                                                                                                                                                                                                                                                                       |
 | --------------- | ---------------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.17.3          | server/client 2.4.0, Node adapter 2.1.2 (exact pins) | Native `2026-07-28` plus older clients on the same endpoint | Current release (0.17.x line), 226 tools across 23 domains, Node.js 24+, also tested on Node 26, which the Docker image runs. HTTP session and replay stores are retired; obsolete settings warn and are ignored. First warnings and ignored settings start in 0.15.0; session/replay behavior is removed in that release. |
-| 0.16.18         | server/client 2.4.0, Node adapter 2.1.2 (exact pins) | Native `2026-07-28` plus older clients on the same endpoint | Previous line, 226 tools across 23 domains, Node.js 24+. HTTP session and replay stores are retired; obsolete settings warn and are ignored. First warnings and ignored settings start in 0.15.0; session/replay behavior is removed in that release.                                                                      |
+| 0.18.0          | server/client 2.4.0, Node adapter 2.1.2 (exact pins) | Native `2026-07-28` plus older clients on the same endpoint | Current release (0.18.x line), 227 tools across 23 domains, Node.js 24+, also tested on Node 26, which the Docker image runs. HTTP session and replay stores are retired; obsolete settings warn and are ignored. First warnings and ignored settings start in 0.15.0; session/replay behavior is removed in that release. |
+| 0.17.3          | server/client 2.4.0, Node adapter 2.1.2 (exact pins) | Native `2026-07-28` plus older clients on the same endpoint | Previous line, 226 tools across 23 domains, Node.js 24+. HTTP session and replay stores are retired; obsolete settings warn and are ignored. First warnings and ignored settings start in 0.15.0; session/replay behavior is removed in that release.                                                                      |
+| 0.16.18         | server/client 2.4.0, Node adapter 2.1.2 (exact pins) | Native `2026-07-28` plus older clients on the same endpoint | Historical release, 226 tools across 23 domains, Node.js 24+. HTTP session and replay stores are retired; obsolete settings warn and are ignored. First warnings and ignored settings start in 0.15.0; session/replay behavior is removed in that release. Upgrade to the latest minor for security fixes.                 |
 | 0.15.2          | server/client 2.4.0, Node adapter 2.1.2 (exact pins) | Native `2026-07-28` plus older clients on the same endpoint | Historical release, 194 tools across 22 domains, Node.js 24+. HTTP session and replay stores are retired; obsolete settings warn and are ignored. First warnings and ignored settings start in 0.15.0; session/replay behavior is removed in that release. Upgrade to the latest minor for security fixes.                 |
 | 0.13.0          | v1; dependency floor 1.31.0                          | Latest supported revision: `2025-11-25`                     | Historical release, 184 tools across 20 domains. Upgrade to the latest minor for security fixes.                                                                                                                                                                                                                           |
 
@@ -49,37 +50,38 @@ upgrade to 0.15.0.
 
 ## Migration notes
 
-0.17.3 keeps Clerk authentication (`MCP_AUTH_MODE=clerk`), still deprecated, and
-logs a warning at startup. 0.18.0 removes it, no earlier than 2027-01-31. To
-migrate before upgrading to 0.18.0, set `MCP_AUTH_MODE=bearer`, configure
+0.18.0 removes Clerk authentication (`MCP_AUTH_MODE=clerk`), deprecated since
+0.16.10. An HTTP server still set to `clerk` fails to start and doesn't fall back to
+another mode. To migrate, set `MCP_AUTH_MODE=bearer`, configure
 `MCP_AUTH_TOKEN` with a long random value, and update clients to send it as an
-Authorization Bearer credential over HTTPS. Remove the obsolete `CLERK_*`
-settings.
+Authorization Bearer credential over HTTPS. Remove the `CLERK_*` settings, which
+are ignored. `/auth/info` no longer returns a `clerk` object.
 
 Bearer mode uses one shared credential and has no per-user authorization.
 If you rely on Clerk's subject, organization, role, or permission checks,
 enforce those controls at an authenticated proxy or isolate callers in separate
-deployments before you move to 0.18.0. Revoke access to a shared bearer
-credential by rotating it and distributing the replacement only to authorized
-clients.
+deployments before you upgrade. Revoke access to a shared bearer credential by
+rotating it and distributing the replacement only to authorized clients.
 
 The migration shipped in 0.15.0, ahead of the original 2026-12-01 start-by
 date and the 2027-01-27 completion target. Those were project planning dates,
 not announced configuration-removal dates or an SDK end-of-life guarantee.
 [ROADMAP.md](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/ROADMAP.md) tracks follow-up work.
 
-Operators upgrading from 0.14.x need an upgrade guide covering:
+Before you upgrade from 0.14.x, test your client, reverse proxy and any
+[Vercel deployment](docs/VERCEL_DEPLOYMENT.md) against the new version.
+[Interrupted requests](#interrupted-requests) covers what changed over HTTP.
 
-- warning and removal behavior for every retired setting;
-- loss of session affinity, the GET stream, and `Last-Event-ID` recovery;
-- how to inspect Portkey state after an interrupted mutation before retrying,
-  since an automatic retry can repeat a successful write;
-- retained Redis rate-limit configuration and concurrency bounds; and
-- client, reverse-proxy, Vercel, and marketplace compatibility checks.
+0.18.0 also removes the `reveal` argument from `get_api_key`. Since backend
+1.32.1, Portkey ignores it and returns a masked key, and the tool never
+includes the key value.
 
-The release updated this table, the README configuration reference,
-[architecture](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/docs/ARCHITECTURE.md), [Vercel guide](docs/VERCEL_DEPLOYMENT.md),
-[security assurance case](https://github.com/CodesWhat/portkey-admin-mcp/blob/main/SECURITY-ASSURANCE.md), and changelog together.
+In 0.18.0, tools refuse a top-level argument they don't declare. The error names
+the argument, and nothing is sent to Portkey. Remove extra arguments from your
+calls before you upgrade.
+
+A bad `PORTKEY_TOOL_DOMAINS` or `PORTKEY_BASE_URL` value stops the stdio server
+at startup in 0.18.0. Before, the server started and then failed every request.
 
 ## Interrupted requests
 

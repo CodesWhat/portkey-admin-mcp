@@ -126,7 +126,7 @@ describe("HTTP auth mode configuration", () => {
 		process.env.MCP_AUTH_MODE = "bogus";
 		assert.throws(
 			() => resetHttpAuthStateForTest(),
-			/Invalid MCP_AUTH_MODE value: bogus\. Must be 'none', 'bearer', or 'clerk'/,
+			/Invalid MCP_AUTH_MODE value: bogus\. Must be 'none' or 'bearer'/,
 		);
 	});
 

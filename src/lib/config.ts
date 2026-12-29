@@ -36,6 +36,12 @@ export interface ServerConfig {
 }
 
 /**
+ * A setting the operator has to fix. The stdio entry prints its message alone;
+ * any other error keeps its stack.
+ */
+export class ConfigError extends Error {}
+
+/**
  * Strict boolean parser shared by the on/off environment flags. Unset or blank
  * is off; only true, false, 1 and 0 are accepted (any case, trimmed), so a
  * typo stops startup instead of silently leaving a flag off (or on). `name`
@@ -56,7 +62,7 @@ export function parseStrictBooleanFlag(
 	if (normalized === "false" || normalized === "0") {
 		return false;
 	}
-	throw new Error(
+	throw new ConfigError(
 		`Invalid ${name} value: ${trimmed}. Must be 'true', 'false', '1' or '0'`,
 	);
 }
@@ -83,7 +89,7 @@ export function parseCallerKeysFlag(
 	try {
 		return parseStrictBooleanFlag("PORTKEY_CALLER_KEYS", raw);
 	} catch {
-		throw new Error(
+		throw new ConfigError(
 			`Invalid PORTKEY_CALLER_KEYS value: ${trimmed}. Must be 'true', 'false', '1', '0' or 'required'`,
 		);
 	}

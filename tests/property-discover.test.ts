@@ -812,10 +812,12 @@ describe("call_tool properties", () => {
 			fc
 				.tuple(
 					argsFor(tool.inputSchema as Schema),
-					fc.option(fc.integer({ min: -2, max: 2 }), {
-						freq: 12,
-						nil: undefined,
-					}),
+					// Padding is an undeclared argument, so a padded call under the
+					// cap is refused. Most runs stay unpadded to reach upstream.
+					fc.oneof(
+						{ weight: 3, arbitrary: fc.constant(undefined) },
+						{ weight: 1, arbitrary: fc.integer({ min: -2, max: 2 }) },
+					),
 				)
 				.map(([args, delta]) => ({
 					name: tool.name,

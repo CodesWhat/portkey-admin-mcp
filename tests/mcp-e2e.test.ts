@@ -87,7 +87,7 @@ describe("modern stdio protocol", () => {
 			await client.connect(transport);
 			assert.equal(client.getProtocolEra(), "modern");
 			assert.equal(client.getServerVersion()?.name, "portkey-admin-mcp");
-			assert.equal((await client.listTools()).tools.length, 226);
+			assert.equal((await client.listTools()).tools.length, 227);
 			assert.ok((await client.listResources()).resources.length > 0);
 			assert.ok((await client.listPrompts()).prompts.length > 0);
 		} finally {
@@ -385,11 +385,11 @@ describe("raw stdio era selection", () => {
 			params: { _meta: modernMeta },
 		});
 		const result = reply.result as { tools: unknown[] };
-		assert.equal(result.tools.length, 226);
+		assert.equal(result.tools.length, 227);
 	});
 });
 
-// All 226 expected tool names across 23 domains
+// All 227 expected tool names across 23 domains
 const EXPECTED_TOOLS = [
 	"create_access_policy",
 	"list_access_policies",
@@ -585,7 +585,7 @@ const EXPECTED_TOOLS = [
 	// tracing (2)
 	"create_feedback",
 	"update_feedback",
-	// logging (10)
+	// logging (11)
 	"get_log",
 	"get_log_export_field_restrictions",
 	"insert_log",
@@ -594,6 +594,7 @@ const EXPECTED_TOOLS = [
 	"get_log_export",
 	"start_log_export",
 	"cancel_log_export",
+	"delete_log_export",
 	"download_log_export",
 	"update_log_export",
 	// providers (5)
@@ -1292,5 +1293,165 @@ describe("MCP E2E Protocol Tests", () => {
 				await noKeyClient.close();
 			}
 		});
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Command line and startup failures. stdin is left open, as a terminal or an
+// MCP client would leave it, so a server that starts instead of exiting fails
+// the test through the timeout.
+// ---------------------------------------------------------------------------
+
+function runStdio(
+	args: string[],
+	env: Record<string, string> = {},
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+	const base = Object.fromEntries(
+		Object.entries(process.env).filter(
+			([name]) => !/^(PORTKEY|MCP)_/.test(name),
+		),
+	);
+	return new Promise((resolve, reject) => {
+		const child = spawn(process.execPath, [BUILD_INDEX, ...args], {
+			env: { ...base, ...env },
+		});
+		let stdout = "";
+		let stderr = "";
+		child.stdout.on("data", (chunk) => {
+			stdout += chunk;
+		});
+		child.stderr.on("data", (chunk) => {
+			stderr += chunk;
+		});
+		const timer = setTimeout(() => {
+			child.kill("SIGKILL");
+			reject(new Error(`did not exit: ${JSON.stringify({ args, env })}`));
+		}, 10_000);
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			resolve({ code, stdout, stderr });
+		});
+	});
+}
+
+describe("stdio command line", () => {
+	for (const flag of ["--help", "-h"]) {
+		it(`prints help for ${flag} and exits 0 without an API key`, async () => {
+			// A bad setting must not get in the way of asking for help.
+			const result = await runStdio([flag], { PORTKEY_TOOLS: "nope" });
+			assert.equal(result.code, 0);
+			assert.equal(result.stderr, "");
+			assert.match(result.stdout, /^Usage: portkey-admin-mcp /);
+			for (const name of [
+				"PORTKEY_API_KEY",
+				"PORTKEY_BASE_URL",
+				"PORTKEY_TOOL_DOMAINS",
+				"PORTKEY_TOOLS",
+				"PORTKEY_READ_ONLY",
+				"PORTKEY_TOOL_MODE",
+			]) {
+				assert.match(result.stdout, new RegExp(`\\b${name}\\b`));
+			}
+			assert.ok(result.stdout.includes(PKG.homepage));
+		});
+	}
+
+	for (const flag of ["--version", "-v"]) {
+		it(`prints the version for ${flag} and exits 0`, async () => {
+			const result = await runStdio([flag]);
+			assert.deepEqual(result, {
+				code: 0,
+				stdout: `${PKG.version}\n`,
+				stderr: "",
+			});
+		});
+	}
+});
+
+describe("stdio startup failures", () => {
+	const PREFIX = "Failed to start MCP server: ";
+	const cases: Array<[Record<string, string>, RegExp]> = [
+		[
+			{ PORTKEY_TOOL_DOMAINS: "promptz" },
+			/^Unknown tool domains in PORTKEY_TOOL_DOMAINS: promptz\. Valid domains: /,
+		],
+		[
+			{ PORTKEY_TOOL_DOMAINS: " , " },
+			/^Invalid PORTKEY_TOOL_DOMAINS value\. Expected one or more domains from: /,
+		],
+		[
+			{ MCP_TOOL_DOMAINS: "promptz" },
+			/^Unknown tool domains in PORTKEY_TOOL_DOMAINS: promptz\. /,
+		],
+		[
+			{ PORTKEY_BASE_URL: "api.portkey.ai/v1" },
+			/^Invalid base URL: api\.portkey\.ai\/v1$/,
+		],
+		[
+			{ PORTKEY_BASE_URL: "http://localhost:8787" },
+			/^Refusing to use a loopback or private-network PORTKEY_BASE_URL host: localhost\. .*PORTKEY_ALLOW_PRIVATE_BASE_URL/,
+		],
+		[
+			{ PORTKEY_TOOLS: "nope" },
+			/^Unknown tool names in PORTKEY_TOOLS: nope\. Names must match a tool exactly$/,
+		],
+		[
+			{ PORTKEY_READ_ONLY: "yep" },
+			/^Invalid PORTKEY_READ_ONLY value: yep\. Must be 'true', 'false', '1' or '0'$/,
+		],
+		[
+			{ PORTKEY_TOOL_MODE: "tiny" },
+			/^Invalid PORTKEY_TOOL_MODE value: tiny\. /,
+		],
+		[
+			{ PORTKEY_CALLER_KEYS: "maybe" },
+			/^Invalid PORTKEY_CALLER_KEYS value: maybe\. /,
+		],
+		[
+			{ PORTKEY_MAX_TOOL_RESULT_BYTES: "lots" },
+			/^Invalid PORTKEY_MAX_TOOL_RESULT_BYTES value: lots\. .*\(1-1073741824\)$/,
+		],
+		[
+			{ PORTKEY_TOOL_DOMAINS: "prompts", PORTKEY_TOOLS: "list_configs" },
+			/^PORTKEY_TOOLS leave no tools registered /,
+		],
+	];
+
+	for (const [env, message] of cases) {
+		it(`exits 1 with one plain line for ${JSON.stringify(env)}`, async () => {
+			const result = await runStdio([], env);
+			assert.equal(result.code, 1);
+			assert.equal(result.stdout, "");
+			const lines = result.stderr.trimEnd().split("\n");
+			assert.equal(lines.length, 1, result.stderr);
+			assert.ok(lines[0]?.startsWith(PREFIX), result.stderr);
+			assert.match(lines[0]?.slice(PREFIX.length) ?? "", message);
+		});
+	}
+
+	it("keeps the API key out of the line when it's also in the wrong variable", async () => {
+		const apiKey = "Zq8vN2pLx0Rt7YbKc4Wm+Hs9Dg1Fj3Ae";
+		const pasted: Array<Record<string, string>> = [];
+		for (const name of [
+			"PORTKEY_TOOL_DOMAINS",
+			"PORTKEY_TOOLS",
+			"PORTKEY_TOOLS_EXCLUDE",
+			"PORTKEY_READ_ONLY",
+			"PORTKEY_TOOL_MODE",
+			"PORTKEY_CALLER_KEYS",
+			"PORTKEY_MAX_TOOL_RESULT_BYTES",
+		]) {
+			pasted.push({ [name]: apiKey, PORTKEY_API_KEY: apiKey });
+		}
+		for (const env of pasted) {
+			const result = await runStdio([], env);
+			assert.equal(result.code, 1);
+			assert.equal(result.stdout, "");
+			assert.ok(
+				!result.stderr.toLowerCase().includes(apiKey.toLowerCase()),
+				result.stderr,
+			);
+			assert.match(result.stderr, /\[REDACTED\]/);
+		}
 	});
 });
