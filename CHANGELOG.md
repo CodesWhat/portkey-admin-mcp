@@ -1557,7 +1557,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0
