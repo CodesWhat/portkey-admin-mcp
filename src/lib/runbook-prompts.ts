@@ -332,15 +332,7 @@ function renderInvestigateErrorsRunbook(
 					: has("get_analytics_group_providers")
 						? "provider's"
 						: "model's"
-			} error share against its traffic.${
-				has("get_analytics_group_providers")
-					? ` get_analytics_group_providers is Enterprise-gated; if it fails, say so and ${
-							has("get_analytics_group_models")
-								? "continue with models."
-								: "continue."
-						}`
-					: ""
-			}`
+			} error share against its traffic.`
 		: undefined;
 	return [
 		modeIntro(mode),
@@ -374,7 +366,8 @@ function renderInvestigateErrorsRunbook(
 								: ""
 						})`
 					: "") +
-				". Note the overall error rate, which status codes dominate, and when the errors started.",
+				". Note the overall error rate, which status codes dominate, and when the errors started." +
+				" Every analytics tool in this runbook is Enterprise-gated. If one returns 403, say so, skip the other analytics calls and carry on with the rest.",
 			localiseStep,
 			has("get_log")
 				? "If the user gave you a failing request id, or one appeared in earlier results, call get_log with that log_id and read the error, status and provider fields. No tool here lists logs, so do not guess ids. If you have no id, say so and skip this step."

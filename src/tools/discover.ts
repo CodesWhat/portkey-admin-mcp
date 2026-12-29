@@ -1,7 +1,7 @@
 /**
  * Discover mode (PORTKEY_TOOL_MODE=discover). The MCP server advertises three
  * tools, search_tools, describe_tool and call_tool, so tools/list stays a few
- * KB instead of ~500 KB. The real tools live in an internal registry and are
+ * KB instead of ~620 KB. The real tools live in an internal registry and are
  * reached through call_tool.
  *
  * The registry is a second McpServer that is never connected to a transport.

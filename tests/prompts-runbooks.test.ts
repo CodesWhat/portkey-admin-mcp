@@ -684,6 +684,31 @@ describe("runbook prompts", () => {
 		});
 	});
 
+	it("says every analytics tool is Enterprise-gated, whichever group tools are on", async () => {
+		const groupTools = [
+			"get_analytics_group_providers",
+			"get_analytics_group_models",
+		];
+		const note =
+			"Every analytics tool in this runbook is Enterprise-gated. If one returns 403, say so, skip the other analytics calls and carry on with the rest.";
+		for (const excluded of [[], [groupTools[0]], [groupTools[1]], groupTools]) {
+			delete process.env.PORTKEY_TOOLS;
+			process.env.PORTKEY_TOOLS_EXCLUDE = excluded.join(",");
+			await withConnectedServer(async (client) => {
+				const text = await renderText(
+					client,
+					"investigate_errors_runbook",
+					VALID_ARGS.investigate_errors_runbook,
+				);
+				assert.equal(text.split("Enterprise").length, 2, text);
+				assert.ok(text.includes(note), text);
+				for (const tool of groupTools) {
+					assert.equal(text.includes(tool), !excluded.includes(tool), tool);
+				}
+			});
+		}
+	});
+
 	it("only mentions tools that exist in the registry", async () => {
 		await withConnectedServer(async (client) => {
 			const tools = await listAllTools(client);

@@ -85,6 +85,9 @@ The release updated this table, the README configuration reference,
 1.32.1, Portkey ignores it and returns a masked key, and the tool never
 includes the key value.
 
+A bad `PORTKEY_TOOL_DOMAINS` value stops the stdio server at startup in 0.18.0.
+Before, the server started and then failed every request.
+
 ## Interrupted requests
 
 The SDK v2 server keeps older `initialize` clients working on `/mcp` without
