@@ -693,10 +693,40 @@ button {
   font-weight: 600;
 }
 
-.prose table {
-  display: block;
+.doc-table {
   max-width: 100%;
+  margin: 16px 0;
   overflow-x: auto;
+}
+
+.doc-table:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.prose table {
+  width: 100%;
+  font-size: 14px;
+  border-collapse: collapse;
+}
+
+.prose th,
+.prose td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.prose th {
+  border-bottom-color: var(--line-strong);
+}
+
+@media (max-width: 640px) {
+  .prose td {
+    min-width: 9rem;
+    overflow-wrap: anywhere;
+  }
 }
 
 .prose code {
