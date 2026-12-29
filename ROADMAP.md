@@ -41,16 +41,24 @@ The complete generated tool catalog and route matrix lives in
 [ENDPOINTS.md](./ENDPOINTS.md). `npm run verify:readme-tools` checks the source,
 README, endpoint catalog, domain counts, and Enterprise-gated inventory together.
 
-## Published 0.17.3
+## Published 0.18.0
 
-[0.17.3](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.17.3)
-is the latest published release. It lets you write back configs and guardrail
-checks whose schemas have a property like `password`, returns fields that
-several reads dropped, and masks credentials in more places. See the
-[changelog](./CHANGELOG.md#0173---2026-12-29) for the full list.
+[0.18.0](https://github.com/CodesWhat/portkey-admin-mcp/releases/tag/v0.18.0)
+is the latest published release. Tools refuse arguments they don't know, Clerk
+auth mode is gone, and `get_api_key` no longer takes `reveal`. It also adds
+`delete_log_export`, batch `insert_log` and any config key through `config`. See
+the [changelog](./CHANGELOG.md#0180---2026-12-29) for the full list.
 
-Clerk auth mode still works in 0.17.3 and is deprecated. 0.18.0 removes it, ahead
-of the January 31, 2027 date announced earlier.
+## Completed 2026-12-29 (0.18.0)
+
+- Published 0.18.0: tag `v0.18.0` at
+  `a198990050b83a825bcc3ca8b2652bd252a8422a`, GitHub Latest, npm dist-tag
+  `latest` with SLSA provenance, and the MCP Registry entry at 0.18.0. Release
+  workflow [52564257964](https://github.com/CodesWhat/portkey-admin-mcp/actions/runs/52564257964)
+  succeeded.
+- Removed Clerk auth mode ahead of the 2027-01-31 date announced earlier.
+- LobeHub was updated to 0.18.0. Glama is still on 0.17.3. See
+  `docs/DISTRIBUTION.md`.
 
 ## Completed 2026-12-29 (0.17.3)
 
