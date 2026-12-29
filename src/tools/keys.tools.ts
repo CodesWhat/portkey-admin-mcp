@@ -16,6 +16,7 @@ import {
 } from "../lib/limits.js";
 import {
 	CurrentPageSchema,
+	nextUsageResetAtSchema,
 	numberInput,
 	PageSizeSchema,
 } from "../lib/schemas.js";
@@ -136,6 +137,7 @@ const usageLimitCadenceFields = {
 		.describe(
 			"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
 		),
+	next_usage_reset_at: nextUsageResetAtSchema,
 };
 
 // Provider credentials beyond `key`, sent under the camelCase names Portkey uses.
@@ -843,6 +845,7 @@ export function registerKeysTools(
 					type: validated.usage_limit_type,
 					periodic_reset: validated.periodic_reset,
 					periodic_reset_days: validated.periodic_reset_days,
+					next_usage_reset_at: validated.next_usage_reset_at,
 				}),
 				rate_limits: buildRateLimitsRpm(validated.rate_limit_rpm),
 				expires_at: validated.expires_at,
@@ -912,6 +915,7 @@ export function registerKeysTools(
 					type: params.usage_limit_type,
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
+					next_usage_reset_at: params.next_usage_reset_at,
 				}),
 				async () => (await readKey()).usage_limits,
 			);
@@ -1001,6 +1005,7 @@ export function registerKeysTools(
 					type: validated.usage_limit_type,
 					periodic_reset: validated.periodic_reset,
 					periodic_reset_days: validated.periodic_reset_days,
+					next_usage_reset_at: validated.next_usage_reset_at,
 				}),
 				rate_limits:
 					validated.rate_limits === undefined
@@ -1123,6 +1128,7 @@ export function registerKeysTools(
 					type: params.usage_limit_type,
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
+					next_usage_reset_at: params.next_usage_reset_at,
 				}),
 				async () => (await readKey()).usage_limits,
 			);

@@ -2,7 +2,7 @@
 
 > Last reviewed: 2026-12-24
 > Status: active compatibility maintenance
-> Current catalog: 226 tools across 23 domains, including 58 Enterprise-gated tools
+> Current catalog: 227 tools across 23 domains, including 59 Enterprise-gated tools
 
 Portkey continues to publish control-plane additions after its acquisition by
 Palo Alto Networks. This project follows the stable public Portkey OpenAPI and

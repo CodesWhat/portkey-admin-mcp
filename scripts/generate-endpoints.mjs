@@ -62,6 +62,8 @@ const UNDOCUMENTED_UPSTREAM = new Map([
 		"undocumented upstream",
 	],
 	["/logs/exports/field-restrictions", "undocumented upstream"],
+	// On Portkey's docs site but not in the OpenAPI file.
+	["DELETE /logs/exports/{exportId}", "undocumented upstream"],
 ]);
 
 function markUndocumented(route) {
@@ -193,7 +195,7 @@ const DOMAINS = [
 		name: "logging",
 		routes: [
 			"POST `/logs`; GET `/logs/{logId}`",
-			"GET `/logs/exports/field-restrictions`; GET/POST `/logs/exports`; GET/PUT `/logs/exports/{exportId}`",
+			"GET `/logs/exports/field-restrictions`; GET/POST `/logs/exports`; GET/PUT `/logs/exports/{exportId}`; `DELETE /logs/exports/{exportId}`",
 			"POST `/logs/exports/{exportId}/{start|cancel}`; GET `/logs/exports/{exportId}/download`",
 		],
 	},

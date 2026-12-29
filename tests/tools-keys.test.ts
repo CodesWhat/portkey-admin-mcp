@@ -1996,3 +1996,107 @@ describe("keys tools mutation-testing guards", () => {
 		assert.equal(payload.key_transition_expires_at, "2026-12-12T01:00:00.000Z");
 	});
 });
+
+describe("key next_usage_reset_at", () => {
+	const AT = "2031-01-01T00:00:00Z";
+	const STORED = "2030-01-01T00:00:00Z";
+	const ID = "550e8400-e29b-41d4-a716-446655440000";
+	const stored = {
+		type: "cost",
+		credit_limit: 10,
+		periodic_reset: "monthly",
+		next_usage_reset_at: STORED,
+	};
+
+	const tools = [
+		{
+			name: "create_virtual_key",
+			args: { name: "k", provider: "openai", key: "made-up" },
+		},
+		{ name: "update_virtual_key", args: { slug: "vk" } },
+		{
+			name: "create_api_key",
+			args: {
+				name: "k",
+				type: "organisation",
+				sub_type: "service",
+				organisation_id: "org-1",
+				scopes: ["logs.view"],
+			},
+		},
+		{ name: "update_api_key", args: { id: ID } },
+	];
+
+	function setup() {
+		const sent: Array<Record<string, unknown> | undefined> = [];
+		const schemas = new Map<string, z.ZodRawShape>();
+		const write = async (...args: unknown[]) => {
+			const body = args.at(-1) as { usage_limits?: Record<string, unknown> };
+			sent.push(body.usage_limits);
+			return { success: true, data: { slug: "vk" } };
+		};
+		const keys = {
+			createVirtualKey: write,
+			updateVirtualKey: write,
+			createApiKey: write,
+			updateApiKey: write,
+			getVirtualKey: async () => ({ usage_limits: stored }),
+			getApiKey: async () => ({ usage_limits: stored }),
+		};
+		const callbacks = registerToolCallbacks((server) => {
+			registerKeysTools(server as never, { keys } as never);
+		});
+		registerKeysTools(
+			{
+				registerTool(name: string, config: { inputSchema: z.ZodRawShape }) {
+					schemas.set(name, config.inputSchema);
+					return {};
+				},
+			} as never,
+			{ keys } as never,
+		);
+		return { sent, callbacks, schemas };
+	}
+
+	for (const { name, args } of tools) {
+		it(`${name} sends a supplied value and validates it`, async () => {
+			const { sent, callbacks, schemas } = setup();
+			await callbacks.get(name)?.({ ...args, next_usage_reset_at: AT });
+			assert.equal(sent[0]?.next_usage_reset_at, AT);
+
+			const field = schemas.get(name)?.next_usage_reset_at as z.ZodType;
+			assert.equal(field.safeParse(AT).success, true);
+			assert.equal(field.safeParse(undefined).success, true);
+			for (const bad of ["tomorrow", "2031-01-01", null]) {
+				assert.equal(field.safeParse(bad).success, false, String(bad));
+			}
+		});
+	}
+
+	for (const { name, args } of tools.filter((tool) =>
+		tool.name.startsWith("create_"),
+	)) {
+		it(`${name} leaves it out when not supplied`, async () => {
+			const { sent, callbacks } = setup();
+			await callbacks.get(name)?.({ ...args, credit_limit: 5 });
+			assert.ok(sent[0] && !("next_usage_reset_at" in sent[0]));
+		});
+	}
+
+	for (const { name, args } of tools.filter((tool) =>
+		tool.name.startsWith("update_"),
+	)) {
+		it(`${name} keeps the stored value, and a supplied one wins with a cadence change`, async () => {
+			const { sent, callbacks } = setup();
+			await callbacks.get(name)?.({ ...args, credit_limit: 5 });
+			assert.equal(sent[0]?.next_usage_reset_at, STORED);
+			await callbacks.get(name)?.({
+				...args,
+				periodic_reset: "weekly",
+				next_usage_reset_at: AT,
+			});
+			assert.equal(sent[1]?.next_usage_reset_at, AT);
+			assert.equal(sent[1]?.periodic_reset, "weekly");
+		});
+	}
+});

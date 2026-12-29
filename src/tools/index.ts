@@ -245,6 +245,7 @@ const ENTERPRISE_GATED_TOOL_NAMES = new Set([
 	"get_log_export",
 	"start_log_export",
 	"cancel_log_export",
+	"delete_log_export",
 	"download_log_export",
 	"update_log_export",
 	"get_log_export_field_restrictions",

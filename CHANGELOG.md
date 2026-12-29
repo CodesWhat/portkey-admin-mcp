@@ -11,12 +11,21 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+### Added
+
+- `delete_log_export` deletes a completed, cancelled or draft log export.
+- `insert_log` takes `entries` to insert several logs in one call.
+- Log exports can include `api_key_id`.
+- `next_usage_reset_at` on the create and update tools for API keys, virtual keys and providers.
+- `grouped_gateway_base_url` on `register_deployment` and `update_deployment`.
+
 ### Removed
 
 - **Breaking:** `get_api_key` no longer takes `reveal`. Portkey ignores it since backend 1.32.1, and only shows a raw key to signed-in users.
 
 ### Fixed
 
+- `insert_log` no longer says "Successfully" when Portkey answers `success: false`.
 - Log and audit reads mask three more forms: JSON search text that was cut off and has a `value` member, the value after a credential name in a flat list like `["api_key", "..."]`, and the user and password in a query value like `?next=//user:password@host`, percent-encoded or not.
 - The error from a failed write no longer shows the password of an `http:user:pass@host` URL in a schema or tool description, or a piece of 8 or more characters from a URL value you sent that was cut at a `;`.
 

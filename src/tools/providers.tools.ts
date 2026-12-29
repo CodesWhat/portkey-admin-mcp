@@ -10,6 +10,7 @@ import {
 } from "../lib/limits.js";
 import {
 	CurrentPageSchema,
+	nextUsageResetAtSchema,
 	numberInput,
 	PageSizeSchema,
 } from "../lib/schemas.js";
@@ -87,6 +88,7 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.describe(
 				"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
 			),
+		next_usage_reset_at: nextUsageResetAtSchema,
 		rate_limit_value: numberInput(z.number().positive())
 			.optional()
 			.describe("Must be provided together with rate_limit_unit."),
@@ -145,6 +147,7 @@ const PROVIDERS_TOOL_SCHEMAS = {
 			.describe(
 				"Custom reset cadence in days, 1 through 365. Mutually exclusive with periodic_reset.",
 			),
+		next_usage_reset_at: nextUsageResetAtSchema,
 		rate_limit_value: numberInput(z.number().positive())
 			.optional()
 			.describe(
@@ -298,6 +301,7 @@ export function registerProvidersTools(
 					type: params.usage_limit_type,
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
+					next_usage_reset_at: params.next_usage_reset_at,
 				}),
 				rate_limits:
 					params.rate_limit_value !== undefined &&
@@ -396,6 +400,7 @@ export function registerProvidersTools(
 					type: params.usage_limit_type,
 					periodic_reset: params.periodic_reset,
 					periodic_reset_days: params.periodic_reset_days,
+					next_usage_reset_at: params.next_usage_reset_at,
 				}),
 				async () => (await readProvider()).usage_limits,
 			);

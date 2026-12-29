@@ -87,7 +87,7 @@ describe("modern stdio protocol", () => {
 			await client.connect(transport);
 			assert.equal(client.getProtocolEra(), "modern");
 			assert.equal(client.getServerVersion()?.name, "portkey-admin-mcp");
-			assert.equal((await client.listTools()).tools.length, 226);
+			assert.equal((await client.listTools()).tools.length, 227);
 			assert.ok((await client.listResources()).resources.length > 0);
 			assert.ok((await client.listPrompts()).prompts.length > 0);
 		} finally {
@@ -385,11 +385,11 @@ describe("raw stdio era selection", () => {
 			params: { _meta: modernMeta },
 		});
 		const result = reply.result as { tools: unknown[] };
-		assert.equal(result.tools.length, 226);
+		assert.equal(result.tools.length, 227);
 	});
 });
 
-// All 226 expected tool names across 23 domains
+// All 227 expected tool names across 23 domains
 const EXPECTED_TOOLS = [
 	"create_access_policy",
 	"list_access_policies",
@@ -585,7 +585,7 @@ const EXPECTED_TOOLS = [
 	// tracing (2)
 	"create_feedback",
 	"update_feedback",
-	// logging (10)
+	// logging (11)
 	"get_log",
 	"get_log_export_field_restrictions",
 	"insert_log",
@@ -594,6 +594,7 @@ const EXPECTED_TOOLS = [
 	"get_log_export",
 	"start_log_export",
 	"cancel_log_export",
+	"delete_log_export",
 	"download_log_export",
 	"update_log_export",
 	// providers (5)
