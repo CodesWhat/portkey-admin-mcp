@@ -5,7 +5,7 @@ description: "Plan your first setup of Portkey Admin MCP."
 
 ## Before you begin
 
-This guide matches release 0.17.3. You need Node.js 24 or later and an MCP client that supports local stdio servers.
+This guide matches release 0.18.0. You need Node.js 24 or later and an MCP client that supports local stdio servers.
 
 ## Get a key
 
@@ -13,14 +13,14 @@ Get a Portkey API key with appropriate scopes from your [Portkey dashboard](http
 
 ## Configure your client
 
-The server runs over stdio with `npx -y portkey-admin-mcp@0.17.3`. In Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`) or Windsurf (`~/.codeium/windsurf/mcp_config.json`), add:
+The server runs over stdio with `npx -y portkey-admin-mcp@0.18.0`. In Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`) or Windsurf (`~/.codeium/windsurf/mcp_config.json`), add:
 
 ```json
 {
   "mcpServers": {
     "portkey-admin": {
       "command": "npx",
-      "args": ["-y", "portkey-admin-mcp@0.17.3"],
+      "args": ["-y", "portkey-admin-mcp@0.18.0"],
       "env": {
         "PORTKEY_API_KEY": "your_api_key",
         "PORTKEY_READ_ONLY": "true"
@@ -32,7 +32,7 @@ The server runs over stdio with `npx -y portkey-admin-mcp@0.17.3`. In Cursor (`.
 
 `PORTKEY_READ_ONLY` registers only the read tools, so the client can't change your organisation while you try it. Remove it when you need to make changes. Don't commit a config file that holds your key.
 
-For Claude Code, VS Code and other setups, see the [manual](/docs/manual/) or the [quick start for this release](https://github.com/CodesWhat/portkey-admin-mcp/tree/1052f2c5763581722efdbafd2c2fc93c4e110962#quick-start).
+For Claude Code, VS Code and other setups, see the [manual](/docs/manual/) or the [quick start for this release](https://github.com/CodesWhat/portkey-admin-mcp/tree/a198990050b83a825bcc3ca8b2652bd252a8422a#quick-start).
 
 ## Make a first call
 
