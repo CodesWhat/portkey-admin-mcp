@@ -52,6 +52,16 @@ several reads dropped, and masks credentials in more places. See the
 Clerk auth mode still works in 0.17.3 and is deprecated. Its removal is planned
 for 0.18.0, on or after January 31, 2027.
 
+## Completed 2026-12-29 (0.17.3)
+
+- Published 0.17.3: tag `v0.17.3` at
+  `1052f2c5763581722efdbafd2c2fc93c4e110962`, GitHub Latest, npm dist-tag
+  `latest` with SLSA provenance, and the MCP Registry entry at 0.17.3. Release
+  workflow [52495879359](https://github.com/CodesWhat/portkey-admin-mcp/actions/runs/52495879359)
+  succeeded.
+- LobeHub was updated to 0.17.3 and the site manual is live on 0.17.3. Glama is
+  still on 0.17.2. See `docs/DISTRIBUTION.md`.
+
 ## Completed 2026-12-25 (0.17.2)
 
 - Published 0.17.2: tag `v0.17.2` at
