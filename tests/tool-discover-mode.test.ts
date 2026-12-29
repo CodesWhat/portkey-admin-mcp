@@ -1287,6 +1287,8 @@ describe("call_tool applies the input element budget to the inner arguments", ()
 	// not eat into the target's own budget.
 	const BUDGET = 10_000;
 	// list_configs { current_page, padding } has two members before the padding.
+	// padding is undeclared: under the cap the schema refuses it, which shows the
+	// budget, checked first, let it through.
 	const BASE_MEMBERS = 2;
 
 	function flatPadding(elements: number): unknown[] {
@@ -1317,13 +1319,7 @@ describe("call_tool applies the input element budget to the inner arguments", ()
 
 	it("accepts exactly the cap and rejects one over, the same as a direct call", async () => {
 		const atCap = await bothWays(flatPadding(BUDGET - BASE_MEMBERS));
-		assert.notEqual(atCap.direct.isError, true, "direct call at the cap");
-		assert.ok(atCap.directCalls.length > 0);
-		assert.notEqual(
-			atCap.dispatched.isError,
-			true,
-			`call_tool at the cap: ${JSON.stringify(atCap.dispatched.content).slice(0, 200)}`,
-		);
+		assert.match(textOf(atCap.direct), /Unrecognized key: "padding"/);
 		assert.deepEqual(atCap.dispatched, atCap.direct);
 		assert.deepEqual(atCap.dispatchedCalls, atCap.directCalls);
 
@@ -1352,9 +1348,11 @@ describe("call_tool applies the input element budget to the inner arguments", ()
 		] as const) {
 			const { direct, dispatched, dispatchedCalls, directCalls } =
 				await bothWays(nestedPadding(depth));
-			assert.equal(direct.isError === true, rejected, `direct, depth ${depth}`);
+			const overBudget = (result: CallToolResult) =>
+				/more than the maximum/.test(textOf(result));
+			assert.equal(overBudget(direct), rejected, `direct, depth ${depth}`);
 			assert.equal(
-				dispatched.isError === true,
+				overBudget(dispatched),
 				rejected,
 				`call_tool, depth ${depth}`,
 			);
