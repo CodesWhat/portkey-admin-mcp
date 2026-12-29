@@ -11,6 +11,8 @@ release until that reference and the release notes say so.
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-29
+
 This release fixes reads that got in the way of a write. A property like `password` is readable now in a guardrail check's schema and in a config's output, tool and function schemas, so you can write these back. Schemas sent as a JSON string read as before. A failed write also keeps more of the ordinary words in its error, and several list and get tools return fields they used to drop, such as integration tags, MCP server workspaces and member emails.
 
 Reads and error text mask credentials in more places. Configs, guardrail checks and logs now mask lists of hosts and URLs, and logs also mask query parameters given as a list and paths that start with `//`. If you copy a config or check from a read and write it back, look for `[REDACTED]` first and put the real value in.
@@ -60,6 +62,10 @@ Reads and error text mask credentials in more places. Configs, guardrail checks 
 - `get_log` masked `api_key_id` and `api_key_ids` in `path`, URL fields and header values, and `list_audit_logs` in header values. They're IDs, so they're readable now.
 - If an `insert_log` custom host header joined two hosts with a comma, a failed call could leave the second password in the error and log line. Both are removed now.
 - Error text showed the user and password after an unusual scheme, such as `my_db://user:password@host`. It also showed the end of a password that holds an `@`, and the part after the `@` in text like `detail: password://a@b`. These are masked now, apart from a password that looks like a host name and a comma after its first `@`.
+
+### Security
+
+- The Docker image and the MCPB desktop extension now ship `hono` 4.13.28, which includes the fixes for GHSA-mw99-gmf7-9h45, GHSA-fp85-3h2p-83r3 and GHSA-c3fr-c59r-vjqg (an npm install resolves its own copy). The bugs are in Hono's `HEAD` handling, `validator()` and JSX renderer, which this server doesn't use.
 
 ## [0.17.2] - 2026-12-25
 
@@ -1551,7 +1557,8 @@ First stable release. Graduates from beta with 151 tools covering ~98% of the Po
 - Vercel deployment support
 - Contract tests, E2E tests, security tests
 
-[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/CodesWhat/portkey-admin-mcp/compare/v0.16.18...v0.17.0
