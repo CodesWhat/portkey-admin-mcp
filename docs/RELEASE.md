@@ -6,7 +6,7 @@ and catalog scanners can detect published versions.
 ## Publish a New Stable Release (automated)
 
 1. On a focused branch from the active `dev/<minor>` line (currently
-   `dev/0.17`), update `package.json`,
+   `dev/0.18`), update `package.json`,
    `package-lock.json`, `server.json`, `lhm.plugin.json`,
    `mcpb/manifest.json`, and `CHANGELOG.md` for the new version. The release
    readiness test keeps all five version-bearing JSON files synchronized.
@@ -52,7 +52,8 @@ and catalog scanners can detect published versions.
 The `dev/<minor>` branch is also Renovate's base branch (`baseBranchPatterns`
 in `renovate.json`). When a new minor line starts, cut the new `dev/<minor>`
 branch from protected `main` and roll `baseBranchPatterns` forward to it through
-a reviewed PR. Assign the new minor's scope first; a planned migration does not
+a reviewed PR. Renovate reads its config only from the default branch, so promote
+that PR's commit to `main` too, before any feature merges into the new line. Assign the new minor's scope first; a planned migration does not
 reserve a release number. Keep patch maintenance on the current line while it
 remains the latest published minor, consistent with [the security support
 policy](../SECURITY.md). [COMPATIBILITY.md](../COMPATIBILITY.md) records current
@@ -63,13 +64,13 @@ support and any assigned deprecation or removal releases.
 `main` only takes a squash or merge through a PR with two approvals. A squash
 promotion leaves `dev/<minor>` without main's new commit in its history, so the
 next promotion PR shows as conflicting even though the content matches. After
-the promotion lands, reconcile. These examples use the active `dev/0.17` line:
+the promotion lands, reconcile. These examples use the active `dev/0.18` line:
 
 1. Fetch, then confirm the trees are identical with
-   `git diff --quiet origin/main origin/dev/0.17`. If it exits non-zero, stop;
+   `git diff --quiet origin/main origin/dev/0.18`. If it exits non-zero, stop;
    the content differs and an ours-merge would discard main's changes.
-2. On a branch off `origin/dev/0.17`, run `git merge -s ours origin/main`.
-3. Open a PR into `dev/0.17` and merge it with a merge commit, not a squash.
+2. On a branch off `origin/dev/0.18`, run `git merge -s ours origin/main`.
+3. Open a PR into `dev/0.18` and merge it with a merge commit, not a squash.
    A squash would drop the second parent and the problem comes back.
 
 The CI run includes `npm run verify:tool-quality`, a deterministic preflight
@@ -154,8 +155,8 @@ MCPB attestations, install from `@rc`, and run the smoke checks on the published
 artifacts. MCP Registry publication and Vercel production builds are reserved
 for stable versions. Preview deployments can build the candidate. Refresh the
 stable catalogs when the GA tag ships.
-Keep Renovate on the currently published minor line through the candidate.
-Roll its base branch forward with the stable minor release.
+Renovate already targets the new line by then. Patch the published minor by hand
+on its own `dev/<minor>` branch until the stable release.
 
 When the optional live smoke step runs, check its tenant access summary. It
 reports verified access when a workspace, configuration, or API key list
@@ -236,8 +237,12 @@ Glama is synced only on the last release of a run (maintainer decision
 of work: if another release is already planned to follow this one, skip the
 sync; otherwise this is the last release, so sync.
 
-On the claimed listing, open **Repository > Sync Server**, confirm the indexed
-commit matches the release, then run **Dockerfile > Build & Release**. Verify
+Check the listing before you do anything. Auto-Release builds each GitHub
+release, and Glama syncs the repository by itself. For 0.17.3 the build took
+about 40 minutes and the sync about four hours. If the listing is still behind
+after that, open **Repository > Sync Server** on the claimed listing and confirm
+the indexed commit matches the release. Run **Dockerfile > Build & Release** only
+if Auto-Release made no build, because it creates a stray version. Verify
 the successful build, server version, and discovered tool inventory. Glama's
 hosted release number is separate from the npm package version. Generated FAQ
 text and quality-score evaluations may lag the indexed schemas.
