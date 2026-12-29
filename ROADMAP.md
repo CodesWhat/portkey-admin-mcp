@@ -16,7 +16,7 @@ track and is not treated as a compatible `PORTKEY_BASE_URL`.
 | Users             |    10 | Accepted users, invitations, stats, lifecycle                                                                                                                                    |
 | Workspaces        |    14 | Workspace lifecycle, members, SCIM mappings/groups                                                                                                                               |
 | Configs           |     6 | Gateway configuration lifecycle and versions                                                                                                                                     |
-| Deployments       |     5 | Self-hosted Gateway registration, tags, reads, updates, archival                                                                                                                 |
+| Deployments       |     6 | Self-hosted Gateway registration, tags, reads, updates, archival                                                                                                                 |
 | Keys              |    11 | Virtual Keys and API keys, rotation, IP allowlists, limits/defaults; keys and providers take `usage_limit_type` plus `periodic_reset` or `periodic_reset_days` for reset cadence |
 | Collections       |     5 | Prompt collections, including nested collections                                                                                                                                 |
 | Prompts           |    14 | Lifecycle, versions, render, completion, migration, promotion                                                                                                                    |
@@ -30,7 +30,7 @@ track and is not treated as a compatible `PORTKEY_BASE_URL`.
 | Labels            |     5 | Prompt version labels                                                                                                                                                            |
 | Partials          |     7 | Prompt partial lifecycle and versions                                                                                                                                            |
 | Tracing           |     2 | Feedback creation and updates                                                                                                                                                    |
-| Logging           |    10 | Logs, export jobs, downloads, field restrictions                                                                                                                                 |
+| Logging           |    11 | Logs, export jobs, downloads, field restrictions                                                                                                                                 |
 | Providers         |     5 | Workspace provider configurations                                                                                                                                                |
 | Secret References |     5 | External-secret reference lifecycle                                                                                                                                              |
 | Integrations      |    11 | Provider integrations, tags, models, workspace access, public pricing, `configurations` passthrough                                                                              |

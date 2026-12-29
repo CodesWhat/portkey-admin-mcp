@@ -639,6 +639,10 @@
 .scope {
   margin-top: 20px;
 }
+.home code,
+.tn {
+  font-family: var(--font-mono);
+}
 .srows code,
 .scope code,
 .faq code {

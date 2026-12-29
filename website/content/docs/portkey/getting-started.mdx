@@ -5,16 +5,39 @@ description: "Plan your first setup of Portkey Admin MCP."
 
 ## Before you begin
 
-This guide matches release 0.17.3. For client configuration examples, see the [quick start](https://github.com/CodesWhat/portkey-admin-mcp/tree/1052f2c5763581722efdbafd2c2fc93c4e110962#quick-start).
+This guide matches release 0.17.3. You need Node.js 24 or later and an MCP client that supports local stdio servers.
 
-## Your first setup
+## Get a key
 
-1. Use Node.js 24 or later and an MCP client that supports local stdio servers.
-2. Create a scoped Portkey API credential for the administration tasks you intend to perform.
-3. Configure your client to run `npx -y portkey-admin-mcp@0.17.3` over stdio.
-4. Select the required tool domains and verify the resulting tool list.
-5. Keep credentials in the client configuration or secret storage, never in public site content.
+Get a Portkey API key with appropriate scopes from your [Portkey dashboard](https://app.portkey.ai/) under API Keys.
 
-## Verify the setup
+## Configure your client
 
-Verify the first task end to end before adding more configuration. Keep a record of the release and settings that worked.
+The server runs over stdio with `npx -y portkey-admin-mcp@0.17.3`. In Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`) or Windsurf (`~/.codeium/windsurf/mcp_config.json`), add:
+
+```json
+{
+  "mcpServers": {
+    "portkey-admin": {
+      "command": "npx",
+      "args": ["-y", "portkey-admin-mcp@0.17.3"],
+      "env": {
+        "PORTKEY_API_KEY": "your_api_key",
+        "PORTKEY_READ_ONLY": "true"
+      }
+    }
+  }
+}
+```
+
+`PORTKEY_READ_ONLY` registers only the read tools, so the client can't change your organisation while you try it. Remove it when you need to make changes. Don't commit a config file that holds your key.
+
+For Claude Code, VS Code and other setups, see the [manual](/docs/manual/) or the [quick start for this release](https://github.com/CodesWhat/portkey-admin-mcp/tree/1052f2c5763581722efdbafd2c2fc93c4e110962#quick-start).
+
+## Make a first call
+
+Ask your client:
+
+> List my prompts.
+
+It calls `list_prompts`, which only reads. A working setup returns a total and a list of your prompts. A workspace with no prompts returns a total of 0. A `403` with Portkey error `AB03` means the key is missing a scope.
